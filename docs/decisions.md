@@ -738,6 +738,35 @@ What would prove this wrong: a large rewrite that Git pairs as a rename and that
 then lets through. The similarity threshold (50%) bounds it: a file that changed more than half is
 a new file.
 
+### D-037 — A profile chooses its Git hooks; a case header is the engine's limitation
+
+A consumer that selected `go-mutation` for its merge-time `railguard verify --changed` also ran
+mutation on every push: the push took over seven minutes instead of under half a minute.
+
+- **A profile declares the Git hooks that run it.** A profile may declare a `git_hooks` input
+  (`pre-commit`, `pre-push`, or `none`); `go-mutation` does, with both hooks by default, so nothing
+  changes until a project narrows it. The managed hooks call `railguard check|verify --changed
+  --git-hook <event>`, and a profile that leaves the event out is reported as `skipped` with the
+  reason, never hidden. Without `--git-hook`, as CI, a merge script or a person runs it, every
+  selected profile runs. The choice lives in the profile's selection in `project.yaml`, which
+  `change-guard` protects, so an agent cannot quietly narrow it to get past a hook. A hook-level list of skipped
+  profiles was rejected: it would put one profile's cost in another component's configuration.
+- **A NOT COVERED mutant in a case header whose clause ran is an engine limitation.** Go's coverage
+  profile gives a `switch` or `select` case header no block: the clause's body block starts right
+  after the header's colon. Gremlins v0.6 decides coverage from that profile, so a mutant in a
+  case condition reads as NOT COVERED whatever the tests do, and a change touching one could never
+  pass. With `--changed`, such a mutant is no longer a failure when the `go/ast` parser places it
+  in a case header and the block that starts right after the header's colon ran in the package's
+  own tests (`go test -covermode=set`). The report lists it apart, with its position and the
+  reason. A LIVED mutant, or a NOT COVERED one anywhere else or in a clause that never ran, still
+  fails. The rule needs the Go toolchain only: the parser is a small `go/ast` helper the engine
+  builds with the local `go`. The whole-repository script keeps counting every NOT COVERED
+  mutant.
+
+What would prove this wrong: a case condition whose mutant the tests would not kill although its
+clause ran, such as `case a, b:` where only `a` was ever evaluated. The rule claims reachability,
+not a kill, which is why the report keeps the mutant visible instead of counting it as killed.
+
 ## Closed observable flow
 
 ```text

@@ -131,3 +131,86 @@ describe("go-mutation on a real Gremlins report", () => {
     for (const run of runs) expect(run).toMatch(/ unleash --test-cpu=0 /u);
   });
 });
+
+/** A report Gremlins v0.6.0 wrote for `conflict/conflict.go` below with `--test-cpu=0`. */
+const switchReport = resolve(import.meta.dirname, "../fixtures/gremlins/switch-v0.6.0.json");
+
+/**
+ * A real module with a switch whose second clause its test runs and whose first it does not.
+ * Gremlins stands in for the pinned tool and writes its real v0.6.0 report; every other `go`
+ * command, the coverage run and the build of the case-header helper included, is the real one.
+ */
+async function switchModule() {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "railguard-mutation-")));
+  cleanups.push(() => rm(root, { recursive: true, force: true }));
+  const bin = join(root, ".bin");
+  await mkdir(join(root, "conflict"), { recursive: true });
+  await mkdir(bin);
+  await writeFile(join(root, "go.mod"), "module example.com/svc\n\ngo 1.26\n");
+  await writeFile(join(root, "conflict/conflict.go"), [
+    "package conflict", "", 'import "errors"', "", "// ErrConflict reports a version that changed since it was read.",
+    'var ErrConflict = errors.New("conflict")', "", "// Check returns the version when it is still the one seen.",
+    "func Check(err error, seen, version int) (int, error) {", "\tswitch {", "\tcase err != nil:", "\t\treturn 0, err",
+    "\tcase seen != version:", "\t\treturn 0, ErrConflict", "\t}", "\treturn version, nil", "}", "",
+  ].join("\n"));
+  await writeFile(join(root, "conflict/conflict_test.go"), [
+    "package conflict", "", "import (", '\t"errors"', '\t"testing"', ")", "",
+    "func TestCheckRefusesAChangedVersion(t *testing.T) {", "\tif _, err := Check(nil, 1, 2); !errors.Is(err, ErrConflict) {",
+    '\t\tt.Fatalf("got %v, want ErrConflict", err)', "\t}", "}", "",
+  ].join("\n"));
+  const realGo = (await new NodeProcessRunner().run("sh", ["-c", "command -v go"], { cwd: root })).stdout.trim();
+  await writeFile(join(bin, "go"), [
+    "#!/bin/sh",
+    'case "$*" in',
+    '  "tool -modfile=go.mod -n gremlins") exit 0 ;;',
+    "  *\" unleash \"*)",
+    '    while [ "$#" -gt 0 ]; do [ "$1" = "-o" ] && report=$2; shift; done',
+    `    cp ${JSON.stringify(switchReport)} "$report"; exit 0 ;;`,
+    "esac",
+    `exec ${JSON.stringify(realGo)} "$@"`,
+    "",
+  ].join("\n"));
+  await chmod(join(bin, "go"), 0o755);
+  const judge = async (changedLines: readonly number[]) => {
+    const changes: ChangeSet = {
+      base: null, baseRef: null, files: new Map([["conflict/conflict.go", new Set(changedLines)]]), deleted: [], staged: false,
+    };
+    const previous = process.env.PATH;
+    process.env.PATH = `${bin}:${previous ?? ""}`;
+    try {
+      return await new GoCheckProvider(new NodeProcessRunner()).run("go-mutation", {
+        repositoryRoot: root, unitRoot: ".", params: {}, inputs: {}, changes,
+      });
+    } finally {
+      process.env.PATH = previous;
+    }
+  };
+  return { judge };
+}
+
+describe("go-mutation on a NOT COVERED case header", () => {
+  it("reports it as an engine limitation when its clause's body ran", async () => {
+    const { judge } = await switchModule();
+
+    expect(await judge([13, 14])).toEqual({
+      status: "passed",
+      summary: "0 mutant(s) killed on changed lines; 1 on case headers left to the engine's limitation",
+      details: [
+        "conflict/conflict.go:13:12 CONDITIONALS_NEGATION NOT COVERED: engine limitation, a case header has no coverage block; its clause ran",
+      ],
+    });
+  });
+
+  it("still fails when its clause's body never ran", async () => {
+    const { judge } = await switchModule();
+
+    expect(await judge([11, 12, 13])).toEqual({
+      status: "failed",
+      summary: "1 mutant(s) survived on changed lines; 1 on case headers left to the engine's limitation",
+      details: [
+        "conflict/conflict.go:11:11 CONDITIONALS_NEGATION NOT COVERED",
+        "conflict/conflict.go:13:12 CONDITIONALS_NEGATION NOT COVERED: engine limitation, a case header has no coverage block; its clause ran",
+      ],
+    });
+  });
+});

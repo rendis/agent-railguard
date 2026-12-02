@@ -45,6 +45,7 @@ import { runEditFeedbackHook } from "./application/agent-edit-feedback.js";
 import { runSessionStartHook } from "./application/agent-session-start.js";
 import { runStopHook, type StopHookHarness } from "./application/agent-stop-hook.js";
 import { createDefaultApplication, createLocalRecords } from "./application/composition-root.js";
+import type { GitHook } from "./application/verification-service.js";
 import { encodeActivityReport, renderActivityReport } from "./cli/activity-report-output.js";
 import { engineVersion, releaseRepository } from "./application/engine-release.js";
 import {
@@ -273,6 +274,7 @@ for (const stage of ["check", "verify"] as const) {
       )
       .option("--changed", "judge only what changed relative to the base branch", false)
       .option("--staged", "with --changed, judge only what is staged for the next commit", false)
+      .option("--git-hook <event>", "with --changed, judge as the pre-commit or pre-push hook: profiles whose git_hooks input leaves it out are skipped")
       .option("--base <ref>", "branch or commit to compare with; default: merge-base with the default branch"),
     ["text", "json"],
   ).action(async (_options, command: Command) => {
@@ -740,6 +742,7 @@ async function runVerification(stage: "check" | "verify", command: Command): Pro
   const root = rootFrom(options);
   const base = baseFrom(options);
   if (options.staged === true && options.changed !== true) throw new CommandInputError("--staged requires --changed");
+  const gitHook = gitHookFrom(options);
   const pullRequest = pullRequestFrom(options);
   const runtime = await createDefaultApplication({
     ...(sourcePath === undefined ? {} : { sourcePath }),
@@ -751,6 +754,7 @@ async function runVerification(stage: "check" | "verify", command: Command): Pro
         stage,
         changed: options.changed === true || pullRequest !== undefined,
         staged: options.staged === true,
+        ...(gitHook === undefined ? {} : { gitHook }),
         ...(base === undefined ? {} : { base }),
         ...(pullRequest === undefined ? {} : { pullRequest }),
       },
@@ -787,6 +791,14 @@ function pullRequestFrom(options: Readonly<Record<string, unknown>>): number | u
   const value = requiredString(options.pullRequest, "--pull-request");
   if (!/^[1-9][0-9]{0,8}$/u.test(value)) throw new CommandInputError("--pull-request must be a pull request number");
   return Number(value);
+}
+
+function gitHookFrom(options: Readonly<Record<string, unknown>>): GitHook | undefined {
+  if (options.gitHook === undefined) return undefined;
+  if (options.changed !== true) throw new CommandInputError("--git-hook requires --changed");
+  const value = String(options.gitHook);
+  if (value !== "pre-commit" && value !== "pre-push") throw new CommandInputError("--git-hook must be pre-commit or pre-push");
+  return value;
 }
 
 function baseFrom(options: Readonly<Record<string, unknown>>): string | undefined {

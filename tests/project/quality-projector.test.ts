@@ -190,7 +190,7 @@ describe("QualityProjector", () => {
       );
       expect(hook?.kind === "artifact" && hook.intent.kind === "file"
         ? Buffer.from(hook.intent.bytes.copy()).toString("utf8")
-        : "").toContain(".railguard/bin/railguard check --changed --staged || status=$?");
+        : "").toContain(".railguard/bin/railguard check --changed --staged --git-hook pre-commit || status=$?");
     } finally {
       await repository.cleanup();
     }
@@ -329,7 +329,7 @@ describe("QualityProjector", () => {
       );
       expect(hook?.kind === "artifact" && hook.intent.kind === "file"
         ? Buffer.from(hook.intent.bytes.copy()).toString("utf8")
-        : "").toContain(".railguard/bin/railguard verify --changed");
+        : "").toContain(".railguard/bin/railguard verify --changed --staged --git-hook pre-commit || status=$?");
       expect(
         projection.units.some((unit) => unit.kind === "artifact" && unit.intent.kind === "managed-section"),
       ).toBe(false);

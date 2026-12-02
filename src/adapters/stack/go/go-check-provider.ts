@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, posix } from "node:path";
+import { dirname, join, posix } from "node:path";
 import {
   changedFilesInUnit,
   isLineChanged,
@@ -14,6 +14,7 @@ import {
   type ProcessResult,
   type ProcessRunner,
 } from "../../../domain/verification/checks.js";
+import caseHeadersSource from "./case-headers.go";
 import { changedLineCoverage, lineRanges, parseCoverProfile } from "./go-coverage.js";
 import { deadcodeModule, goFullCheck, gremlinsOverrides, noCore, noProgram } from "./go-full-checks.js";
 
@@ -279,6 +280,7 @@ class GoUnit {
     const config = existsSync(join(this.#dir, ".gremlins.yaml")) ? ["--config", ".gremlins.yaml"] : [];
     const scratch = await mkdtemp(join(tmpdir(), "railguard-mutation-"));
     const survivors: string[] = [];
+    const limitations: string[] = [];
     let killed = 0;
     try {
       for (const [index, dir] of packages.sort().entries()) {
@@ -296,23 +298,80 @@ class GoUnit {
           // Gremlins succeeds without a report when the package has no statement to mutate.
           continue;
         }
+        const unjudged: MutantAt[] = [];
         for (const file of parsed.files ?? []) {
           const path = mutationFile(file.file_name, dir, modulePath, this.#dir);
           for (const mutation of file.mutations ?? []) {
             if (!isLineChanged(this.#changed.get(path), mutation.line)) continue;
             if (mutation.status === "KILLED" || mutation.status === "TIMED OUT") killed += 1;
-            if (mutation.status === "LIVED" || mutation.status === "NOT COVERED") {
-              survivors.push(`${posix.join(this.#request.unitRoot, path)}:${mutation.line}:${mutation.column} ${mutation.type} ${mutation.status}`);
-            }
+            if (mutation.status === "LIVED" || mutation.status === "NOT COVERED") unjudged.push({ path, ...mutation });
           }
+        }
+        const caseHeaders = await this.#caseHeaderMutants(dir, unjudged.filter((mutant) => mutant.status === "NOT COVERED"), modulePath, scratch, index);
+        for (const mutant of unjudged) {
+          const label = `${posix.join(this.#request.unitRoot, mutant.path)}:${mutant.line}:${mutant.column} ${mutant.type} ${mutant.status}`;
+          if (caseHeaders.has(mutant)) limitations.push(`${label}: engine limitation, a case header has no coverage block; its clause ran`);
+          else survivors.push(label);
         }
       }
     } finally {
       await rm(scratch, { recursive: true, force: true });
     }
+    const unjudgedNote = limitations.length === 0 ? "" : `; ${limitations.length} on case headers left to the engine's limitation`;
     return survivors.length === 0
-      ? passed(`${killed} mutant(s) killed on changed lines`)
-      : failed(`${survivors.length} mutant(s) survived on changed lines`, survivors);
+      ? passed(`${killed} mutant(s) killed on changed lines${unjudgedNote}`, limitations)
+      : failed(`${survivors.length} mutant(s) survived on changed lines${unjudgedNote}`, [...survivors, ...limitations]);
+  }
+
+  /**
+   * NOT COVERED mutants that Gremlins can never cover: Go's coverage profile gives a switch or
+   * select case header no block, so its mutants read as NOT COVERED whatever the tests do. Such a
+   * mutant is an engine limitation when the go/ast parser places it in a case header and the
+   * block of that clause's body, which starts right after the header's colon, ran in the
+   * package's tests. Anything else stays NOT COVERED.
+   */
+  async #caseHeaderMutants(
+    dir: string,
+    candidates: readonly MutantAt[],
+    modulePath: string | null,
+    scratch: string,
+    index: number,
+  ): Promise<ReadonlySet<MutantAt>> {
+    const found = new Set<MutantAt>();
+    if (candidates.length === 0 || modulePath === null) return found;
+    const profilePath = join(scratch, `cover-${index}.out`);
+    await this.#run("go", ["test", "-count=1", "-covermode=set", `-coverprofile=${profilePath}`, packagePattern(dir)], 30 * minute);
+    let profile: string;
+    try {
+      profile = await readFile(profilePath, "utf8");
+    } catch {
+      return found;
+    }
+    const ran = new Set(
+      parseCoverProfile(profile, modulePath)
+        .filter((block) => block.count > 0)
+        .map((block) => `${block.file}:${block.startLine}:${block.startColumn}`),
+    );
+    const helper = join(scratch, "case-headers", process.platform === "win32" ? "case-headers.exe" : "case-headers");
+    if (!existsSync(helper)) {
+      await mkdir(dirname(helper), { recursive: true });
+      await writeFile(join(dirname(helper), "main.go"), caseHeadersSource);
+      const built = await this.#process.run("go", ["build", "-o", helper, "main.go"], { cwd: dirname(helper), timeoutMs: 5 * minute });
+      if (built.exitCode !== 0) return found;
+    }
+    for (const [path, mutants] of groupBy(candidates, (mutant) => mutant.path)) {
+      const positions = [...new Set(mutants.map((mutant) => `${mutant.line}:${mutant.column}`))];
+      const result = await this.#process.run(helper, [join(this.#dir, path), ...positions], { cwd: this.#dir, timeoutMs: minute });
+      if (result.exitCode !== 0) continue;
+      const colons = new Map(lines(result.stdout).map((line) => line.split(" ") as [string, string]));
+      for (const mutant of mutants) {
+        const colon = colons.get(`${mutant.line}:${mutant.column}`);
+        if (colon === undefined || colon === "-") continue;
+        const [line, column] = colon.split(":").map(Number);
+        if (ran.has(`${path}:${line}:${(column ?? 0) + 1}`)) found.add(mutant);
+      }
+    }
+    return found;
   }
 
   public async e2e(): Promise<CheckOutcome> {
@@ -488,6 +547,20 @@ class GoUnit {
       ...(this.#request.signal === undefined ? {} : { signal: this.#request.signal }),
     });
   }
+}
+
+interface MutantAt {
+  readonly path: string;
+  readonly line: number;
+  readonly column: number;
+  readonly type: string;
+  readonly status: string;
+}
+
+function groupBy<T>(values: readonly T[], key: (value: T) => string): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const value of values) groups.set(key(value), [...(groups.get(key(value)) ?? []), value]);
+  return groups;
 }
 
 interface GremlinsReport {
