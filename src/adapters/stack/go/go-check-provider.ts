@@ -327,8 +327,9 @@ class GoUnit {
    * NOT COVERED mutants that Gremlins can never cover: Go's coverage profile gives a switch or
    * select case header no block, so its mutants read as NOT COVERED whatever the tests do. Such a
    * mutant is an engine limitation when the go/ast parser places it in a case header and the
-   * block of that clause's body, which starts right after the header's colon, ran in the
-   * package's tests. Anything else stays NOT COVERED.
+   * clause's body ran in the package's tests: a block that starts between the header's colon and
+   * the clause's end has a count. Go up to 1.26 starts that block right after the colon; Go 1.27
+   * starts it at the first statement. Anything else stays NOT COVERED.
    */
   async #caseHeaderMutants(
     dir: string,
@@ -347,11 +348,7 @@ class GoUnit {
     } catch {
       return found;
     }
-    const ran = new Set(
-      parseCoverProfile(profile, modulePath)
-        .filter((block) => block.count > 0)
-        .map((block) => `${block.file}:${block.startLine}:${block.startColumn}`),
-    );
+    const ran = parseCoverProfile(profile, modulePath).filter((block) => block.count > 0);
     const helper = join(scratch, "case-headers", process.platform === "win32" ? "case-headers.exe" : "case-headers");
     if (!existsSync(helper)) {
       await mkdir(dirname(helper), { recursive: true });
@@ -363,12 +360,18 @@ class GoUnit {
       const positions = [...new Set(mutants.map((mutant) => `${mutant.line}:${mutant.column}`))];
       const result = await this.#process.run(helper, [join(this.#dir, path), ...positions], { cwd: this.#dir, timeoutMs: minute });
       if (result.exitCode !== 0) continue;
-      const colons = new Map(lines(result.stdout).map((line) => line.split(" ") as [string, string]));
+      const spans = new Map(lines(result.stdout).map((line) => {
+        const [position = "", colon = "-", end = "-"] = line.split(" ");
+        return [position, colon === "-" ? null : { colon: linePosition(colon), end: linePosition(end) }] as const;
+      }));
       for (const mutant of mutants) {
-        const colon = colons.get(`${mutant.line}:${mutant.column}`);
-        if (colon === undefined || colon === "-") continue;
-        const [line, column] = colon.split(":").map(Number);
-        if (ran.has(`${path}:${line}:${(column ?? 0) + 1}`)) found.add(mutant);
+        const span = spans.get(`${mutant.line}:${mutant.column}`);
+        if (span === undefined || span === null) continue;
+        const inBody = (block: (typeof ran)[number]) =>
+          block.file === path &&
+          comparePositions({ line: block.startLine, column: block.startColumn }, span.colon) >= 0 &&
+          comparePositions({ line: block.startLine, column: block.startColumn }, span.end) <= 0;
+        if (ran.some(inBody)) found.add(mutant);
       }
     }
     return found;
@@ -547,6 +550,20 @@ class GoUnit {
       ...(this.#request.signal === undefined ? {} : { signal: this.#request.signal }),
     });
   }
+}
+
+interface LinePosition {
+  readonly line: number;
+  readonly column: number;
+}
+
+function linePosition(value: string): LinePosition {
+  const [line = 0, column = 0] = value.split(":").map(Number);
+  return { line, column };
+}
+
+function comparePositions(left: LinePosition, right: LinePosition): number {
+  return left.line === right.line ? left.column - right.column : left.line - right.line;
 }
 
 interface MutantAt {
