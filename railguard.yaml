@@ -229,11 +229,15 @@ catalog:
     go-mutation:
       version: 0.2.0
       description: Require that tests kill every mutant on changed Go lines.
-      details: Verify runs the repository-pinned Gremlins configuration on changed packages inside the selected scope and fails when a mutant on a changed line survives or is not covered. Without --changed every selected package is mutated and any surviving mutant fails.
+      details: "Verify runs the repository-pinned Gremlins configuration on changed packages inside the selected scope and fails when a mutant on a changed line survives or is not covered. A NOT COVERED mutant in a switch or select case header whose clause body the package's tests ran is reported as an engine limitation instead: Go's coverage profile gives a case header no block of its own, so Gremlins can never cover it. Without --changed every selected package is mutated and any surviving mutant fails. git_hooks lists the Git hooks that run it (pre-commit, pre-push, or none); a hook it leaves out reports it as skipped, while `railguard verify --changed` without a hook, as CI or a merge script runs it, always runs it."
       applies:
         languages: [go]
       executables: [go]
       inputs:
+        git_hooks:
+          type: string-list
+          default: ["pre-commit", "pre-push"]
+          item_pattern: "^(?:none|pre-commit|pre-push)$"
         tool_modfile:
           type: string-list
           default: ["go.mod"]

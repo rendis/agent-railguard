@@ -22,7 +22,7 @@ Each check looks only at what the change touched:
 | golangci-lint | issues on new or modified lines |
 | Architecture | imports of the changed files |
 | Coverage | changed lines with statements: 100% in core, 80% in the rest |
-| Mutation | mutants over changed lines: all must die |
+| Mutation | mutants over changed lines: all must die; a NOT COVERED one in a `case` header whose clause body ran is listed as an engine limitation ([D-037](decisions.md#d-037--a-profile-chooses-its-git-hooks-a-case-header-is-the-engines-limitation)) |
 | `go mod verify`, govulncheck | only if `go.mod` or `go.sum` change |
 | E2E | if the module changed |
 
@@ -384,7 +384,10 @@ suppression on its own.
    it, and the pre-push gate judges the whole branch. A gate runs the selected profiles,
    whatever stack they belong to; with none, the plan blocks
    (`resolution.git-gate.profile-missing`) instead of installing a hook that always
-   passes.
+   passes. A profile with a `git_hooks` input, such as `go-mutation`, runs only in the hooks it
+   lists: with `git_hooks: [pre-commit]` the pre-push gate reports it as skipped, while
+   `railguard verify --changed` without `--git-hook`, as CI or a merge script runs it, still runs
+   it.
 3. **In CI**, with `.railguard/verify.sh verify`. It is the only point no one can skip.
    CI does not download the binary or need credentials for it, and it judges the same
    rules as Railguard locally. The one thing a script cannot do, judging a pull request's

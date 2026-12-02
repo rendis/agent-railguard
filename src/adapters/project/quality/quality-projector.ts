@@ -438,8 +438,9 @@ function hookBody(
     "set -u",
     'cd "$(git rev-parse --show-toplevel)" || exit 1',
     "status=0",
-    // A commit is judged by what it will hold; a push by everything the branch holds.
-    `${launcherPath} ${operation} --changed${event === "pre-commit" ? " --staged" : ""} || status=$?`,
+    // A commit is judged by what it will hold; a push by everything the branch holds. Profiles
+    // whose git_hooks input leaves this hook out are skipped.
+    `${launcherPath} ${operation} --changed${event === "pre-commit" ? " --staged" : ""} --git-hook ${event} || status=$?`,
     `if [ "$status" -eq ${engineUnavailable} ]; then`,
     `  echo "Railguard is unavailable; skipping the ${event} ${operation}." >&2`,
     "  exit 0",

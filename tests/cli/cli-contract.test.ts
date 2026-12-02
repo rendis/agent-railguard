@@ -512,6 +512,60 @@ describe.sequential("production CLI contract", () => {
     }
   }, 60_000);
 
+  it("leaves a profile out of the pre-push hook by its git_hooks input, while verify --changed still runs it", async () => {
+    const repository = await goRepository("hook-profiles");
+    const bin = await mkdtemp(join(tmpdir(), "railguard-go-"));
+    try {
+      const init = await cli([
+        "init", "--add", "verification-profile:go-mutation", "--add", "git-gate:pre-push-verify", "--harness", "codex", "--yes",
+        "--set", "verification-profile:go-mutation.git_hooks=[\"pre-commit\"]", "--cwd", repository.root,
+      ]);
+      expect(init.code, init.stdout + init.stderr).toBe(0);
+      expect(await readFile(join(repository.root, ".railguard/hooks/pre-push"), "utf8"))
+        .toContain(".railguard/bin/railguard verify --changed --git-hook pre-push || status=$?");
+      const git = (...args: string[]) => execute("git", ["-C", repository.root, "-c", "user.email=a@b", "-c", "user.name=t", ...args]);
+      await git("add", ".");
+      await git("commit", "-qm", "configure railguard", "--no-verify");
+      await git("branch", "-M", "main");
+      await git("checkout", "-qb", "feature");
+      await mkdir(join(repository.root, "calc"));
+      await writeFile(join(repository.root, "calc", "calc.go"), "package calc\n\n// Neg negates a value.\nfunc Neg(a int) int { return -a }\n");
+      // Gremlins stands in for the pinned tool: it records each run and finds no mutant.
+      const runs = join(bin, "unleash.log");
+      const realGo = (await execute("sh", ["-c", "command -v go"])).stdout.trim();
+      await writeFile(join(bin, "go"), [
+        "#!/bin/sh",
+        'case "$*" in',
+        "  \"tool -modfile=go.mod -n gremlins\") exit 0 ;;",
+        `  *" unleash "*) echo run >> ${JSON.stringify(runs)}; exit 0 ;;`,
+        "esac",
+        `exec ${JSON.stringify(realGo)} "$@"`,
+        "",
+      ].join("\n"), { mode: 0o755 });
+      const environment = { PATH: `${bin}:${process.env.PATH ?? ""}` };
+
+      const prePush = await cli(["verify", "--changed", "--git-hook", "pre-push", "--base", "main", "--cwd", repository.root], environment);
+      expect(prePush.code, prePush.stdout + prePush.stderr).toBe(0);
+      expect(prePush.stdout).toContain("Not run in the pre-push hook (git_hooks); railguard verify --changed runs it");
+      expect(await stat(runs).catch(() => null)).toBeNull();
+
+      const merge = await cli(["verify", "--changed", "--base", "main", "--cwd", repository.root], environment);
+      expect(merge.code, merge.stdout + merge.stderr).toBe(0);
+      expect(merge.stdout).toContain("0 mutant(s) killed on changed lines");
+      expect((await readFile(runs, "utf8")).trim().split("\n")).toHaveLength(1);
+
+      const preCommit = await cli(["verify", "--changed", "--git-hook", "pre-commit", "--base", "main", "--cwd", repository.root], environment);
+      expect(preCommit.code, preCommit.stdout + preCommit.stderr).toBe(0);
+      expect((await readFile(runs, "utf8")).trim().split("\n")).toHaveLength(2);
+
+      expect((await cli(["verify", "--git-hook", "pre-push", "--cwd", repository.root])).code).toBe(2);
+      expect((await cli(["verify", "--changed", "--git-hook", "post-merge", "--cwd", repository.root])).code).toBe(2);
+    } finally {
+      await rm(bin, { recursive: true, force: true });
+      await repository.cleanup();
+    }
+  }, 90_000);
+
   it("selects a component directly when an input is set on one that only a pack includes", async () => {
     const repository = await goRepository("set-through-pack");
     try {

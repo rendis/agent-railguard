@@ -44,6 +44,11 @@ export interface VerificationRequest {
   readonly base?: string;
   /** With `changed`, judge only these repository paths of the change, such as an agent's edit. */
   readonly paths?: readonly string[];
+  /**
+   * With `changed`, judge as this Git hook does: a profile whose `git_hooks` input leaves the hook
+   * out is reported as skipped instead of run.
+   */
+  readonly gitHook?: GitHook;
   /** Run only checks of these kinds; by default every check of the stage runs. */
   readonly kinds?: readonly string[];
   /**
@@ -53,6 +58,8 @@ export interface VerificationRequest {
   readonly pullRequest?: number;
   readonly signal?: AbortSignal;
 }
+
+export type GitHook = "pre-commit" | "pre-push";
 
 export interface CheckResult {
   readonly profile: ComponentRef;
@@ -174,8 +181,20 @@ export class VerificationService {
           (request.stage === "verify" || check.stage === "check") &&
           (kinds === undefined || kinds.includes(check.kind)),
       );
+      const leftOut = request.gitHook !== undefined && inputs.git_hooks !== undefined && !inputs.git_hooks.includes(request.gitHook);
       for (const unit of profileUnits(profile, projectUnits)) {
         for (const check of checks) {
+          if (leftOut) {
+            const outcome = Object.freeze({
+              status: "skipped" as const,
+              summary: `Not run in the ${request.gitHook} hook (git_hooks); railguard ${request.stage} --changed runs it`,
+              details: [],
+            });
+            const result = Object.freeze({ profile: profile.ref, check: check.id, kind: check.kind, unit, outcome });
+            results.push(result);
+            progress({ type: "completed", result });
+            continue;
+          }
           progress({ type: "started", profile: profile.ref, check: check.id, unit });
           const checkRequest = (repositoryRoot: string, judged: ChangeSet): CheckRequest => ({
             repositoryRoot,

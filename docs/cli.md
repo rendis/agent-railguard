@@ -144,7 +144,9 @@ branch (`origin/HEAD`, `origin/main`, `main`, or `master`) or the explicit `--ba
 check judges only what changed: modified files, new lines, affected packages. Untracked files
 count as changes. `--staged` narrows the change to the index, as the `pre-commit` gate runs it:
 unstaged edits and untracked files are left out and file content comes from the index; code
-tools such as tests still run on the working tree. With no commits yet, the whole repository is the change. If there are commits
+tools such as tests still run on the working tree. `--git-hook pre-commit|pre-push` judges as that
+Git hook does, and the managed hooks pass it: a profile whose `git_hooks` input leaves the hook out
+is reported as skipped. With no commits yet, the whole repository is the change. If there are commits
 but none of those branches exist (for example, a shallow clone), the result is `blocked`: the
 change is never compared against itself. Fetch the default branch with enough history or pass
 `--base`.

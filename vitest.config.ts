@@ -1,11 +1,11 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
-  // Matches the esbuild text loader: Markdown the CLI prints is imported as a string.
+  // Matches the esbuild text loader: Markdown the CLI prints and Go helpers it runs are imported as strings.
   plugins: [{
-    name: "markdown-as-text",
+    name: "text-modules",
     transform(code, id) {
-      return id.endsWith(".md") ? `export default ${JSON.stringify(code)};` : undefined;
+      return id.endsWith(".md") || id.endsWith(".go") ? `export default ${JSON.stringify(code)};` : undefined;
     },
   }],
   test: {
