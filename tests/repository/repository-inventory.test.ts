@@ -11,6 +11,7 @@ import { VsCodeAdapter } from "../../src/adapters/harness/vscode/vscode-adapter.
 import {
   NodeRepositoryInventory,
   inventoriedConfigurationPaths,
+  loadGitIgnoreIndex,
 } from "../../src/adapters/platform/repository-inventory/node-repository-inventory.js";
 import type { ExecutableProbe } from "../../src/domain/harness/model.js";
 import { relativePosixPath } from "../../src/domain/shared/types.js";
@@ -99,6 +100,55 @@ describe("NodeRepositoryInventory", () => {
 
     expect(paths.some((path) => path.startsWith("tmp"))).toBe(false);
     expect(paths).toContain(relativePosixPath(".claude/settings.local.json"));
+  });
+
+  it("skips ignored directories that appear after Git listed the ignored ones", async () => {
+    const repository = await createTempRepository({
+      ".gitignore": "/core/.build\ngen/\n",
+      "core/source.swift": "let x = 1\n",
+    });
+    cleanups.push(repository.cleanup);
+    await promisify(execFile)("git", ["init", "--quiet", repository.root]);
+    const huge = "x".repeat(64);
+    const inventory = new NodeRepositoryInventory({
+      maxFileBytes: 32,
+      maxTotalBytes: 48,
+      loadIgnoreIndex: async (root) => {
+        const index = await loadGitIgnoreIndex(root);
+        // A build running beside the walk creates its output only now.
+        await mkdir(join(root, "core/.build/out"), { recursive: true });
+        await writeFile(join(root, "core/.build/out/actions.v1"), huge);
+        await mkdir(join(root, "android/app/gen"), { recursive: true });
+        await writeFile(join(root, "android/app/gen/R.java"), huge);
+        await writeFile(join(root, "android/app/Main.java"), "class Main {}\n");
+        return index;
+      },
+    });
+
+    const paths = (await inventory.snapshot(repository.root)).entries.map((entry) => entry.path);
+
+    expect(paths).toContain(relativePosixPath("core/source.swift"));
+    expect(paths).toContain(relativePosixPath("android/app/Main.java"));
+    expect(paths.some((path) => path.startsWith("core/.build") || path.startsWith("android/app/gen"))).toBe(false);
+  });
+
+  it("still rejects an oversized file that Git does not ignore, even when it appears during the walk", async () => {
+    const repository = await createTempRepository({ ".gitignore": "gen/\n", "go.mod": "module m\n" });
+    cleanups.push(repository.cleanup);
+    await promisify(execFile)("git", ["init", "--quiet", repository.root]);
+    const inventory = new NodeRepositoryInventory({
+      maxFileBytes: 32,
+      loadIgnoreIndex: async (root) => {
+        const index = await loadGitIgnoreIndex(root);
+        await mkdir(join(root, "out"), { recursive: true });
+        await writeFile(join(root, "out/huge.bin"), "x".repeat(64));
+        return index;
+      },
+    });
+
+    await expect(inventory.snapshot(repository.root)).rejects.toThrow(
+      "Repository file exceeds file byte limit: out/huge.bin",
+    );
   });
 
   it("skips ignored hidden output without deleting reports or excluding agent configuration", async () => {

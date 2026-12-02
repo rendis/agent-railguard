@@ -27,6 +27,8 @@ export interface RepositoryInventoryOptions {
   readonly maxFileBytes?: number;
   readonly maxTotalBytes?: number;
   readonly excludedDirectories?: readonly string[];
+  /** Loads what Git ignores under a root; the default asks Git. */
+  readonly loadIgnoreIndex?: (root: string) => Promise<GitIgnoreIndex>;
 }
 
 const defaultExcludedDirectories = Object.freeze([
@@ -118,6 +120,7 @@ export class NodeRepositoryInventory implements RepositoryInventory {
   readonly #maxFileBytes: number;
   readonly #maxTotalBytes: number;
   readonly #excludedDirectories: ReadonlySet<string>;
+  readonly #loadIgnoreIndex: (root: string) => Promise<GitIgnoreIndex>;
 
   public constructor(options: RepositoryInventoryOptions = {}) {
     this.#maxEntries = options.maxEntries ?? 50_000;
@@ -127,6 +130,7 @@ export class NodeRepositoryInventory implements RepositoryInventory {
     this.#excludedDirectories = new Set(
       options.excludedDirectories ?? defaultExcludedDirectories,
     );
+    this.#loadIgnoreIndex = options.loadIgnoreIndex ?? loadGitIgnoreIndex;
 
     for (const [name, value] of [
       ["maxEntries", this.#maxEntries],
@@ -150,14 +154,14 @@ export class NodeRepositoryInventory implements RepositoryInventory {
     const entries: RepositoryEntry[] = [];
     const files = new Map<RelativePosixPath, { readonly bytes: ReadonlyBytes; readonly mode: number }>();
     const budget: InventoryBudget = { entries: 0, bytes: 0 };
-    const ignoredDirectories = await ignoredOutputDirectories(logicalRoot);
+    const ignoreIndex = await this.#loadIgnoreIndex(logicalRoot);
 
     await this.#walk({
       absoluteDirectory: logicalRoot,
       relativeDirectory: "",
       depth: 0,
       rootRealPath,
-      ignoredDirectories,
+      ignoreIndex,
       entries,
       files,
       budget,
@@ -188,7 +192,7 @@ export class NodeRepositoryInventory implements RepositoryInventory {
     readonly relativeDirectory: string;
     readonly depth: number;
     readonly rootRealPath: string;
-    readonly ignoredDirectories: ReadonlySet<string>;
+    readonly ignoreIndex: GitIgnoreIndex;
     /** Whether this directory is, or lies inside, one Git ignores. */
     readonly ignored?: boolean;
     readonly entries: RepositoryEntry[];
@@ -205,15 +209,20 @@ export class NodeRepositoryInventory implements RepositoryInventory {
       directoryEntries.push(entry);
     }
     directoryEntries.sort((left, right) => compareUtf8(left.name, right.name));
+    const childPath = (name: string): string =>
+      input.relativeDirectory.length === 0 ? name : `${input.relativeDirectory}/${name}`;
+    const ignoredChildren =
+      input.ignored === true
+        ? new Set<string>()
+        : await input.ignoreIndex.ignoredDirectories(
+            directoryEntries
+              .filter((entry) => entry.isDirectory() && entry.name !== ".git" && !this.#excludedDirectories.has(entry.name))
+              .map((entry) => childPath(entry.name)),
+          );
 
     for (const directoryEntry of directoryEntries) {
-      const relativeValue =
-        input.relativeDirectory.length === 0
-          ? directoryEntry.name
-          : `${input.relativeDirectory}/${directoryEntry.name}`;
-      const ignored =
-        input.ignored === true ||
-        (directoryEntry.isDirectory() && input.ignoredDirectories.has(relativeValue));
+      const relativeValue = childPath(directoryEntry.name);
+      const ignored = input.ignored === true || ignoredChildren.has(relativeValue);
       if (
         directoryEntry.name === ".git" ||
         (directoryEntry.isDirectory() && this.#excludedDirectories.has(directoryEntry.name)) ||
@@ -316,27 +325,70 @@ export class NodeRepositoryInventory implements RepositoryInventory {
   }
 }
 
+/** What Git ignores under a repository root, answered per directory listing. */
+export interface GitIgnoreIndex {
+  /** The subset of `paths` (root-relative directories) that Git ignores. */
+  ignoredDirectories(paths: readonly string[]): Promise<ReadonlySet<string>>;
+}
+
 /**
  * Directories Git ignores: output, caches and local captures, hidden or not, are not project
  * inputs. Only `inventoriedConfigurationPaths` inside them is walked; nested repositories are
- * skipped separately.
+ * skipped separately. Two listings taken before the walk answer most directories; a directory
+ * in neither (created since, for example by a build running beside the walk) is asked of
+ * `git check-ignore`, once per listing that holds such directories. Outside a Git work tree
+ * nothing is ignored.
  */
-async function ignoredOutputDirectories(root: string): Promise<ReadonlySet<string>> {
+export async function loadGitIgnoreIndex(root: string): Promise<GitIgnoreIndex> {
+  let ignored: Set<string>;
+  const known = new Set<string>();
   try {
-    const { stdout } = await execute(
-      "git",
-      ["-C", root, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"],
-      { maxBuffer: 64 * 1024 * 1024 },
-    );
-    return new Set(
-      stdout
-        .split("\0")
-        .filter((path) => path.endsWith("/"))
-        .map((path) => path.slice(0, -1)),
-    );
+    const ignoredListing = await gitLines(root, [
+      "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z",
+    ]);
+    ignored = new Set(ignoredListing.filter((path) => path.endsWith("/")).map((path) => path.slice(0, -1)));
+    for (const path of await gitLines(root, ["ls-files", "--cached", "--others", "--exclude-standard", "-z"])) {
+      for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
+        known.add(path.slice(0, slash));
+      }
+    }
   } catch {
-    return new Set();
+    return Object.freeze({ ignoredDirectories: async () => new Set<string>() });
   }
+  return Object.freeze({
+    async ignoredDirectories(paths: readonly string[]): Promise<ReadonlySet<string>> {
+      const result = new Set(paths.filter((path) => ignored.has(path)));
+      const unseen = paths.filter((path) => !ignored.has(path) && !known.has(path));
+      if (unseen.length > 0) {
+        for (const path of await checkIgnore(root, unseen)) result.add(path);
+      }
+      return result;
+    },
+  });
+}
+
+async function gitLines(root: string, args: readonly string[]): Promise<string[]> {
+  const { stdout } = await execute("git", ["-C", root, ...args], { maxBuffer: 64 * 1024 * 1024 });
+  return stdout.split("\0").filter((path) => path.length > 0);
+}
+
+/** The paths Git ignores, by `git check-ignore`; it exits 1 when none is. */
+async function checkIgnore(root: string, paths: readonly string[]): Promise<string[]> {
+  return await new Promise((resolvePaths, reject) => {
+    const child = execFile(
+      "git",
+      ["-C", root, "check-ignore", "--stdin", "-z"],
+      { maxBuffer: 64 * 1024 * 1024 },
+      (error, stdout) => {
+        if (error !== null && error.code !== 1) {
+          reject(new Error(`git check-ignore failed: ${error.message}`));
+          return;
+        }
+        resolvePaths(stdout.split("\0").filter((path) => path.length > 0));
+      },
+    );
+    child.stdin?.end(paths.map((path) => `${path}\0`).join(""));
+  });
 }
 
 /** A directory with its own `.git` (a file for a linked worktree or submodule, a directory for a clone). */
