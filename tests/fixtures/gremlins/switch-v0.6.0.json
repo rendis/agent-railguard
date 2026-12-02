@@ -15,6 +15,18 @@
           "status": "NOT COVERED",
           "line": 13,
           "column": 12
+        },
+        {
+          "type": "CONDITIONALS_NEGATION",
+          "status": "NOT COVERED",
+          "line": 15,
+          "column": 12
+        },
+        {
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "NOT COVERED",
+          "line": 15,
+          "column": 12
         }
       ]
     }
@@ -25,9 +37,10 @@
   "mutants_killed": 0,
   "mutants_lived": 0,
   "mutants_not_viable": 0,
-  "mutants_not_covered": 2,
-  "elapsed_time": 0.00119225,
+  "mutants_not_covered": 4,
+  "elapsed_time": 0.001648417,
   "mutator_statistics": {
-    "conditionals_negation": 2
+    "conditionals_negation": 3,
+    "conditionals_boundary": 1
   }
 }

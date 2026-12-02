@@ -136,11 +136,20 @@ describe("go-mutation on a real Gremlins report", () => {
 const switchReport = resolve(import.meta.dirname, "../fixtures/gremlins/switch-v0.6.0.json");
 
 /**
- * A real module with a switch whose second clause its test runs and whose first it does not.
- * Gremlins stands in for the pinned tool and writes its real v0.6.0 report; every other `go`
- * command, the coverage run and the build of the case-header helper included, is the real one.
+ * The profile Go 1.27.0's `go test -covermode=set` wrote for the same module. From Go 1.27 a
+ * clause's block starts at its first statement (`12.3`, `14.3`, `15.17`); up to Go 1.26 it starts
+ * right after the header's colon (`11.18`, `13.23`, `15.16`).
  */
-async function switchModule() {
+const go127Profile = resolve(import.meta.dirname, "../fixtures/go/switch-cover-go1.27.0.out");
+
+/**
+ * A real module with a switch: its test runs the second clause, whose body sits on the line after
+ * the header as gofmt lays it out, and the third, whose body shares the header's line; the first
+ * never runs. Gremlins stands in for the pinned tool and writes its real v0.6.0 report. Every other
+ * `go` command is the real one, the build of the case-header helper included; the coverage run is
+ * the local Go's, or, with `profile`, writes that recorded profile instead.
+ */
+async function switchModule(profile?: string) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "railguard-mutation-")));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   const bin = join(root, ".bin");
@@ -151,11 +160,13 @@ async function switchModule() {
     "package conflict", "", 'import "errors"', "", "// ErrConflict reports a version that changed since it was read.",
     'var ErrConflict = errors.New("conflict")', "", "// Check returns the version when it is still the one seen.",
     "func Check(err error, seen, version int) (int, error) {", "\tswitch {", "\tcase err != nil:", "\t\treturn 0, err",
-    "\tcase seen != version:", "\t\treturn 0, ErrConflict", "\t}", "\treturn version, nil", "}", "",
+    "\tcase seen != version:", "\t\treturn 0, ErrConflict", "\tcase seen < 0: return 0, ErrConflict", "\t}",
+    "\treturn version, nil", "}", "",
   ].join("\n"));
   await writeFile(join(root, "conflict/conflict_test.go"), [
     "package conflict", "", "import (", '\t"errors"', '\t"testing"', ")", "",
     "func TestCheckRefusesAChangedVersion(t *testing.T) {", "\tif _, err := Check(nil, 1, 2); !errors.Is(err, ErrConflict) {",
+    '\t\tt.Fatalf("got %v, want ErrConflict", err)', "\t}", "\tif _, err := Check(nil, -1, -1); !errors.Is(err, ErrConflict) {",
     '\t\tt.Fatalf("got %v, want ErrConflict", err)', "\t}", "}", "",
   ].join("\n"));
   const realGo = (await new NodeProcessRunner().run("sh", ["-c", "command -v go"], { cwd: root })).stdout.trim();
@@ -166,6 +177,11 @@ async function switchModule() {
     "  *\" unleash \"*)",
     '    while [ "$#" -gt 0 ]; do [ "$1" = "-o" ] && report=$2; shift; done',
     `    cp ${JSON.stringify(switchReport)} "$report"; exit 0 ;;`,
+    ...(profile === undefined ? [] : [
+      '  "test "*"-coverprofile="*)',
+      '    for arg in "$@"; do case "$arg" in -coverprofile=*) out=${arg#-coverprofile=} ;; esac; done',
+      `    cp ${JSON.stringify(profile)} "$out"; exit 0 ;;`,
+    ]),
     "esac",
     `exec ${JSON.stringify(realGo)} "$@"`,
     "",
@@ -188,29 +204,34 @@ async function switchModule() {
   return { judge };
 }
 
-describe("go-mutation on a NOT COVERED case header", () => {
-  it("reports it as an engine limitation when its clause's body ran", async () => {
-    const { judge } = await switchModule();
+const limitation = (position: string, type: string) =>
+  `conflict/conflict.go:${position} ${type} NOT COVERED: engine limitation, a case header has no coverage block; its clause ran`;
 
-    expect(await judge([13, 14])).toEqual({
+describe.each([
+  ["the local Go's profile", undefined],
+  ["a recorded Go 1.27 profile", go127Profile],
+])("go-mutation on a NOT COVERED case header, with %s", (_name, profile) => {
+  it("reports it as an engine limitation when its clause's body ran, on the next line or the header's", async () => {
+    const { judge } = await switchModule(profile);
+
+    expect(await judge([13, 14, 15])).toEqual({
       status: "passed",
-      summary: "0 mutant(s) killed on changed lines; 1 on case headers left to the engine's limitation",
+      summary: "0 mutant(s) killed on changed lines; 3 on case headers left to the engine's limitation",
       details: [
-        "conflict/conflict.go:13:12 CONDITIONALS_NEGATION NOT COVERED: engine limitation, a case header has no coverage block; its clause ran",
+        limitation("13:12", "CONDITIONALS_NEGATION"),
+        limitation("15:12", "CONDITIONALS_NEGATION"),
+        limitation("15:12", "CONDITIONALS_BOUNDARY"),
       ],
     });
   });
 
   it("still fails when its clause's body never ran", async () => {
-    const { judge } = await switchModule();
+    const { judge } = await switchModule(profile);
 
     expect(await judge([11, 12, 13])).toEqual({
       status: "failed",
       summary: "1 mutant(s) survived on changed lines; 1 on case headers left to the engine's limitation",
-      details: [
-        "conflict/conflict.go:11:11 CONDITIONALS_NEGATION NOT COVERED",
-        "conflict/conflict.go:13:12 CONDITIONALS_NEGATION NOT COVERED: engine limitation, a case header has no coverage block; its clause ran",
-      ],
+      details: ["conflict/conflict.go:11:11 CONDITIONALS_NEGATION NOT COVERED", limitation("13:12", "CONDITIONALS_NEGATION")],
     });
   });
 });

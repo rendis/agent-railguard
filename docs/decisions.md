@@ -753,11 +753,11 @@ mutation on every push: the push took over seven minutes instead of under half a
   profiles was rejected: it would put one profile's cost in another component's configuration.
 - **A NOT COVERED mutant in a case header whose clause ran is an engine limitation.** Go's coverage
   profile gives a `switch` or `select` case header no block: the clause's body block starts right
-  after the header's colon. Gremlins v0.6 decides coverage from that profile, so a mutant in a
+  after the header's colon up to Go 1.26, and at the body's first statement from Go 1.27. Gremlins v0.6 decides coverage from that profile, so a mutant in a
   case condition reads as NOT COVERED whatever the tests do, and a change touching one could never
   pass. With `--changed`, such a mutant is no longer a failure when the `go/ast` parser places it
-  in a case header and the block that starts right after the header's colon ran in the package's
-  own tests (`go test -covermode=set`). The report lists it apart, with its position and the
+  in a case header and a block that starts between the header's colon and the clause's end ran in
+  the package's own tests (`go test -covermode=set`), so the rule holds for either layout. The report lists it apart, with its position and the
   reason. A LIVED mutant, or a NOT COVERED one anywhere else or in a clause that never ran, still
   fails. The rule needs the Go toolchain only: the parser is a small `go/ast` helper the engine
   builds with the local `go`. The whole-repository script keeps counting every NOT COVERED

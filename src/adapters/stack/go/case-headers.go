@@ -1,6 +1,8 @@
-// Command case-headers prints, for each LINE:COLUMN of a Go source file, the LINE:COLUMN of the
-// colon that ends the switch or select case header holding it, or "-" when no header holds it.
-// Go's coverage profile starts the block of a case clause's body right after that colon.
+// Command case-headers prints, for each LINE:COLUMN of a Go source file, the span of the body of
+// the switch or select clause whose header holds it, from the header's colon to the clause's end
+// as two LINE:COLUMN values, or "-" when no header holds it. Go's coverage profile starts the
+// body's block inside that span: right after the colon up to Go 1.26, at the first statement
+// from Go 1.27.
 package main
 
 import (
@@ -12,7 +14,7 @@ import (
 )
 
 type header struct {
-	start, colon token.Pos
+	start, colon, end token.Pos
 }
 
 func main() {
@@ -30,9 +32,9 @@ func main() {
 	ast.Inspect(file, func(node ast.Node) bool {
 		switch clause := node.(type) {
 		case *ast.CaseClause:
-			headers = append(headers, header{clause.Case, clause.Colon})
+			headers = append(headers, header{clause.Case, clause.Colon, clause.End()})
 		case *ast.CommClause:
-			headers = append(headers, header{clause.Case, clause.Colon})
+			headers = append(headers, header{clause.Case, clause.Colon, clause.End()})
 		}
 		return true
 	})
@@ -56,7 +58,7 @@ func main() {
 			fmt.Printf("%s -\n", position)
 			continue
 		}
-		colon := fset.Position(held.colon)
-		fmt.Printf("%s %d:%d\n", position, colon.Line, colon.Column)
+		colon, end := fset.Position(held.colon), fset.Position(held.end)
+		fmt.Printf("%s %d:%d %d:%d\n", position, colon.Line, colon.Column, end.Line, end.Column)
 	}
 }
