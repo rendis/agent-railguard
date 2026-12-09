@@ -79,6 +79,33 @@ export function changedLineCoverage(
   return { covered, total, uncovered };
 }
 
+const generatedMarker = /^\/\/ Code generated .* DO NOT EDIT\.$/;
+
+/**
+ * Whether a Go source carries the standard generated-code marker (https://go.dev/s/generatedcode):
+ * a line `// Code generated … DO NOT EDIT.` among the comments before the package clause.
+ */
+export function isGeneratedGoSource(source: string): boolean {
+  let inBlockComment = false;
+  for (const raw of source.split("\n")) {
+    const line = raw.replace(/\r$/, "");
+    const trimmed = line.trim();
+    // Like go/ast.IsGenerated, a marker line inside a block comment counts too.
+    if (generatedMarker.test(line)) return true;
+    if (inBlockComment) {
+      inBlockComment = !trimmed.includes("*/");
+      continue;
+    }
+    if (trimmed === "" || trimmed.startsWith("//")) continue;
+    if (trimmed.startsWith("/*")) {
+      inBlockComment = !trimmed.slice(2).includes("*/");
+      continue;
+    }
+    return false;
+  }
+  return false;
+}
+
 /** Renders `[3, 4, 5, 9]` as `3-5, 9`. */
 export function lineRanges(lines: readonly number[]): string {
   const ranges: string[] = [];

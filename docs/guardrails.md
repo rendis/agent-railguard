@@ -21,7 +21,7 @@ Each check looks only at what the change touched:
 | Dead code | functions in changed production files that no `main` package reaches (`deadcode`); code only tests use is dead |
 | golangci-lint | issues on new or modified lines |
 | Architecture | imports of the changed files |
-| Coverage | changed lines with statements: 100% in core, 80% in the rest |
+| Coverage | changed lines with statements: 100% in core, 80% in the rest; files with Go's generated-code marker (`// Code generated … DO NOT EDIT.`) are skipped and listed |
 | Mutation | mutants over changed lines: all must die; a NOT COVERED one in a `case` header whose clause body ran is listed as an engine limitation ([D-037](decisions.md#d-037--a-profile-chooses-its-git-hooks-a-case-header-is-the-engines-limitation)) |
 | `go mod verify`, govulncheck | only if `go.mod` or `go.sum` change |
 | E2E | if the module changed |

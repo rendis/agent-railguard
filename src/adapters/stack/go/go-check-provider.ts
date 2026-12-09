@@ -15,7 +15,7 @@ import {
   type ProcessRunner,
 } from "../../../domain/verification/checks.js";
 import caseHeadersSource from "./case-headers.go";
-import { changedLineCoverage, lineRanges, parseCoverProfile } from "./go-coverage.js";
+import { changedLineCoverage, isGeneratedGoSource, lineRanges, parseCoverProfile } from "./go-coverage.js";
 import { deadcodeModule, goFullCheck, gremlinsOverrides, noCore, noProgram } from "./go-full-checks.js";
 
 const minute = 60_000;
@@ -172,8 +172,20 @@ class GoUnit {
   }
 
   public async coverage(): Promise<CheckOutcome> {
-    const changedSources = new Map([...this.#changed].filter(([file]) => isProductionGoFile(file)));
-    if (changedSources.size === 0) return skipped("No production Go file changed");
+    const productionSources = [...this.#changed].filter(([file]) => isProductionGoFile(file));
+    if (productionSources.length === 0) return skipped("No production Go file changed");
+    // Generated code (https://go.dev/s/generatedcode) is not held to changed-line coverage, but it is
+    // listed so nothing leaves the measurement silently.
+    const generated = new Set<string>();
+    for (const [file] of productionSources) {
+      if (await this.#isGenerated(file)) generated.add(file);
+    }
+    const generatedDetails = [...generated].sort()
+      .map((file) => `${posix.join(this.#request.unitRoot, file)}: skipped, generated code`);
+    const changedSources = new Map(productionSources.filter(([file]) => !generated.has(file)));
+    if (changedSources.size === 0) {
+      return { status: "skipped", summary: `Only generated Go files changed; ${generated.size} skipped`, details: generatedDetails };
+    }
     const modulePath = await this.#modulePath();
     if (modulePath === null) return unavailable("go.mod has no module directive");
     const scratch = await mkdtemp(join(tmpdir(), "railguard-coverage-"));
@@ -228,10 +240,11 @@ class GoUnit {
       const uncovered = [...core.uncovered, ...other.uncovered]
         .map(([file, missing]) => `${unitPath(file)}: uncovered lines ${lineRanges(missing)}`);
       const summary = `Changed-line coverage: core ${percent(core)}, other ${percent(other)}` +
-        (outside.length === 0 ? "" : `; ${outside.length} changed file(s) not measured`);
+        (outside.length === 0 ? "" : `; ${outside.length} changed file(s) not measured`) +
+        (generated.size === 0 ? "" : `; ${generated.size} generated file(s) skipped`);
       return problems.length === 0
-        ? passed(summary, [...outside, ...warnings])
-        : failed(summary, [...problems, ...uncovered, ...outside, ...warnings]);
+        ? passed(summary, [...outside, ...generatedDetails, ...warnings])
+        : failed(summary, [...problems, ...uncovered, ...outside, ...generatedDetails, ...warnings]);
     } finally {
       await rm(scratch, { recursive: true, force: true });
     }
@@ -520,6 +533,15 @@ class GoUnit {
         `Pin it with: go get -tool -modfile=${modfile} <module>@<version>`,
       ]),
     };
+  }
+
+  async #isGenerated(file: string): Promise<boolean> {
+    try {
+      return isGeneratedGoSource(await readFile(join(this.#dir, file), "utf8"));
+    } catch {
+      // A deleted file has no header to read and no lines left to measure.
+      return false;
+    }
   }
 
   async #modulePath(): Promise<string | null> {
