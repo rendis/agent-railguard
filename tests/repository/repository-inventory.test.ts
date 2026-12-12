@@ -14,7 +14,7 @@ import {
   loadGitIgnoreIndex,
 } from "../../src/adapters/platform/repository-inventory/node-repository-inventory.js";
 import type { ExecutableProbe } from "../../src/domain/harness/model.js";
-import { relativePosixPath } from "../../src/domain/shared/types.js";
+import { relativePosixPath, sha256 } from "../../src/domain/shared/types.js";
 import { createTempRepository } from "../helpers/temp-repository.js";
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -57,6 +57,32 @@ describe("NodeRepositoryInventory", () => {
     await expect(snapshot.read(relativePosixPath("go.mod"), 4)).rejects.toThrow(
       "exceeds read limit",
     );
+  });
+
+  it("fingerprints large files in full and validates deferred reads against the snapshot", async () => {
+    const path = relativePosixPath("records.bin");
+    const content = Buffer.alloc(32 * 1024 * 1024 + 1);
+    content[content.length - 1] = 1;
+    const repository = await createTempRepository({ [path]: content });
+    cleanups.push(repository.cleanup);
+    const inventory = new NodeRepositoryInventory();
+    const snapshot = await inventory.snapshot(repository.root);
+    expect(snapshot.entries).toMatchObject([{ path, size: content.length, digest: sha256(content) }]);
+    await expect(snapshot.read(path, content.length - 1)).rejects.toThrow("exceeds read limit");
+    const read = await snapshot.read(path, content.length);
+    expect(read.bytes.digest()).toBe(sha256(content));
+
+    content[content.length - 1] = 2;
+    await writeFile(join(repository.root, path), content);
+    await expect(snapshot.read(path, content.length)).rejects.toThrow("changed");
+    expect((await inventory.snapshot(repository.root)).fingerprint).not.toBe(snapshot.fingerprint);
+  });
+
+  it("keeps explicit aggregate limits even though the default inventory has no byte cap", async () => {
+    const repository = await createTempRepository({ first: "abc", second: "def" });
+    cleanups.push(repository.cleanup);
+    const inventory = new NodeRepositoryInventory({ maxTotalBytes: 5 });
+    await expect(inventory.snapshot(repository.root)).rejects.toThrow("total byte limit 5");
   });
 
   it("records an escaping symlink without traversing it", async () => {

@@ -72,8 +72,15 @@ instead of fixing the cause; this profile makes that visible:
 - **verify:** fails if the change adds or modifies more than `max_changed_lines` lines
   (400 by default) outside tests, generated code, lockfiles and harness configuration. A
   large diff is not reviewed. Binary files do not count; every new text file counts in
-  full, whatever its size. A text file larger than 16 MiB fails the integrity check
-  because it cannot be scanned.
+  full, whatever its size, unless excluded below.
+
+The integrity check blocks changed text files larger than 16 MiB by default.
+To scan up to 32 MiB per file, set `max_scanned_bytes: ["33554432"]` under
+`verification-profile:change-guard` inputs in `.railguard/project.yaml`. Use one
+positive byte count (up to 15 digits) or `["unlimited"]` to scan regardless of size.
+Larger scans use more memory. Data excluded from line counts still gets scanned for suppressions.
+Repository inventory is separate and has no default byte limit. When Git omits the
+patch for a large text file, the guard checks the whole file.
 
 A finding is accepted by a person, in one of two ways
 ([acceptance](#accepting-a-finding)):

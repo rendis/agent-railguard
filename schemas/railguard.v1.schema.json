@@ -198,6 +198,10 @@
                   "minLength": 1
                 }
               },
+              "max_items": {
+                "type": "integer",
+                "minimum": 1
+              },
               "item_pattern": {
                 "type": "string",
                 "minLength": 1

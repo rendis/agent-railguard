@@ -203,6 +203,10 @@ function normalizeInputs(
       continue;
     }
     const strings = value as string[];
+    if (definition.maxItems !== undefined && strings.length > definition.maxItems) {
+      diagnostics.push(projectDiagnostic("project-state.input-count", `Input ${id} accepts at most ${definition.maxItems} item(s).`, [id], [ref]));
+      continue;
+    }
     if (new Set(strings).size !== strings.length) {
       diagnostics.push(projectDiagnostic("project-state.input-duplicate", `Input ${id} contains duplicate values.`, strings, [ref]));
       continue;

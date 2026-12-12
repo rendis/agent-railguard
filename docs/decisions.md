@@ -767,6 +767,23 @@ What would prove this wrong: a case condition whose mutant the tests would not k
 clause ran, such as `case a, b:` where only `a` was ever evaluated. The rule claims reachability,
 not a kill, which is why the report keeps the mutant visible instead of counting it as killed.
 
+### D-038 — Inventory and change checks handle large files independently
+
+The old 32 MiB per-file and 512 MiB aggregate inventory limits stopped every command before
+it could load a project's verification profile. Every regular file still contributes its full
+SHA-256 digest. The inventory retains up to 4 MiB per file and 64 MiB in total, hashing the
+rest in chunks. A later read checks the caller's byte limit first and can return uncached
+content only if its size, digest and mode match the snapshot.
+
+The change guard keeps its 16 MiB default for changed text. A project can raise
+`max_scanned_bytes` or set it to `["unlimited"]` to scan the full text. The scan still needs
+memory for the file and its findings. Excluding data from line counts never exempts it from
+integrity checks. Git patch bodies are discarded while reading hunk headers, and index and
+base blobs are read in full so the process diagnostic limit cannot hide a later finding.
+
+A changed last byte that leaves the fingerprint unchanged, a deferred read returning new
+content or a missed finding after a large hunk would invalidate this design.
+
 ## Closed observable flow
 
 ```text

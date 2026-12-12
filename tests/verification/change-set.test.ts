@@ -80,6 +80,58 @@ describe("NodeChangeSetReader", () => {
     expect((await reader.read(root)).files.has("untracked.go")).toBe(true);
   });
 
+  it("keeps later hunks, files and revision text past the process output limit", async () => {
+    const root = await repository({ "a.txt": "first\nkeep\nlast\n", "z.txt": "old\n" });
+    const text = `${"a".repeat(9 * 1024 * 1024)}\nkeep\nchanged\n`;
+    await writeFile(join(root, "a.txt"), text);
+    await writeFile(join(root, "z.txt"), "new\n");
+    await git(root, "add", "-A");
+    const reader = new NodeChangeSetReader(new NodeProcessRunner());
+
+    const changes = await reader.read(root, undefined, { staged: true });
+
+    expect(changes.files.get("a.txt")).toEqual(new Set([1, 3]));
+    expect(changes.files.get("z.txt")).toEqual(new Set([1]));
+    await git(root, "commit", "-qm", "large change");
+    expect((await reader.show(root, "HEAD", "a.txt"))?.length).toBe(text.length);
+    expect(await reader.show(root, "HEAD", "absent.txt")).toBeNull();
+  });
+
+  it("keeps changed and deleted paths when Git treats large text as binary", async () => {
+    const text = "item\n".repeat(8192);
+    const root = await repository({ "data file.txt": text, "deleted.txt": text });
+    await git(root, "config", "core.bigFileThreshold", "1024");
+    await writeFile(join(root, "data file.txt"), text + "new\n");
+    await rm(join(root, "deleted.txt"));
+    await git(root, "add", "-A");
+    const changes = await new NodeChangeSetReader(new NodeProcessRunner()).read(root, undefined, { staged: true });
+    expect(changes.files.get("data file.txt")).toBe("all");
+    expect(changes.deleted).toEqual(["deleted.txt"]);
+  });
+
+  it("reads a 95 MiB staged blob through its last byte even after a working tree edit", async () => {
+    const root = await repository({ "data.txt": "initial\n" });
+    const size = 95 * 1024 * 1024;
+    const data = Buffer.alloc(size, "a");
+    data.write("end", size - 3);
+    await writeFile(join(root, "data.txt"), data);
+    await git(root, "add", "data.txt");
+    await writeFile(join(root, "data.txt"), "unstaged\n");
+
+    const content = await new NodeChangeSetReader(new NodeProcessRunner()).content(root, "data.txt", true);
+
+    expect(content?.length).toBe(size);
+    expect(content?.subarray(-3).toString()).toBe("end");
+  });
+
+  it("rejects an unreadable staged blob instead of treating it as an absent file", async () => {
+    const root = await repository({ "data.txt": "initial\n" });
+    await git(root, "update-index", "--cacheinfo", "100644", "1".repeat(40), "data.txt");
+    const reader = new NodeChangeSetReader(new NodeProcessRunner());
+
+    await expect(reader.content(root, "data.txt", true)).rejects.toThrow(/cat-file/);
+  });
+
   it("reads nothing for a commit that stages no file, such as an empty commit with a trailer", async () => {
     const root = await repository({ "src/a.go": "package a\n", "src/a_test.go": "package a\n" });
     await git(root, "checkout", "-q", "-b", "feature");

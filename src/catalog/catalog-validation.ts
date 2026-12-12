@@ -128,16 +128,19 @@ export function validateCatalog(
           continue;
         }
         const rejectedDefaults = input.default.filter((value) => !pattern.test(value));
-        if (rejectedDefaults.length > 0) {
+        const tooMany = input.maxItems !== undefined && input.default.length > input.maxItems;
+        if (rejectedDefaults.length > 0 || tooMany) {
           diagnostics.push(
             diagnostic({
               code: "catalog.input.default-invalid",
               phase: "catalog",
-              message: "A verification input default is rejected by its item pattern.",
+              message: tooMany
+                ? "A verification input has more defaults than max_items allows."
+                : "A verification input default is rejected by its item pattern.",
               path: relativePosixPath("railguard.yaml"),
               pointer: `${entry.authoringPointer}/inputs/${input.id}/default`,
               subjects: [component.ref],
-              evidence: rejectedDefaults,
+              evidence: tooMany ? input.default : rejectedDefaults,
             }),
           );
         }
