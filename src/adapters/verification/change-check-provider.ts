@@ -21,8 +21,6 @@ import type {
 } from "../../domain/verification/checks.js";
 import { ChangeAcceptance } from "./change-acceptance.js";
 
-const maxScannedBytes = 16 * 1024 * 1024;
-
 /** Stack-independent checks that judge the shape of a change rather than its code. */
 export class ChangeCheckProvider implements CheckProvider {
   public readonly kinds = ["change-integrity", "change-size"] as const;
@@ -51,6 +49,8 @@ export class ChangeCheckProvider implements CheckProvider {
   }
 
   async #integrity(request: CheckRequest, changes: ChangeSet, justified: readonly Justification[]): Promise<CheckOutcome> {
+    const limit = request.inputs.max_scanned_bytes?.[0];
+    const maxScannedBytes = limit === "unlimited" ? Infinity : Number(limit ?? 16 * 1024 * 1024);
     const protectedPaths = request.inputs.protected_paths ?? [];
     // An entry overrides the default of its kind only: relaxing one kind keeps the other defaults.
     const policy = findingPolicy([...defaultFindingPolicy, ...(request.inputs.finding_policy ?? [])]);
@@ -70,7 +70,7 @@ export class ChangeCheckProvider implements CheckProvider {
       const content = await this.changeSets.content(request.repositoryRoot, path, changes.staged);
       if (content === null || isBinary(content)) continue;
       if (content.length > maxScannedBytes) {
-        add("unscannable", [`${path}: too large to scan for suppressions (over ${maxScannedBytes / 1024 / 1024} MiB)`], () => path);
+        add("unscannable", [`${path}: too large to scan for suppressions (over max_scanned_bytes of ${maxScannedBytes} bytes)`], () => path);
         continue;
       }
       // A line number moves with every rebase; the marker and its text identify the finding.
@@ -82,8 +82,8 @@ export class ChangeCheckProvider implements CheckProvider {
       }
     }
     const tests = testChanges(
-      await this.#changedTests(request.repositoryRoot, changes),
-      await this.#goneSymbols(request.repositoryRoot, changes),
+      await this.#changedTests(request.repositoryRoot, changes, maxScannedBytes),
+      await this.#goneSymbols(request.repositoryRoot, changes, maxScannedBytes),
     );
     add("test-deleted", tests.deleted);
     add("test-removed", tests.removed);
@@ -191,12 +191,13 @@ export class ChangeCheckProvider implements CheckProvider {
   async #changedTests(
     root: string,
     changes: ChangeSet,
+    maxScannedBytes: number,
   ): Promise<{ path: string; before: string; after: string; deleted?: boolean }[]> {
     const tests: { path: string; before: string; after: string; deleted?: boolean }[] = [];
     for (const path of changes.deleted) {
       if (!isTestFile(path)) continue;
       const before = changes.base === null ? "" : await this.#atBase(root, changes.base, path);
-      tests.push({ path, before: before.length > maxScannedBytes ? "" : before, after: "", deleted: true });
+      tests.push({ path, before: Buffer.byteLength(before) > maxScannedBytes ? "" : before, after: "", deleted: true });
     }
     if (changes.base === null) return tests;
     for (const path of changes.files.keys()) {
@@ -212,7 +213,7 @@ export class ChangeCheckProvider implements CheckProvider {
    * Symbols that production files the change edits or deletes declared at the base and that no
    * file the change leaves, tracked or untracked, mentions anymore: code removed from the repository.
    */
-  async #goneSymbols(root: string, changes: ChangeSet): Promise<ReadonlySet<string>> {
+  async #goneSymbols(root: string, changes: ChangeSet, maxScannedBytes: number): Promise<ReadonlySet<string>> {
     if (changes.base === null) return new Set();
     const files: { path: string; before: string; after: string }[] = [];
     for (const path of [...changes.files.keys(), ...changes.deleted]) {
@@ -220,7 +221,7 @@ export class ChangeCheckProvider implements CheckProvider {
       const before = await this.#atBase(root, changes.base, path);
       const content = changes.files.has(path) ? await this.changeSets.content(root, path, changes.staged) : null;
       const after = content === null || isBinary(content) ? "" : content.toString("utf8");
-      if (before.length > maxScannedBytes || after.length > maxScannedBytes) continue;
+      if (Buffer.byteLength(before) > maxScannedBytes || Buffer.byteLength(after) > maxScannedBytes) continue;
       files.push({ path, before, after });
     }
     const candidates = new Set(removedSymbols(files));
@@ -242,9 +243,9 @@ export class ChangeCheckProvider implements CheckProvider {
   /** A file as the base held it; empty when the change adds it. */
   async #atBase(root: string, base: string, path: string): Promise<string> {
     if (!(await this.#existsAtBase(root, base, path))) return "";
-    const result = await this.process.run("git", ["cat-file", "blob", `${base}:${path}`], { cwd: root, timeoutMs: 30_000 });
-    if (result.exitCode !== 0) throw new Error(`Cannot read ${path} at ${base}: ${result.stderr.trim()}`);
-    return result.stdout;
+    const content = await this.changeSets.show(root, base, path);
+    if (content === null) throw new Error(`Cannot read ${path} at ${base}`);
+    return content;
   }
 
   async #existsAtBase(root: string, base: string | null, path: string): Promise<boolean> {

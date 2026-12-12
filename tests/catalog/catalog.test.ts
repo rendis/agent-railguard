@@ -299,6 +299,23 @@ describe("FilesystemCatalog", () => {
     }
   });
 
+  it("rejects default values exceeding a profile input's max_items", async () => {
+    const source = qualityAuthoring("check").replace(
+      '          default: ["./..."]',
+      '          max_items: 1\n          default: ["./...", "./other"]',
+    );
+    const root = await createTempRepository({ "railguard.yaml": source });
+    try {
+      const result = await new FilesystemCatalog({
+        catalogFile: join(root.root, "railguard.yaml"),
+        supportedLanguages,
+      }).load();
+      expect(result).toMatchObject({ kind: "invalid", diagnostics: [{ code: "catalog.input.default-invalid" }] });
+    } finally {
+      await root.cleanup();
+    }
+  });
+
   it("rejects a verification input pattern that cannot be compiled", async () => {
     const source = qualityAuthoring("check").replace(
       '          item_pattern: "^\\\\./.*$"',

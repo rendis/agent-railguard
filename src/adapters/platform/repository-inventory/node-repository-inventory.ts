@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, opendir, readlink, realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
@@ -18,6 +19,7 @@ import {
   relativePosixPath,
   sha256,
   type RelativePosixPath,
+  type Sha256Digest,
 } from "../../../domain/shared/types.js";
 import { posixFileModes } from "../file-mode/file-mode.js";
 
@@ -78,17 +80,72 @@ const execute = promisify(execFile);
 interface InventoryBudget {
   entries: number;
   bytes: number;
+  cached: number;
+}
+
+// Bound the cache while keeping every byte in the fingerprint.
+const cacheFileBytes = 4 * 1024 * 1024;
+const cacheTotalBytes = 64 * 1024 * 1024;
+
+interface CapturedFile {
+  readonly entry: RepositoryFileEntry;
+  readonly bytes: ReadonlyBytes | undefined;
+}
+
+async function captureFile(
+  root: string,
+  path: RelativePosixPath,
+  size: number,
+  retain: boolean,
+): Promise<CapturedFile> {
+  const absolutePath = resolve(root, path);
+  const noFollow = "O_NOFOLLOW" in constants ? constants.O_NOFOLLOW : 0;
+  const handle = await open(absolutePath, constants.O_RDONLY | noFollow);
+  try {
+    const opened = await handle.stat();
+    if (!opened.isFile() || opened.size !== size) {
+      throw new Error(`Repository file changed during inventory: ${path}`);
+    }
+    if (!isInsideRoot(root, await realpath(absolutePath))) {
+      throw new Error(`Repository file escapes root: ${path}`);
+    }
+    const hash = createHash("sha256");
+    const buffer = Buffer.allocUnsafe(retain ? size : Math.min(size, 256 * 1024));
+    let offset = 0;
+    while (offset < size) {
+      const start = retain ? offset : 0;
+      const length = Math.min(size - offset, buffer.length - start);
+      const { bytesRead } = await handle.read(buffer, start, length, offset);
+      if (bytesRead === 0) throw new Error(`Repository file changed during inventory: ${path}`);
+      hash.update(buffer.subarray(start, start + bytesRead));
+      offset += bytesRead;
+    }
+    const end = await handle.stat();
+    if (end.size !== size || end.mtimeMs !== opened.mtimeMs || end.mode !== opened.mode) {
+      throw new Error(`Repository file changed during inventory: ${path}`);
+    }
+    const entry: RepositoryFileEntry = Object.freeze({
+      kind: "file",
+      path,
+      mode: opened.mode & 0o777,
+      size,
+      digest: `sha256:${hash.digest("hex")}` as Sha256Digest,
+    });
+    return { entry, bytes: retain ? new ReadonlyBytes(buffer) : undefined };
+  } finally {
+    await handle.close();
+  }
 }
 
 class CapturedRepositorySnapshot implements RepositorySnapshot {
-  readonly #files: ReadonlyMap<RelativePosixPath, { readonly bytes: ReadonlyBytes; readonly mode: number }>;
+  readonly #files: ReadonlyMap<RelativePosixPath, CapturedFile>;
 
   public constructor(
     public readonly logicalRoot: string,
     public readonly realRoot: string,
     public readonly fingerprint: ReturnType<typeof sha256>,
     public readonly entries: readonly RepositoryEntry[],
-    files: ReadonlyMap<RelativePosixPath, { readonly bytes: ReadonlyBytes; readonly mode: number }>,
+    files: ReadonlyMap<RelativePosixPath, CapturedFile>,
     public readonly posixModes: boolean = posixFileModes,
   ) {
     this.#files = files;
@@ -102,15 +159,16 @@ class CapturedRepositorySnapshot implements RepositorySnapshot {
     if (file === undefined) {
       throw new Error(`Snapshot path is not a regular file: ${path}`);
     }
-    if (file.bytes.byteLength > maxBytes) {
+    const { mode, digest, size } = file.entry;
+    if (size > maxBytes) {
       throw new Error(`Snapshot path exceeds read limit: ${path}`);
     }
-    return Object.freeze({
-      path,
-      mode: file.mode,
-      digest: file.bytes.digest(),
-      bytes: new ReadonlyBytes(file.bytes.copy()),
-    });
+    // Deferred reads may return only the bytes and mode captured by this snapshot.
+    const source = file.bytes === undefined ? await captureFile(this.realRoot, path, size, true) : file;
+    if (source.bytes === undefined || source.entry.digest !== digest || source.entry.mode !== mode) {
+      throw new Error(`Repository file changed since inventory: ${path}`);
+    }
+    return Object.freeze({ path, mode, digest, bytes: source.bytes });
   }
 }
 
@@ -125,8 +183,8 @@ export class NodeRepositoryInventory implements RepositoryInventory {
   public constructor(options: RepositoryInventoryOptions = {}) {
     this.#maxEntries = options.maxEntries ?? 50_000;
     this.#maxDepth = options.maxDepth ?? 64;
-    this.#maxFileBytes = options.maxFileBytes ?? 32 * 1024 * 1024;
-    this.#maxTotalBytes = options.maxTotalBytes ?? 512 * 1024 * 1024;
+    this.#maxFileBytes = options.maxFileBytes ?? Number.MAX_SAFE_INTEGER;
+    this.#maxTotalBytes = options.maxTotalBytes ?? Number.MAX_SAFE_INTEGER;
     this.#excludedDirectories = new Set(
       options.excludedDirectories ?? defaultExcludedDirectories,
     );
@@ -152,8 +210,8 @@ export class NodeRepositoryInventory implements RepositoryInventory {
     }
     const rootRealPath = await realpath(logicalRoot);
     const entries: RepositoryEntry[] = [];
-    const files = new Map<RelativePosixPath, { readonly bytes: ReadonlyBytes; readonly mode: number }>();
-    const budget: InventoryBudget = { entries: 0, bytes: 0 };
+    const files = new Map<RelativePosixPath, CapturedFile>();
+    const budget: InventoryBudget = { entries: 0, bytes: 0, cached: 0 };
     const ignoreIndex = await this.#loadIgnoreIndex(logicalRoot);
 
     await this.#walk({
@@ -196,7 +254,7 @@ export class NodeRepositoryInventory implements RepositoryInventory {
     /** Whether this directory is, or lies inside, one Git ignores. */
     readonly ignored?: boolean;
     readonly entries: RepositoryEntry[];
-    readonly files: Map<RelativePosixPath, { readonly bytes: ReadonlyBytes; readonly mode: number }>;
+    readonly files: Map<RelativePosixPath, CapturedFile>;
     readonly budget: InventoryBudget;
   }): Promise<void> {
     if (input.depth > this.#maxDepth) {
@@ -293,34 +351,11 @@ export class NodeRepositoryInventory implements RepositoryInventory {
         throw new Error(`Repository inventory exceeded total byte limit ${this.#maxTotalBytes}`);
       }
 
-      const noFollow = "O_NOFOLLOW" in constants ? constants.O_NOFOLLOW : 0;
-      const handle = await open(absolutePath, constants.O_RDONLY | noFollow);
-      let bytes: Uint8Array;
-      let fileMode: number;
-      try {
-        const openedStat = await handle.stat();
-        if (!openedStat.isFile() || openedStat.size !== pathStat.size) {
-          throw new Error(`Repository file changed during inventory: ${path}`);
-        }
-        bytes = await handle.readFile();
-        fileMode = openedStat.mode & 0o777;
-      } finally {
-        await handle.close();
-      }
-      const resolvedFile = await realpath(absolutePath);
-      if (!isInsideRoot(input.rootRealPath, resolvedFile)) {
-        throw new Error(`Repository file escapes root: ${path}`);
-      }
-      const readonlyBytes = new ReadonlyBytes(bytes);
-      const entry: RepositoryFileEntry = Object.freeze({
-        kind: "file",
-        path,
-        mode: fileMode,
-        size: readonlyBytes.byteLength,
-        digest: readonlyBytes.digest(),
-      });
-      input.entries.push(entry);
-      input.files.set(path, { bytes: readonlyBytes, mode: fileMode });
+      const retain = pathStat.size <= Math.min(cacheFileBytes, cacheTotalBytes - input.budget.cached);
+      const file = await captureFile(input.rootRealPath, path, pathStat.size, retain);
+      input.budget.cached += file.bytes?.byteLength ?? 0;
+      input.entries.push(file.entry);
+      input.files.set(path, file);
     }
   }
 }

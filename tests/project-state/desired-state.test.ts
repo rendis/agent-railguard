@@ -84,6 +84,19 @@ selections:
     if (withInputs.kind === "invalid") expect(withInputs.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(["project-state.disabled-inputs"]);
   });
 
+  it("accepts positive scan limits or unlimited and rejects invalid byte counts", async () => {
+    const module = new DesiredStateModule();
+    const catalog = await readyCatalog();
+    const evaluate = (...values: string[]) => module.evaluate({
+      kind: "draft",
+      targets: [],
+      selections: [{ ref: "verification-profile:change-guard", inputs: { max_scanned_bytes: values } }],
+    }, catalog);
+    expect(evaluate("9", "100").kind).toBe("invalid");
+    for (const value of ["1", "33554432", "unlimited"]) expect(evaluate(value).kind).toBe("ready");
+    for (const value of ["0", "-1", "1.5", "32MiB", "9007199254740992"]) expect(evaluate(value).kind).toBe("invalid");
+  });
+
   it("renders an empty project deterministically without blocking a new repository", async () => {
     const module = new DesiredStateModule();
     const catalog = await readyCatalog();

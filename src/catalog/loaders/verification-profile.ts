@@ -20,6 +20,7 @@ export interface VerificationProfileDefinition {
       {
         readonly type: "string-list";
         readonly default: readonly string[];
+        readonly max_items?: number;
         readonly item_pattern: string;
       }
     >
@@ -49,6 +50,7 @@ export function loadVerificationProfile(
           id,
           type: input.type,
           default: Object.freeze([...input.default].sort(compareUtf8)),
+          ...(input.max_items === undefined ? {} : { maxItems: input.max_items }),
           itemPattern: input.item_pattern,
         }),
       ),

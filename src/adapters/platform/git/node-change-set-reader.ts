@@ -1,4 +1,5 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -11,8 +12,6 @@ import {
 } from "../../../domain/verification/checks.js";
 
 const execute = promisify(execFile);
-// Above the 16 MiB the change guard scans, so an oversized staged file is still reported as such.
-const maximumBlobBytes = 64 * 1024 * 1024;
 const defaultBranchCandidates = ["origin/main", "origin/master", "main", "master"];
 
 /**
@@ -43,9 +42,10 @@ export class NodeChangeSetReader implements ChangeSetReader {
     if (staged && (await this.process.run("git", ["diff", "--cached", "--quiet", "HEAD", "--"], { cwd: root, timeoutMs: 60_000 })).exitCode === 0) {
       return Object.freeze({ base: base.commit, baseRef: base.label, files, deleted: Object.freeze(deleted), staged });
     }
-    const diff = await this.#git(root, [
+    const diff = await diffHeaders(root, [
       "-c", "core.quotePath=false",
-      "diff", ...(staged ? ["--cached"] : []), "--no-ext-diff", "--no-color", "--no-renames", "--unified=0", base.commit, "--",
+      "diff", ...(staged ? ["--cached"] : []), "--no-ext-diff", "--no-color", "--no-renames", "--raw", "--patch", "--unified=0",
+      "--output-indicator-new=>", "--output-indicator-old=<", base.commit, "--",
     ]);
     if (diff === null) throw new Error(`Cannot diff the ${staged ? "index" : "working tree"} against ${base.label}`);
     const parsed = parseUnifiedDiff(diff);
@@ -65,24 +65,21 @@ export class NodeChangeSetReader implements ChangeSetReader {
 
   public async content(root: string, path: string, staged: boolean): Promise<Buffer | null> {
     if (!staged) return await readFile(join(root, path)).catch(() => null);
-    const type = await this.#git(root, ["cat-file", "-t", `:${path}`]);
-    if (type?.trim() !== "blob") return null;
-    try {
-      const { stdout } = await execute("git", ["cat-file", "blob", `:${path}`], {
-        cwd: root,
-        encoding: "buffer",
-        maxBuffer: maximumBlobBytes,
-        timeout: 60_000,
-        windowsHide: true,
-      });
-      return stdout;
-    } catch {
-      return null;
-    }
+    return await this.#blob(root, path);
   }
 
   public async show(root: string, revision: string, path: string): Promise<string | null> {
-    return await this.#git(root, ["show", `${revision}:${path}`]);
+    return (await this.#blob(root, path, revision))?.toString("utf8") ?? null;
+  }
+
+  /** Resolve the entry first so an absent file is distinct from a blob Git fails to read. */
+  async #blob(root: string, path: string, revision?: string): Promise<Buffer | null> {
+    const lookup = revision === undefined ? ["ls-files", "--stage", "-z"] : ["ls-tree", "-z", revision];
+    const entry = await gitOutput(root, ["--literal-pathspecs", ...lookup, "--", path]);
+    // Only blobs at stage zero or in the requested tree, excluding gitlinks and directory matches.
+    const match = /^(?:100[0-7]{3}|120000) (?:blob )?([0-9a-f]+)(?: 0)?\t([^\0]+)\0$/u.exec(entry.toString("utf8"));
+    if (match?.[1] === undefined || match[2] !== path) return null;
+    return await gitOutput(root, ["cat-file", "blob", match[1]]);
   }
 
   async #base(root: string, explicit: string | undefined): Promise<{ commit: string; label: string }> {
@@ -112,12 +109,41 @@ export class NodeChangeSetReader implements ChangeSetReader {
   }
 
   async #list(root: string, args: readonly string[]): Promise<readonly string[]> {
-    const output = await this.#git(root, args);
-    return output === null ? [] : output.split("\0").filter((path) => path.length > 0);
+    const output = await gitOutput(root, args);
+    return output.toString("utf8").split("\0").filter((path) => path.length > 0);
   }
 
   async #git(root: string, args: readonly string[]): Promise<string | null> {
     const result = await this.process.run("git", args, { cwd: root, timeoutMs: 60_000 });
     return result.exitCode === 0 ? result.stdout : null;
   }
+}
+
+/** Git data must reach the caller intact, unlike the bounded diagnostics of a process run. */
+async function gitOutput(root: string, args: readonly string[]): Promise<Buffer> {
+  const { stdout } = await execute("git", args, {
+    cwd: root, encoding: "buffer", maxBuffer: Infinity, timeout: 60_000, windowsHide: true,
+  });
+  return stdout;
+}
+
+/** Discard patch bodies as they arrive, even when a single added or removed line spans many chunks. */
+async function diffHeaders(root: string, args: readonly string[]): Promise<string | null> {
+  const child = spawn("git", args, {
+    cwd: root, stdio: ["ignore", "pipe", "ignore"], timeout: 60_000, windowsHide: true,
+  });
+  const headers: string[] = [];
+  let partial: string | null = "";
+  child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+    const lines = chunk.split("\n");
+    for (const [index, line] of lines.entries()) {
+      if (partial === "" && (line.startsWith(">") || line.startsWith("<"))) partial = null;
+      if (partial !== null) partial += line;
+      if (index === lines.length - 1) break;
+      if (partial !== null) headers.push(partial);
+      partial = "";
+    }
+  });
+  const [code] = await once(child, "close");
+  return code === 0 ? headers.join("\n") : null;
 }

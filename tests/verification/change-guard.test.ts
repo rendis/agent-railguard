@@ -823,6 +823,33 @@ describe("ChangeCheckProvider", () => {
     expect(outcome).toMatchObject({ status: "failed", details: ["large.go: 3072", "late-nul.go: 1002", expect.any(String), expect.any(String)] });
   });
 
+  it("scans large data up to a custom byte limit and catches suppressions beyond it when unlimited", async () => {
+    const { root } = await repository({ "a.go": "package a\n" });
+    const data = `${"x".repeat(1023)}\n`.repeat(17 * 1024);
+    const path = join(root, "large.csv");
+    await writeFile(path, data);
+    const inputs = { max_scanned_bytes: [String(Buffer.byteLength(data))] };
+
+    expect(await provider().run("change-integrity", await request(root, inputs))).toMatchObject({ status: "passed" });
+    await writeFile(path, data + "NOSONAR\n");
+    const blocked = await provider().run("change-integrity", await request(root, inputs));
+    expect(blocked.details[0]).toContain("too large to scan");
+    const scanned = await provider().run("change-integrity", await request(root, { max_scanned_bytes: ["unlimited"] }));
+    expect(scanned.status).toBe("failed");
+    expect(scanned.details[0]).toContain("large.csv:17409: security suppression");
+  });
+
+  it("detects a test removed from the end of a large base file when scanning is unlimited", async () => {
+    const prefix = "package a\n" + `//${"x".repeat(1021)}\n`.repeat(17 * 1024);
+    const { root, git } = await repository({ "a_test.go": prefix + "func TestLast(t *testing.T) {}\n" });
+    await git("checkout", "-q", "-b", "feature");
+    await writeFile(join(root, "a_test.go"), prefix);
+
+    const outcome = await provider().run("change-integrity", await request(root, { max_scanned_bytes: ["unlimited"] }));
+    expect(outcome.status).toBe("failed");
+    expect(outcome.details[0]).toBe("a_test.go: test TestLast removed");
+  });
+
   it("fails integrity for a text file too large to scan", async () => {
     const { root, git } = await repository({ "a.go": "package a\n" });
     await git("checkout", "-q", "-b", "feature");

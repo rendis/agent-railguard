@@ -76,6 +76,7 @@ export interface CatalogInputDefinition {
   readonly id: string;
   readonly type: "string-list";
   readonly default: readonly string[];
+  readonly maxItems?: number;
   readonly itemPattern: string;
 }
 

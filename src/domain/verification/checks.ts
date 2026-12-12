@@ -155,19 +155,28 @@ export function isLineChanged(lines: ChangedLines | undefined, line: number): bo
 }
 
 /**
- * Parses `git diff --unified=0 --no-renames` output into the added or modified line numbers of each
- * new-side file. Deleted files are reported separately.
+ * Parses `git diff --raw --patch --unified=0 --no-renames`. Git omits patch headers for files
+ * above core.bigFileThreshold, even text. Keep their raw paths for whole-file checks, replacing
+ * that fallback with exact line numbers wherever a patch is available.
  */
 export function parseUnifiedDiff(diff: string): {
-  readonly files: ReadonlyMap<string, ReadonlySet<number>>;
+  readonly files: ReadonlyMap<string, ChangedLines>;
   readonly deleted: readonly string[];
 } {
-  const files = new Map<string, Set<number>>();
-  const deleted: string[] = [];
+  const files = new Map<string, Set<number> | "all">();
+  const deleted = new Set<string>();
   let current: Set<number> | null = null;
   let oldPath: string | null = null;
   for (const line of diff.split("\n")) {
-    if (line.startsWith("diff --git ")) {
+    if (line.startsWith(":")) {
+      const raw = /^:(\d+) (\d+) [0-9a-f]+ [0-9a-f]+ ([AMD])\t(.+)$/u.exec(line);
+      if (!raw?.[4]) continue;
+      const [, oldMode, newMode, status, name] = raw;
+      const path = unquote(name);
+      if (status === "D") deleted.add(path);
+      // A mode-only change has no added lines. A patch below still records any content change.
+      else if (status === "A" || oldMode === newMode) files.set(path, "all");
+    } else if (line.startsWith("diff --git ")) {
       current = null;
       oldPath = null;
     } else if (line.startsWith("--- ")) {
@@ -175,10 +184,11 @@ export function parseUnifiedDiff(diff: string): {
     } else if (line.startsWith("+++ ")) {
       const newPath = diffPath(line.slice(4));
       if (newPath === null) {
-        if (oldPath !== null) deleted.push(oldPath);
+        if (oldPath !== null) deleted.add(oldPath);
         current = null;
       } else {
-        current = files.get(newPath) ?? new Set<number>();
+        const previous = files.get(newPath);
+        current = previous instanceof Set ? previous : new Set<number>();
         files.set(newPath, current);
       }
     } else if (line.startsWith("@@ ") && current !== null) {
@@ -189,7 +199,7 @@ export function parseUnifiedDiff(diff: string): {
       for (let offset = 0; offset < count; offset += 1) current.add(start + offset);
     }
   }
-  return { files, deleted };
+  return { files, deleted: [...deleted] };
 }
 
 /**
