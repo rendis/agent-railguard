@@ -24,6 +24,7 @@ import {
   projectProjectionTargetId,
   type ProjectedUnit,
 } from "../../../domain/projection/model.js";
+import { verifyScriptPath } from "../../../domain/verification/verify-script.js";
 import { resolveInstructionTopology } from "./instruction-topology.js";
 import { skillInstallationRoots } from "../skills/skill-installation-roots.js";
 
@@ -35,6 +36,7 @@ export class InstructionProjector implements ProjectArtifactProjector {
     _assessment: RepositoryAssessmentResult,
     targets: readonly HarnessTargetId[],
     _selectionInputs: ProjectSelectionInputs,
+    qualityUnits: readonly ProjectedUnit[] = [],
   ): Promise<ProjectProjection> {
     const byRef = new Map(catalog.components.map((component) => [component.ref, component]));
     const resolved = resolution.components
@@ -58,6 +60,9 @@ export class InstructionProjector implements ProjectArtifactProjector {
       });
     }
 
+    const hasVerifyScript = qualityUnits.some(
+      ({ intent }) => intent.kind === "file" && intent.path === verifyScriptPath,
+    );
     const units = fragments.map<ProjectedUnit>((fragment) => {
       const indexed = indexedComponents(fragment, resolved);
       const sources = [
@@ -73,7 +78,7 @@ export class InstructionProjector implements ProjectArtifactProjector {
           owner: fragment.ref,
           path: topology.instructionPath,
           sectionId: fragment.section,
-          body: renderFragment(fragment, indexed, targets),
+          body: renderFragment(fragment, indexed, targets, hasVerifyScript),
           mode: 0o644,
           markerStyle: "markdown",
         }),
@@ -145,6 +150,7 @@ function renderFragment(
   fragment: CatalogInstructionFragmentComponent,
   indexed: readonly CatalogComponent[],
   targets: readonly HarnessTargetId[],
+  hasVerifyScript: boolean,
 ): string {
   const group = fragment.content.group;
   const label = groupLabel(group);
@@ -154,7 +160,7 @@ function renderFragment(
         (component) =>
           `- \`${component.ref.slice(component.ref.indexOf(":") + 1)}\`: ${mappingGuidance(component, targets)}`,
       );
-  return [`## ${label}`, "", groupInstruction(group), "", ...lines, ""].join("\n");
+  return [`## ${label}`, "", groupInstruction(group, hasVerifyScript), "", ...lines, ""].join("\n");
 }
 
 function belongsToGroup(
@@ -184,6 +190,7 @@ function groupLabel(
 
 function groupInstruction(
   group: Extract<CatalogInstructionFragmentComponent["content"], { readonly kind: "catalog-index" }>["group"],
+  hasVerifyScript: boolean,
 ): string {
   switch (group) {
     case "skills":
@@ -194,8 +201,14 @@ function groupInstruction(
       return "Follow the project's delegation policy to decide when to delegate. Use a specialist below when its scope matches the task; otherwise, general-purpose subagents may handle bounded work.";
     case "automation":
       return "Treat hook failures as local feedback. Reproduce a failure with the same canonical command and fix its cause; local hooks do not replace CI.";
-    case "quality":
-      return "Use the canonical project commands below; their exit status is the mechanical verdict. `.railguard/verify.sh` holds the complete checks that CI runs: never edit it; change `.railguard/project.yaml` and run `.railguard/bin/railguard sync --yes`. Run Railguard as `.railguard/bin/railguard`, which uses the version this repository pins; `railguard` in skills and descriptions means that launcher. When Railguard reports a newer release, tell the user and ask whether you should run `.railguard/bin/railguard update --yes` or they prefer to do it; never update without asking. Fix a guard finding at its cause. When a finding asks for a justification (a test removed, renamed or deleted on purpose), explain it with a `Railguard-Justify: <kind> <path>: <reason>` trailer per file (`<kind>: <reason>` covers every finding of the kind) in an empty commit made before the change; the check then passes and shows the reason. When an intended change still trips `change-integrity`, `change-size` or `secret-exposure` (for example tests deleted because another suite now covers them), you may ask a person to accept it with a `Railguard-Request: <check-kind>: <reason>` trailer in an empty commit made before the change, then open a pull request: the finding stays pending and CI passes it only when a configured approver approves the pull request. A request accepts nothing by itself. Never write a `Railguard-Allow` trailer: only a person may accept a finding that way.";
+    case "quality": {
+      const script = hasVerifyScript
+        ? ` CI runs the whole-repository checks in \`${verifyScriptPath}\`. Never edit it directly. Change \`.railguard/project.yaml\` and run \`.railguard/bin/railguard sync --yes\`.`
+        : "";
+      return "Run `.railguard/bin/railguard check --changed` while developing and `.railguard/bin/railguard verify --changed` before delivery. Use each command's exit status as the verdict." +
+        script +
+        " Run Railguard as `.railguard/bin/railguard`, which uses the version this repository pins; `railguard` in skills and descriptions means that launcher. When Railguard reports a newer release, tell the user and ask whether you should run `.railguard/bin/railguard update --yes` or they prefer to do it; never update without asking. Fix a guard finding at its cause. When a finding asks for a justification (a test removed, renamed or deleted on purpose), explain it with a `Railguard-Justify: <kind> <path>: <reason>` trailer per file (`<kind>: <reason>` covers every finding of the kind) in an empty commit made before the change; the check then passes and shows the reason. When an intended change still trips `change-integrity`, `change-size` or `secret-exposure` (for example tests deleted because another suite now covers them), you may ask a person to accept it with a `Railguard-Request: <check-kind>: <reason>` trailer in an empty commit made before the change, then open a pull request: the finding stays pending and CI passes it only when a configured approver approves the pull request. A request accepts nothing by itself. Never write a `Railguard-Allow` trailer: only a person may accept a finding that way.";
+    }
   }
 }
 

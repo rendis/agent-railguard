@@ -31,10 +31,14 @@ violations) does not block someone working well on their own part.
 
 ## The whole repository: `.railguard/verify.sh`
 
-Without `--changed` the whole repository is judged with `.railguard/verify.sh`, a script
-that Railguard generates from `.railguard/project.yaml`: one step per check of each
-profile, with the selected packages and thresholds written into it (coverage: 100% in
-core and 85% overall). It is the sole definition of the whole-repository rules:
+Railguard generates `.railguard/verify.sh` only when the selected profiles supply at
+least one whole-repository step for the detected project units. With only
+`change-guard`, run `.railguard/bin/railguard verify --changed`. In a mixed selection,
+that command checks the change across profiles, and the script runs just the
+whole-repository steps.
+
+The script uses the packages and thresholds in `.railguard/project.yaml`. For example,
+the default Go coverage thresholds are 100% in core and 85% overall.
 
 ```bash
 .railguard/verify.sh check                               # fast stage
@@ -395,7 +399,7 @@ suppression on its own.
    lists: with `git_hooks: [pre-commit]` the pre-push gate reports it as skipped, while
    `railguard verify --changed` without `--git-hook`, as CI or a merge script runs it, still runs
    it.
-3. **In CI**, with `.railguard/verify.sh verify`. It is the only point no one can skip.
+3. **In CI**, run `.railguard/verify.sh verify` when the project has whole-repository steps.
    CI does not download the binary or need credentials for it, and it judges the same
    rules as Railguard locally. The one thing a script cannot do, judging a pull request's
    change and reading who approved it, is the optional `railguard gate`, which runs the

@@ -132,6 +132,14 @@ export async function createDefaultApplication(
       new PinnedToolInstaller({ cacheRoot: toolCacheRoot(options.environment ?? process.env), process: processRunner }),
     ),
   ];
+  const quality = new QualityProjector(
+    executableProbe,
+    new NodeGitHookInventory(),
+    { version: engineVersion, repository: releaseRepository },
+    checkProviders,
+  );
+  const instructions = new InstructionProjector();
+  const projectionCoordinator = new DefaultProjectProjectionCoordinator();
   const application = new RailguardApplication({
     catalog: new SourcedCatalog({
       source: contentSource,
@@ -144,15 +152,15 @@ export async function createDefaultApplication(
     harnesses,
     projectors: [
       new SharedSkillProjector(),
-      new InstructionProjector(),
-      new QualityProjector(
-        executableProbe,
-        new NodeGitHookInventory(),
-        { version: engineVersion, repository: releaseRepository },
-        checkProviders,
-      ),
+      {
+        async project(...args) {
+          const checks = await quality.project(...args);
+          const guidance = await instructions.project(...args, checks.units);
+          return projectionCoordinator.coordinate([checks, guidance]);
+        },
+      },
     ],
-    projectionCoordinator: new DefaultProjectProjectionCoordinator(),
+    projectionCoordinator,
     planner: new DurableProjectPlanner(gitConfig),
     mutationEngine: new NodeMutationEngine(
       gitConfig,

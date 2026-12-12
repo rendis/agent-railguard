@@ -325,6 +325,42 @@ describe("RailguardApplication", () => {
     }
   });
 
+  it.each([
+    { profiles: ["change-guard"], hasScript: false },
+    { profiles: ["go-quality"], hasScript: true },
+    { profiles: ["go-quality", "change-guard"], hasScript: true },
+  ])("documents changed checks and only installed scripts for $profiles", async ({ profiles, hasScript }) => {
+    const repository = await createTempRepository({
+      "go.mod": "module example.com/quality\n\ngo 1.24\n",
+    });
+    await exec("git", ["init", "--quiet", repository.root]);
+    const runtime = await createDefaultApplication({ executableProbe: probe });
+    try {
+      const scan = await runtime.application.scan(repository.root);
+      const prepared = await runtime.application.prepareInstall(
+        scan,
+        profiles.map((id) => componentRef(`verification-profile:${id}`)),
+        [codex],
+      );
+      if (prepared.plan?.kind !== "ready") throw new Error("Expected a ready quality plan");
+      expect((await runtime.application.apply(prepared.plan)).kind).toBe("applied");
+
+      const instructions = await readFile(join(repository.root, "AGENTS.md"), "utf8");
+      const script = join(repository.root, ".railguard/verify.sh");
+      if (hasScript) {
+        expect((await lstat(script)).isFile()).toBe(true);
+        expect(instructions).toContain(".railguard/verify.sh");
+      } else {
+        await expect(lstat(script)).rejects.toMatchObject({ code: "ENOENT" });
+        expect(instructions).not.toContain(".railguard/verify.sh");
+      }
+      expect(instructions).toContain("`.railguard/bin/railguard check --changed`");
+      expect(instructions).toContain("`.railguard/bin/railguard verify --changed`");
+    } finally {
+      await Promise.all([runtime.dispose(), repository.cleanup()]);
+    }
+  });
+
   it("installs and removes both Git gates without installing any skill", async () => {
     const repository = await createTempRepository({
       "go.mod": "module example.com/gated\n\ngo 1.24\n",

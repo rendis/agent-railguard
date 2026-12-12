@@ -47,7 +47,7 @@ judged: the debt the repository already had blocks nobody.
 | On each edit | Suppressions, protected configuration, deleted or removed tests and secrets in the edited files, in about a second. |
 | When the turn ends | `railguard check --changed`; the agent does not finish with red checks (up to three attempts, then the next session is told). |
 | Commit and push | `check --changed` and `verify --changed` as Git gates through `core.hooksPath`. |
-| CI | `.railguard/verify.sh verify`, generated from the project. It does not install Railguard and nobody skips it. Optionally, `railguard gate` lets a person accept an agent's request by approving the pull request. |
+| CI | When a profile supplies whole-repository checks, CI runs `.railguard/verify.sh verify` without installing Railguard. Optionally, `railguard gate` lets a person accept an agent's request by approving the pull request. |
 
 Only a person can accept a finding: with a `Railguard-Allow` trailer in a commit they make, or by
 approving the pull request after the agent asked with a `Railguard-Request` trailer (the finding is
@@ -114,7 +114,7 @@ uses the same one.
 | MCP | Context7 through `npx -y @upstash/context7-mcp@4.0.0`, with no login or API key. Atlassian Rovo through the harness's native OAuth; Railguard never receives or stores tokens ([MCP authentication](docs/mcp-authentication.md)). |
 | `.railguard/project.yaml` | What you chose. Change it by editing it and running `railguard sync --yes`. |
 | `.railguard/lock.json` | Which files belong to Railguard; it never deletes foreign content. |
-| `.railguard/verify.sh` | The whole-repository rules; what CI runs. |
+| `.railguard/verify.sh` | Generated only for whole-repository checks. With just `change-guard`, run `.railguard/bin/railguard verify --changed`. |
 | `.railguard/bin/railguard` | The launcher that pins the engine version. |
 | `.railguard/hooks/`, `.railguard/agent-hooks/` | The Git gates and the agent hooks; all of them call the launcher. |
 

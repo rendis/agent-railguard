@@ -71,7 +71,10 @@ describe.sequential("production CLI contract", () => {
     expect(mcpLogoutHelp).toContain("MCP, edit project files");
 
     for (const help of [["check", "--help"], ["verify", "--help"]]) {
-      expect((await cli(help)).stdout, help.join(" ")).toContain("Examples:");
+      const { stdout } = await cli(help);
+      expect(stdout, help.join(" ")).toContain("Examples:");
+      expect(stdout).toContain("change-guard");
+      expect(stdout).toContain(".railguard/verify.sh");
     }
     expect((await cli(["verify", "--help"])).stdout).toContain("8 a check failed");
     const gateHelp = (await cli(["gate", "--help"])).stdout;

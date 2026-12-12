@@ -151,9 +151,11 @@ but none of those branches exist (for example, a shallow clone), the result is `
 change is never compared against itself. Fetch the default branch with enough history or pass
 `--base`.
 
-Without `--changed` the steps of `.railguard/verify.sh` run
-([guardrails](guardrails.md#the-whole-repository-railguardverifysh)); if the script does not
-match the current selection, the result is `blocked` and `railguard sync --yes` regenerates it.
+Without `--changed`, Railguard runs the [whole-repository steps](guardrails.md#the-whole-repository-railguardverifysh)
+in `.railguard/verify.sh`. When a required script is missing or stale, the result is
+`blocked` and `railguard sync --yes` regenerates it. Profiles such as `change-guard`
+only check changes. Selecting one of these alone generates no script, so use
+`.railguard/bin/railguard verify --changed`.
 
 Each check ends `passed`, `failed`, `skipped`, `unavailable`, or `pending`. `unavailable` indicates
 a missing tool or configuration and never counts as passed. `pending` is a finding that a commit
