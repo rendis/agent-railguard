@@ -1,6 +1,6 @@
 {
   "name": "agent-railguard",
-  "version": "0.1.35",
+  "version": "0.1.36",
   "private": true,
   "description": "Configure a repository so coding agents work inside deterministic quality guardrails",
   "repository": "github:rendis/agent-railguard",
@@ -32,12 +32,12 @@
   },
   "devDependencies": {
     "@types/node": "24.13.3",
-    "@vitest/coverage-v8": "4.1.11",
+    "@vitest/coverage-v8": "4.1.12",
     "dependency-cruiser": "18.1.1",
     "esbuild": "0.28.2",
     "typescript": "6.0.3",
-    "vite": "8.1.5",
-    "vitest": "4.1.11"
+    "vite": "8.1.7",
+    "vitest": "4.1.12"
   },
   "license": "MIT"
 }

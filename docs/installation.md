@@ -90,6 +90,9 @@ available. `railguard versions` lists the cached engines and removes the ones no
 
 ## Railguard and CI
 
+If the project only checks changes, for example with `change-guard` alone, Railguard
+does not generate a CI script. Run `.railguard/bin/railguard verify --changed` locally.
+
 The binary is a local tool: developers, their agents, and hooks use it. The whole-repository checks
 in CI do not download it or need access to its releases (the optional [acceptance
 gate](#the-acceptance-gate) is the one exception). They run `.railguard/verify.sh verify`, the versioned script
@@ -192,7 +195,7 @@ railguard --source /path/to/checkout scan --format json
 
 1. Update `version` in `package.json` in a pull request, and merge it into `main`.
 2. On that push, the `Release` workflow finds that `vX.Y.Z` has no release yet, runs
-   `pnpm run check`, builds the four binaries with `node scripts/build-binaries.mjs` with Bun
+   `pnpm run check`, builds the platform binaries with `node scripts/build-binaries.mjs` with Bun
    pinned, attests each binary's provenance, and creates the GitHub Release with `SHA256SUMS`,
    tagging `vX.Y.Z` on the commit it built.
 
