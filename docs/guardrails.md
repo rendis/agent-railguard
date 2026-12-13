@@ -69,7 +69,7 @@ instead of fixing the cause; this profile makes that visible:
 
 - **check:** fails if the change adds a suppression marker in code (`//nolint`, `#nosec`,
   `NOSONAR`, skipped or focused tests, `eslint-disable`, `@ts-ignore`, `# noqa`, coverage
-  exclusions), edits or deletes a protected configuration (`protected_paths`:
+  exclusions), makes an unverified edit to or deletes a protected configuration (`protected_paths`:
   `.golangci.*`, `.gremlins.yaml`, `.railguard/project.yaml`, `sonar-project.properties`,
   Betterleaks exceptions...), deletes a test file, or removes a test from a test file
   that still exists.
@@ -102,8 +102,9 @@ A finding is accepted by a person, in one of two ways
 - **Approving the pull request**, after an agent asked for it with a `Railguard-Request`
   trailer ([below](#accepting-a-finding)).
 
-Adding a new protected configuration does not count; modifying or deleting one that already
-existed on the base does, including the selection in `.railguard/project.yaml`.
+Adding a new protected configuration does not count. Changes to existing ones require review
+except for [verified Vitest edits](#verified-vitest-edits). The selection in
+`.railguard/project.yaml` stays protected.
 
 A removed test is a declaration that the file had on the base and the change no longer
 has: `func Test…`, `Benchmark…`, `Fuzz…` and `Example…` in `_test.go` (also as a suite
@@ -184,7 +185,7 @@ git commit --allow-empty -m "chore: justify test-deleted" \
 
 A test file moved with all its tests, such as with `git mv`, is no finding.
 
-A changed or deleted protected configuration, and a file too large to scan, always block.
+An unverified change to a protected configuration, a deletion or a file too large to scan always blocks.
 The policy lives in `.railguard/project.yaml`, itself a protected path, so only a person
 can relax it. Each entry changes the default of its kind only:
 `--set 'verification-profile:change-guard.finding_policy=["test-renamed=block","test-obsolete=block"]'`
@@ -320,6 +321,29 @@ Railguard downloads once, verifies against pinned digests and runs locally:
 If Betterleaks cannot be downloaded or does not run, the check stays `unavailable`. Like
 `change-guard`, it judges a change and is not part of `verify.sh`.
 
+## Verified Vitest edits
+
+The default protection for `vitest.config.*` stays in place. For JS and TS modules
+(`.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`), Railguard compares the syntax trees without
+running project code. It reports a verified edit and requires no approval when the only changes are:
+
+- Formatting that preserves the syntax, including indentation and optional semicolons.
+- Adding a file extension to a static import of a sibling, such as `./settings` to
+  `./settings.ts`. The regular file must be the only candidate in both snapshots.
+  A competing file, directory or symlink keeps the edit protected.
+- Raising existing numeric percentages up to 100 for `lines`, `statements`, `functions` or
+  `branches` under `test.coverage.thresholds` in a literal default export or a direct
+  `defineConfig` call from `vitest/config`.
+
+The comparison covers the whole config up to 256 KiB. Larger configs require review. A lower threshold, a new suppression, changed test
+selection, an unsupported expression in the edited path or a parse error still needs review.
+Import resolution checks file names and kinds. It does not evaluate the imported module or
+custom resolvers. Other files in the change keep their own checks.
+
+The pre-action hook can preview a single exact replacement, a full write or a single
+unambiguous Codex update hunk. It refuses edits it cannot reconstruct. Git checks independently
+compare the base with the working tree or, for `--staged`, the index.
+
 ## Before each agent action
 
 `agent-hook:action-guard` rejects what would dodge the guardrails before it happens, and
@@ -330,7 +354,7 @@ the reason goes back to the agent:
   points the agent to `Railguard-Request`, which it may write.
 - **File edits** with the agent's tools: all of `.railguard/`, `.git/`,
   `.codex/hooks.json`, `.cursor/hooks.json` and the `protected_paths` of `change-guard`
-  if it is selected. Those paths are written to `.railguard/agent-hooks/guard` on
+  if it is selected, except for [verified Vitest edits](#verified-vitest-edits). Those paths are written to `.railguard/agent-hooks/guard` on
   `sync`, so the hook decides without loading the catalog.
 
 It connects to `PreToolUse` in Claude Code (`Bash`, `Write`, `Edit`, `MultiEdit`,

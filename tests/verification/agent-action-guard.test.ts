@@ -105,6 +105,29 @@ describe("action guard", () => {
     ).toContain(".golangci.yml is a protected quality configuration");
   });
 
+  it("previews exact Vitest edits before permitting them, including a Codex update", async () => {
+    const { root } = await repository();
+    const path = "vitest.config.ts";
+    const line = "import options from './options'";
+    const updated = line.replace("options'", "options.ts'");
+    const source = line + "\nexport default options\n";
+    await writeFile(join(root, path), source);
+    await writeFile(join(root, "options.ts"), "export default {}");
+    const patch = (body: string) => guard("codex", root, {
+      tool_name: "apply_patch", tool_input: { command: `*** Begin Patch\n*** Update File: ${path}\n@@\n-${line}\n+${updated}\n${body}*** End Patch\n` },
+    }, ["vitest.config.*"]).refused;
+    expect(patch("")).toBeNull();
+    expect(patch("-export default options\n+export default {}\n")).toBe("protected-path");
+    expect(patch("*** Delete File: vitest.config.ts\n")).toBe("protected-path");
+    const edit = (new_string: string) => guard("claude-code", root, {
+      tool_name: "Edit", tool_input: { file_path: path, old_string: line, new_string },
+    }, ["vitest.config.*"]).refused;
+    expect(edit(updated)).toBeNull();
+    expect(edit(updated.replace("options.ts", "other.ts"))).toBe("protected-path");
+    await writeFile(join(root, "Options.js"), "export default {}");
+    expect(patch("")).toBe("protected-path");
+  });
+
   it("reads Codex patches and answers in the PreToolUse format", async () => {
     const { spelled, root } = await repository();
     const patch = (body: string) => guard("codex", root, { cwd: spelled, tool_name: "apply_patch", tool_input: { command: body } }, [".gremlins.yaml"]);

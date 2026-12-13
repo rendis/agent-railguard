@@ -249,7 +249,7 @@ function mappingGuidance(
     }
     case "agent-hook":
       if (component.event === "pre-action") {
-        return "Before you run a command or edit a file, Railguard refuses what would bypass the guardrails: skipping Git hooks, adding a `Railguard-Allow` trailer (`Railguard-Request` and `Railguard-Justify` trailers are yours to write), or editing Railguard, Git internals or protected quality configuration. Ask the user when such a change is really needed.";
+        return "Before you run a command or edit a file, Railguard refuses what would bypass the guardrails: skipping Git hooks, adding a `Railguard-Allow` trailer (`Railguard-Request` and `Railguard-Justify` trailers are yours to write), or editing Railguard, Git internals or protected quality configuration outside verified Vitest edits. Ask the user when such a change is really needed.";
       }
       if (component.event === "post-edit") {
         return "After you edit files, Railguard reports suppressions, weakened quality configuration or secrets in them; fix the cause in that edit instead of hiding it.";

@@ -1,6 +1,6 @@
 {
   "name": "agent-railguard",
-  "version": "0.1.36",
+  "version": "0.1.37",
   "private": true,
   "description": "Configure a repository so coding agents work inside deterministic quality guardrails",
   "repository": "github:rendis/agent-railguard",
@@ -25,12 +25,14 @@
     "build:binaries": "node scripts/build-binaries.mjs"
   },
   "dependencies": {
+    "@babel/parser": "7.29.8",
     "@clack/prompts": "1.8.1",
     "ajv": "8.20.0",
     "commander": "15.0.0",
     "yaml": "2.9.0"
   },
   "devDependencies": {
+    "@babel/types": "7.29.8",
     "@types/node": "24.13.3",
     "@vitest/coverage-v8": "4.1.12",
     "dependency-cruiser": "18.1.1",
