@@ -16,6 +16,7 @@ import {
   testChanges,
   testNames,
 } from "../../src/domain/verification/change-guard.js";
+import { vitestEdit } from "../../src/domain/verification/vitest-config.js";
 import type { CheckRequest } from "../../src/domain/verification/checks.js";
 import { createTempRepository } from "../helpers/temp-repository.js";
 
@@ -29,6 +30,19 @@ afterEach(async () => {
 });
 
 describe("change guard rules", () => {
+  it("keeps directives and ambiguous semantics protected even in formatting-only previews", () => {
+    const compare = (before: string, after: string) => vitestEdit("vitest.config.ts", before, after);
+    const directive = "// eslint-disable-next-line\n";
+    expect(compare(directive + "\nexport default foo", directive + "export default foo")).toBeNull();
+    expect(compare("import './x.js'", "import './x.js.ts'")).toBeNull();
+    expect(compare("import './x'", "import './y.ts'")).toBeNull();
+    expect(compare("export default { test: {} }", "export default {test: {},};")).toEqual([]);
+    expect(compare("export default 'x'", 'export default "x"')).toEqual([]);
+    expect(compare("function f(){return 1}", "function f(){return\n1}")).toBeNull();
+    expect(compare("export default 1", "export default 1 // changed")).toBeNull();
+    expect(compare("export default test()", "export default test(")).toBeNull();
+  });
+
   it("matches globs by segment, across segments and by file name at any depth", () => {
     expect(globToRegExp("*.lock").test("web/yarn.lock")).toBe(true);
     expect(globToRegExp(".golangci.*").test(".golangci.yml")).toBe(true);
@@ -728,6 +742,71 @@ describe("ChangeCheckProvider", () => {
     const later = await provider().run("change-integrity", await request(root));
     expect(later.status).toBe("failed");
     expect(later.details[0]).toBe("a_test.go: test TestA removed");
+  });
+
+  it("accepts only an unambiguous explicit extension for the same existing Vitest import", async () => {
+    const path = "client/vitest.config.ts";
+    const source = "import { options } from './settings.config'\nexport default options()\n";
+    const target = "client/settings.config.ts";
+    const { root, git } = await repository({ [path]: source, [target]: "export function options() { return {} }" });
+    await git("switch", "-qc", "feature");
+    const check = async (staged = false) => provider().run("change-integrity", await request(root, { protected_paths: ["vitest.config.*"] }, staged));
+    const explicit = source.replace("settings.config", "settings.config.ts");
+    await writeFile(join(root, path), explicit);
+    expect((await check()).status).toBe("passed");
+    await git("add", path);
+    await writeFile(join(root, path), explicit.replace("options()", "options({ exclude: ['**'] })"));
+    expect((await check(true)).status).toBe("passed");
+    expect((await check()).status).toBe("failed");
+    await writeFile(join(root, path), explicit);
+    await writeFile(join(root, "client/settings.config.js"), "export default {}");
+    expect((await check()).status).toBe("failed");
+    await git("add", "client/settings.config.js");
+    expect((await check(true)).status).toBe("failed");
+    await git("rm", "-qf", "client/settings.config.js");
+    await mkdir(join(root, "client/settings.config"));
+    await writeFile(join(root, "client/settings.config/index.ts"), "export default {}");
+    await git("add", "client/settings.config");
+    expect((await check(true)).status).toBe("failed");
+    await rm(join(root, "client/settings.config"), { recursive: true });
+    await rm(join(root, target));
+    expect((await check()).status).toBe("failed");
+  });
+
+  it("keeps ambiguous base imports and changed test selection protected", async () => {
+    const path = "vitest.config.ts";
+    const source = "import x from './x'; export default {test: {include: ['tests/**']}}";
+    const { root, git } = await repository({ [path]: source, "x.ts": "export default 1", "x.js": "export default 2" });
+    await git("switch", "-qc", "feature");
+    await rm(join(root, "x.js"));
+    const check = async (text: string) => {
+      await writeFile(join(root, path), text);
+      return (await provider().run("change-integrity", await request(root, { protected_paths: ["vitest.config.*"] }))).status;
+    };
+    expect(await check(source.replace("./x", "./x.ts"))).toBe("failed");
+    expect(await check(source.replace("tests/**", "tests/unit/**"))).toBe("failed");
+    expect(await check(source.replace("export default", "// @ts-ignore\nexport default"))).toBe("failed");
+  });
+
+  it("recognizes formatting and stricter literal Vitest thresholds without evaluating the config", async () => {
+    const path = "vitest.config.ts";
+    const source = "import { defineConfig } from 'vitest/config'\nexport default defineConfig({ test: { coverage: { thresholds: { lines: 85, branches: 80 } } } })";
+    const { root, git } = await repository({ [path]: source });
+    await git("switch", "-qc", "feature");
+    const check = async (text: string) => {
+      await writeFile(join(root, path), text);
+      return (await provider().run("change-integrity", await request(root, { protected_paths: ["vitest.config.*"] }))).status;
+    };
+    expect(await check(source.replace("lines:", "\n    lines:") + ";")).toBe("passed");
+    expect(await check(source.replace("85", "95").replace("80", "90"))).toBe("passed");
+    expect(await check(source.replace("85", "90").replace("80", "79"))).toBe("failed");
+  });
+
+  it("rejects unsupported or ambiguous coverage edits", () => {
+    const source = "export default { test: { coverage: { thresholds: { lines: 85 } } } }";
+    for (const edit of ["84", "-1", "101", "90, ...other", "90, lines: 10", "90, perFile: true", "Math.random()", ""]) {
+      expect(vitestEdit("vitest.config.js", source, source.replace("85", edit)), edit).toBeNull();
+    }
   });
 
   it("accepts a protected configuration the change adds", async () => {

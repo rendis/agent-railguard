@@ -1,6 +1,7 @@
 import type { GuardRule } from "../domain/activity/model.js";
 import { matchesAnyGlob } from "../domain/verification/change-guard.js";
 import type { StopHookHarness } from "./agent-stop-hook.js";
+import { safeVitestEdit } from "./vitest-edit.js";
 import { parseToolAction, type ToolAction } from "./agent-tool-input.js";
 
 export interface ActionGuardRequest {
@@ -55,6 +56,7 @@ function refusal(action: ToolAction, request: ActionGuardRequest): Refusal | nul
       };
     }
     if (matchesAnyGlob(repositoryPath, request.protectedPaths)) {
+      if (action.paths.length === 1 && safeVitestEdit(request.root, repositoryPath, request.input)) continue;
       return {
         rule: "protected-path",
         reason: `${repositoryPath} is a protected quality configuration. Fix the code instead of changing the rules; if the rule itself is wrong, ask the user to change it.`,

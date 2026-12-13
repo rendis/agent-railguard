@@ -784,6 +784,19 @@ base blobs are read in full so the process diagnostic limit cannot hide a later 
 A changed last byte that leaves the fingerprint unchanged, a deferred read returning new
 content or a missed finding after a large hunk would invalidate this design.
 
+### D-039 — Prove narrow Vitest edits before asking for approval
+
+A path alone classified an explicit module extension as weakening the test runner.
+The action hook and change guard now compare parsed syntax for the
+[documented Vitest cases](guardrails.md#verified-vitest-edits). Other protected changes
+still produce the original finding with its content digest. The parser is bundled with
+the engine. Loading the project configuration to compare runtime objects would execute
+untrusted code and could miss settings that depend on the environment.
+
+A changed test selection, a reduced percentage or a different import target passing as a
+verified edit would invalidate this rule. The tests exercise mixed changes and compare
+the index separately from the working tree.
+
 ## Closed observable flow
 
 ```text

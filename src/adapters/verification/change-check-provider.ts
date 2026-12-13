@@ -1,4 +1,7 @@
 import { createHash } from "node:crypto";
+import { posix } from "node:path";
+import { matchesWorkingDirectory } from "../../application/vitest-edit.js";
+import { importCandidates, isVitestConfig, uniqueImports, vitestEdit } from "../../domain/verification/vitest-config.js";
 import {
   changedLineCount,
   declaresSymbols,
@@ -55,6 +58,7 @@ export class ChangeCheckProvider implements CheckProvider {
     // An entry overrides the default of its kind only: relaxing one kind keeps the other defaults.
     const policy = findingPolicy([...defaultFindingPolicy, ...(request.inputs.finding_policy ?? [])]);
     const findings: Finding[] = [];
+    const verified: string[] = [];
     const add = (kind: FindingKind, texts: readonly string[], key: (text: string) => string = (text) => text) =>
       findings.push(...texts.map((text) => ({ kind, text, key: `${kind}\u0000${key(text)}` })));
     for (const [path, lines] of changes.files) {
@@ -62,6 +66,11 @@ export class ChangeCheckProvider implements CheckProvider {
         // Adding a configuration weakens nothing; changing one the base already had can.
         if (await this.#existsAtBase(request.repositoryRoot, changes.base, path)) {
           const content = await this.changeSets.content(request.repositoryRoot, path, changes.staged);
+          if (changes.base && isVitestConfig(path) && content && content.length <= maxScannedBytes
+            && await this.#verifiedVitest(request.repositoryRoot, changes.base, changes.staged, path, content)) {
+            verified.push(path + ": verified Vitest configuration edit");
+            continue;
+          }
           const digest = content === null ? "unreadable" : createHash("sha256").update(content).digest("hex");
           add("protected-config", [`${path}: protected quality configuration changed`], () => `${path}@${digest}`);
         }
@@ -100,10 +109,13 @@ export class ChangeCheckProvider implements CheckProvider {
       .map((finding) => level(finding.kind) === "report"
         ? `${finding.text} (reported: ${finding.kind}=report)`
         : `${finding.text} (justified: ${justification(finding)})`);
+    if (blocking.length === 0 && passing.length === 0 && verified.length > 0) {
+      return { status: "passed", summary: "Verified Vitest changes preserve or strengthen the checks", details: verified };
+    }
     if (blocking.length === 0) {
       return passing.length === 0
         ? passed("No suppression, removed test or protected configuration change")
-        : { status: "passed", summary: `${passing.length} change(s) reported or justified, none blocking`, details: passing };
+        : { status: "passed", summary: `${passing.length} change(s) reported or justified, none blocking`, details: [...passing, ...verified] };
     }
     const unjustified = [...new Set(blocking.filter(({ kind }) => level(kind) === "justify").map(({ kind }) => kind))].sort();
     return {
@@ -112,11 +124,43 @@ export class ChangeCheckProvider implements CheckProvider {
       details: [
         ...blocking.map(({ kind, text }) => level(kind) === "justify" ? `${text} (${kind}: needs a justification)` : text),
         ...passing,
+        ...verified,
         ...(unjustified.length === 0 ? [] : [justifyAdvice(unjustified)]),
         "Fix the cause instead of weakening the checks.",
       ],
       findings: [...new Set(blocking.map(({ key }) => key))].sort(),
     };
+  }
+
+  async #verifiedVitest(root: string, base: string, staged: boolean, path: string, content: Buffer): Promise<boolean> {
+    const before = await this.changeSets.show(root, base, path);
+    if (before === null) return false;
+    const targets = vitestEdit(path, before, content.toString("utf8"));
+    if (!targets) return false;
+    const dir = posix.dirname(path);
+    const config = posix.basename(path);
+    // Compare immediate siblings in the revision and the index, never an unstaged
+    // file in place of the bytes a pre-commit check will actually see.
+    const matches = async (index: boolean) => {
+      const candidates = [path, ...targets.flatMap(importCandidates).map((file) => posix.join(dir, file))];
+      const cmd = index
+        ? ["ls-files", "--stage", "-z", "--", ...candidates.map((file) => ":(top,literal,icase)" + file)]
+        : ["ls-tree", "-z", dir === "." ? base : base + ":" + dir];
+      const result = await this.process.run("git", cmd, { cwd: root, timeoutMs: 30_000 });
+      if (result.exitCode !== 0 || !result.stdout.endsWith("\0") || result.stdout.length > 4_000_000) return false;
+      const entries = new Map<string, boolean>();
+      for (const entry of result.stdout.slice(0, -1).split("\0")) {
+        if (index && !entry.includes(" 0\t")) return false;
+        const file = entry.slice(entry.indexOf("\t") + 1);
+        const name = index && dir !== "." ? file.slice(dir.length + 1) : file;
+        // Git lists a directory in a tree but only its descendants in the index.
+        const slash = name.indexOf("/");
+        if (slash < 0) entries.set(name, /^100(?:644|755) /u.test(entry));
+        else entries.set(name.slice(0, slash), false);
+      }
+      return entries.get(config) === true && uniqueImports(targets, entries);
+    };
+    return await matches(false) && (staged ? await matches(true) : matchesWorkingDirectory(root, path, targets));
   }
 
   async #size(request: CheckRequest, changes: ChangeSet): Promise<CheckOutcome> {
@@ -258,7 +302,7 @@ export class ChangeCheckProvider implements CheckProvider {
 /**
  * What a `change-integrity` finding is about. `finding_policy` sets each relaxable kind to `block`,
  * `justify` (passes once a `Railguard-Justify` trailer on the branch explains it) or `report` (shown,
- * never failing). A protected configuration and a file too large to scan always block, since
+ * never failing). An unverified configuration edit and a file too large to scan always block, since
  * relaxing them would hide the policy itself or what nobody could read.
  */
 const relaxableFindings = ["suppression", "test-deleted", "test-removed", "test-renamed", "test-obsolete"] as const;
