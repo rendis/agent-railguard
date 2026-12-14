@@ -184,16 +184,15 @@ export class QualityProjector implements ProjectArtifactProjector {
     }
     if (guardHooks.length > 0) {
       const changeGuard = profiles.find((profile) => profile.ref === changeGuardRef);
-      const protectedPaths = changeGuard === undefined
-        ? []
-        : profileInputs(changeGuard, selectionInputs.get(changeGuard.ref)).protected_paths ?? [];
+      const inputs = changeGuard === undefined ? undefined : profileInputs(changeGuard, selectionInputs.get(changeGuard.ref));
+      const body = agentGuardBody(inputs?.protected_paths ?? [], inputs?.go_complexity_ranges ?? []);
       intents.push(
         Object.freeze({
           kind: "file",
           owner: "agent-hooks:guard",
           scopeRoot: relativePosixPath(".railguard/agent-hooks"),
           path: relativePosixPath(agentGuardScriptPath),
-          bytes: new ReadonlyBytes(Buffer.from(agentGuardBody(protectedPaths), "utf8")),
+          bytes: new ReadonlyBytes(Buffer.from(body, "utf8")),
           mode: 0o755,
         }),
       );
@@ -374,19 +373,20 @@ const changeGuardRef = "verification-profile:change-guard";
 
 /**
  * Called by every harness's pre-action hook with the harness id, before the agent runs a command or
- * edits a file. The protected paths are written here so the engine decides without loading the
- * catalog. Without the engine the action proceeds; Cursor needs an explicit allow to do so.
+ * edits a file. Embed protected paths and Go complexity ranges to avoid loading the catalog.
+ * Without the engine the action proceeds; Cursor needs an explicit allow to do so.
  */
-function agentGuardBody(protectedPaths: readonly string[]): string {
-  const protect = protectedPaths.length === 0
+function agentGuardBody(protectedPaths: readonly string[], goComplexityRanges: readonly string[]): string {
+  const option = (name: string, values: readonly string[]) => values.length === 0
     ? ""
-    : ` --protect ${[...protectedPaths].sort(compareUtf8).map(shellQuote).join(" ")}`;
+    : ` --${name} ${[...values].sort(compareUtf8).map(shellQuote).join(" ")}`;
+  const options = option("protect", protectedPaths) + option("go-complexity", goComplexityRanges);
   return [
     "#!/bin/sh",
     "# Managed by Railguard: runs before a coding agent runs a command or edits a file.",
     'cd "$(git rev-parse --show-toplevel)" || exit 0',
     "status=0",
-    `${launcherPath} hook guard --harness "$1"${protect} || status=$?`,
+    `${launcherPath} hook guard --harness "$1"${options} || status=$?`,
     `if [ "$status" -eq ${engineUnavailable} ]; then`,
     '  echo "Railguard is unavailable; this action was not checked." >&2',
     '  if [ "$1" = cursor ]; then echo \'{"permission":"allow"}\'; fi',

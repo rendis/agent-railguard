@@ -95,6 +95,42 @@ describe("VerificationService", () => {
     expect(steps).toEqual([]);
   });
 
+  it.each([false, true])("keeps base guard inputs despite a weaker worktree policy (staged=%s)", async (staged) => {
+    const provider = recordingProvider(() => passed());
+    const guard = "verification-profile:change-guard";
+    const changes: ChangeSet = { base: "a".repeat(40), baseRef: "main", files: new Map([["main.go", "all"]]), deleted: [], staged };
+    const baseProject = [
+      "schema: railguard/project/v1",
+      "targets: [codex]",
+      "selections:",
+      "  - ref: verification-profile:change-guard",
+      "    inputs:",
+      '      max_changed_lines: ["120"]',
+    ].join("\n");
+    const { service } = await serviceFor(provider, [guard], {
+      [guard]: { protected_paths: ["other.yml"], max_changed_lines: ["999"] },
+    }, ["."], changes, {}, baseProject);
+
+    await service.run({ root: "/repo", stage: "verify", changed: true, staged });
+
+    expect(provider.requests.map((request) => request.inputs.max_changed_lines)).toEqual([["120"], ["120"]]);
+    expect(provider.requests[0]?.inputs.protected_paths).toContain(".railguard/project.yaml");
+  });
+
+  it("does not trust complexity ranges supplied by a newly selected guard", async () => {
+    const provider = recordingProvider(() => passed());
+    const guard = "verification-profile:change-guard";
+    const changes: ChangeSet = { base: "a".repeat(40), baseRef: "main", files: new Map([[".golangci.yml", "all"]]), deleted: [], staged: false };
+    const { service } = await serviceFor(provider, [guard], {
+      [guard]: { go_complexity_ranges: ["cyclop=10..20"] },
+    }, ["."], changes);
+
+    await service.run({ root: "/repo", stage: "check", changed: true });
+
+    expect(provider.requests).toHaveLength(1);
+    expect(provider.requests[0]?.inputs.go_complexity_ranges ?? []).toEqual([]);
+  });
+
   it("judges only the requested kinds on the requested paths of the change", async () => {
     const provider = recordingProvider(() => passed());
     const changes: ChangeSet = {
@@ -224,6 +260,7 @@ async function serviceFor(
   units: readonly string[] = ["."],
   changes?: ChangeSet,
   script: ScriptFake = {},
+  baseProject: string | null = null,
 ): Promise<{ service: VerificationService; steps: string[] }> {
   const catalog = await loadCatalog();
   const projectUnits = units.map((root) => ({ id: root, root, languages: [languageId("go")] }));
@@ -261,7 +298,7 @@ async function serviceFor(
         return changes;
       },
       content: async () => null,
-      show: async () => null,
+      show: async (_root, revision, path) => revision === changes?.base && path === ".railguard/project.yaml" ? baseProject : null,
     },
     providers: [provider],
     script: {

@@ -1,8 +1,6 @@
 import { parse } from "@babel/parser";
 import type { ObjectExpression, ObjectProperty, Program } from "@babel/types";
-import { suppressionFindings } from "./change-guard.js";
-
-export const maxConfigBytes = 256 * 1024;
+import { maxConfigBytes, suppressionFindings } from "./change-guard.js";
 
 export function isVitestConfig(path: string): boolean {
   return /(?:^|\/)vitest\.config\.[cm]?[jt]s$/u.test(path);

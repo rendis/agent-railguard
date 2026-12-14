@@ -105,6 +105,45 @@ describe("action guard", () => {
     ).toContain(".golangci.yml is a protected quality configuration");
   });
 
+  it("allows only a lower line budget in the project file, even when the path is also protected", async () => {
+    const { root } = await repository();
+    await mkdir(join(root, ".railguard"));
+    const path = ".railguard/project.yaml";
+    const source = [
+      "schema: railguard/project/v1",
+      "targets: [codex]",
+      "selections:",
+      "  - ref: verification-profile:change-guard",
+      "    inputs:",
+      "      max_changed_lines: ['400']",
+      "",
+    ].join("\n");
+    await writeFile(join(root, path), source);
+    const write = (content: string) => guard("claude-code", root, {
+      tool_name: "Write", tool_input: { file_path: path, content },
+    }, [path]).refused;
+    const stricter = source.replace("400", "300");
+    expect(write(stricter)).toBeNull();
+    expect(write(source.replace("400", "401"))).toBe("guardrail-path");
+    expect(write(stricter.replace("codex", "cursor"))).toBe("guardrail-path");
+  });
+
+  it("permits a higher Go complexity limit only within the configured range", async () => {
+    const { root } = await repository();
+    const path = ".golangci.yml";
+    await writeFile(join(root, path), "version: '2'\nlinters:\n  settings:\n    cyclop:\n      max-complexity: 5\n");
+    const edit = (limit: number, goComplexityRanges: readonly string[] = []) => guardAction({
+      root, harness: "claude-code", protectedPaths: [".golangci.*"], goComplexityRanges,
+      input: JSON.stringify({
+        tool_name: "Edit", tool_input: { file_path: path, old_string: "5", new_string: String(limit) },
+      }),
+    }).refused;
+    expect(edit(4)).toBeNull();
+    expect(edit(6)).toBe("protected-path");
+    expect(edit(6, ["cyclop=4..6"])).toBeNull();
+    expect(edit(7, ["cyclop=4..6"])).toBe("protected-path");
+  });
+
   it("previews exact Vitest edits before permitting them, including a Codex update", async () => {
     const { root } = await repository();
     const path = "vitest.config.ts";

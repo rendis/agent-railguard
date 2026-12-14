@@ -103,8 +103,8 @@ A finding is accepted by a person, in one of two ways
   trailer ([below](#accepting-a-finding)).
 
 Adding a new protected configuration does not count. Changes to existing ones require review
-except for [verified Vitest edits](#verified-vitest-edits). The selection in
-`.railguard/project.yaml` stays protected.
+except for [verified threshold edits](#verified-threshold-edits) and [verified Vitest edits](#verified-vitest-edits).
+The policy that authorizes wider ranges stays protected.
 
 A removed test is a declaration that the file had on the base and the change no longer
 has: `func Test…`, `Benchmark…`, `Fuzz…` and `Example…` in `_test.go` (also as a suite
@@ -182,6 +182,11 @@ git commit --allow-empty -m "chore: justify test-deleted" \
   -m "Railguard-Justify: test-deleted src/report/report_test.go: the report left with #13" \
   -m "Railguard-Justify: test-deleted src/cli/cli_test.go: the CLI left with #12"
 ```
+
+When the comparison base is HEAD itself, Railguard also checks the latest commit
+for a test justification. It must be an empty commit with one parent. Only an
+exact test finding kind and file path apply, and only while that commit remains
+at HEAD. This rule excludes broad reasons, requests and acceptances.
 
 A test file moved with all its tests, such as with `git mv`, is no finding.
 
@@ -321,6 +326,41 @@ Railguard downloads once, verifies against pinned digests and runs locally:
 If Betterleaks cannot be downloaded or does not run, the check stays `unavailable`. Like
 `change-guard`, it judges a change and is not part of `verify.sh`.
 
+## Verified threshold edits
+
+The change guard accepts an isolated decrease to an existing `max_changed_lines`
+in `.railguard/project.yaml`. It applies the lower budget to the same change.
+An increase, a change to the policy or removal of the guard requires review.
+
+For golangci-lint v2, decreasing a positive integer at either of these paths
+passes automatically in a protected `.golangci.yml` or `.golangci.yaml` file.
+
+- `linters.settings.cyclop.max-complexity`
+- `linters.settings.gocognit.min-complexity`
+
+By default, raising either limit needs review. An owner can preauthorize a
+bounded adjustment for either linter in the change guard selection. For example,
+this configuration permits raising a cyclop threshold of 5 to 6. A change to 7
+still needs review.
+
+```yaml
+- ref: verification-profile:change-guard
+  inputs:
+    go_complexity_ranges: ["cyclop=4..6", "gocognit=5..8"]
+```
+
+Use one inclusive interval per linter with positive endpoints up to 999.
+Duplicate or reversed ranges grant no increase. A range applies to every
+protected module in the repository. Omit it to retain the stricter default.
+Use the managed `--set` input to configure the ranges. Review the policy separately and sync the agent hooks. The guard reads
+permissions from the base revision. A branch cannot grant itself wider limits
+by editing its own policy. The staged check reads the proposed limits from
+the index even if the working file differs.
+
+Only the digits may change. Adding settings, changing comments or indentation,
+using anchors or aliases, or editing another rule in the same file requires review.
+The action hook previews supported edits. The Git check judges the actual files.
+
 ## Verified Vitest edits
 
 The default protection for `vitest.config.*` stays in place. For JS and TS modules
@@ -354,7 +394,8 @@ the reason goes back to the agent:
   points the agent to `Railguard-Request`, which it may write.
 - **File edits** with the agent's tools: all of `.railguard/`, `.git/`,
   `.codex/hooks.json`, `.cursor/hooks.json` and the `protected_paths` of `change-guard`
-  if it is selected, except for [verified Vitest edits](#verified-vitest-edits). Those paths are written to `.railguard/agent-hooks/guard` on
+  if it is selected, except for [verified threshold edits](#verified-threshold-edits) and
+  [verified Vitest edits](#verified-vitest-edits). The paths and ranges are written to `.railguard/agent-hooks/guard` on
   `sync`, so the hook decides without loading the catalog.
 
 It connects to `PreToolUse` in Claude Code (`Bash`, `Write`, `Edit`, `MultiEdit`,

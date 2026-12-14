@@ -257,8 +257,23 @@ describe("acceptance by pull request approval", () => {
     expect(report.diagnostics[0]).toMatchObject({ code: "verification.pull-request.unavailable", evidence: ["GitHub answered 403"] });
   });
 
+  it("judges a pull request that removes the guard inherited from a pack", async () => {
+    const { service } = await scenario({
+      request: false,
+      baseProject: project([]).replace("verification-profile:change-guard", "pack:go-service-foundation"),
+      branchProject: project([]).replace("verification-profile:change-guard", "verification-profile:go-quality"),
+      selections: ["verification-profile:go-quality"],
+    });
+
+    const report = await service.run({ root: scenarioRoot(), stage: "verify", changed: true, pullRequest: 7 });
+
+    expect(report.verdict).toBe("failed");
+    expect(report.results.find((result) => result.kind === "change-integrity")?.outcome.details)
+      .toContain(".railguard/project.yaml: protected quality configuration changed");
+  });
+
   it("blocks instead of passing when no profile judges an acceptable change", async () => {
-    const { service } = await scenario({ request: true, selections: [] });
+    const { service } = await scenario({ request: true, selections: [], baseProject: "schema: railguard/project/v1\ntargets: [codex]\nselections: []\n" });
 
     const report = await service.run({ root: scenarioRoot(), stage: "verify", changed: true, pullRequest: 7 });
 
