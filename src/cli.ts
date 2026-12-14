@@ -302,6 +302,7 @@ hook
   .description("Refuse an agent command or file edit that would bypass the guardrails")
   .requiredOption("--harness <harness>", "claude-code, codex or cursor")
   .option("--protect <globs...>", "repository paths the agent must not edit", [])
+  .option("--go-complexity <ranges...>", "permitted Go complexity ranges", [])
   .action(async (_options, command: Command) => {
     await direct(async () => {
       const options = command.optsWithGlobals() as Readonly<Record<string, unknown>>;
@@ -309,7 +310,11 @@ hook
       const input = process.stdin.isTTY ? "" : await readStream(process.stdin);
       const root = await realpath(rootFrom(options));
       if (isDuplicateCursorInvocation(harness, input, root)) return;
-      const response = guardAction({ harness, root, input, protectedPaths: options.protect as readonly string[] });
+      const response = guardAction({
+        harness, root, input,
+        protectedPaths: options.protect as readonly string[],
+        goComplexityRanges: options.goComplexity as readonly string[],
+      });
       if (response.refused !== null) {
         await createLocalRecords().activity.append(root, { type: "action-refused", harness, rule: response.refused });
       }

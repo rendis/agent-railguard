@@ -1,6 +1,8 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { isVitestConfig, maxConfigBytes, uniqueImports, vitestEdit } from "../domain/verification/vitest-config.js";
+import { isLimitConfig, verifiedLimitEdit } from "../domain/verification/limit-config.js";
+import { maxConfigBytes } from "../domain/verification/change-guard.js";
+import { isVitestConfig, uniqueImports, vitestEdit } from "../domain/verification/vitest-config.js";
 
 export function matchesWorkingDirectory(root: string, path: string, targets: readonly string[]): boolean {
   const file = join(root, path);
@@ -14,8 +16,9 @@ export function matchesWorkingDirectory(root: string, path: string, targets: rea
 }
 
 /** Only preview a single, exact edit. Unsupported tools, moves and partial patches stay protected. */
-export function safeVitestEdit(root: string, path: string, source: string): boolean {
-  if (!isVitestConfig(path)) return false;
+export function safeConfigEdit(root: string, path: string, source: string, goComplexityRanges: readonly string[]): boolean {
+  const limitConfig = isLimitConfig(path);
+  if (!limitConfig && !isVitestConfig(path)) return false;
   try {
     const file = join(root, path);
     const stat = lstatSync(file);
@@ -24,6 +27,7 @@ export function safeVitestEdit(root: string, path: string, source: string): bool
     const { tool_name, tool_input } = JSON.parse(source);
     const after = preview(before, tool_name, tool_input);
     if (after === null) return false;
+    if (limitConfig) return verifiedLimitEdit(path, before, after, goComplexityRanges);
     const targets = vitestEdit(path, before, after);
     return targets !== null && matchesWorkingDirectory(root, path, targets);
   } catch {

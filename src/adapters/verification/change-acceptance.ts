@@ -56,6 +56,19 @@ export class ChangeAcceptance {
     };
   }
 
+  /** On the default branch base..HEAD is empty even just after the required empty commit.
+   * Read only reasons for individual tests. Never inherit a request or an acceptance. */
+  async tipTestReasons(root: string, base: string | null): Promise<readonly Justification[]> {
+    if (base === null) return [];
+    const log = await this.process.run("git", [
+      "log", "-1", "--format=%H %P%x00%B", "--name-only", "-z", "HEAD",
+    ], { cwd: root, timeoutMs: 30_000 });
+    const [header, message, ...paths] = log.stdout.split("\0");
+    const [commit, parent, merge] = (header ?? "").split(" ");
+    if (log.exitCode !== 0 || commit !== base || !parent || merge || !message || paths.some(Boolean)) return [];
+    return parseJustifications(message).filter((entry) => entry.kind.startsWith("test-") && entry.path !== null);
+  }
+
   async #trailers(
     root: string,
     base: string | null,

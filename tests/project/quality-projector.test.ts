@@ -337,7 +337,10 @@ describe("QualityProjector", () => {
       await repository.cleanup();
     }
   });
-  it("writes the pre-action guard with the protected paths the repository selected", async () => {
+  it.each([
+    { ranges: undefined, args: [] },
+    { ranges: ["cyclop=4..6"], args: ["--go-complexity", "cyclop=4..6"] },
+  ])("writes the pre-action guard with the selected protected paths and ranges $ranges", async ({ ranges, args }) => {
     const repository = await createTempRepository({});
     try {
       const catalogResult = await new FilesystemCatalog({
@@ -364,7 +367,10 @@ describe("QualityProjector", () => {
         snapshot,
         { projectUnits: [] } as never,
         [],
-        new Map([[changeGuard, { protected_paths: [".golangci.*", "it's config/**"] }]]),
+        new Map([[changeGuard, {
+          protected_paths: [".golangci.*", "it's config/**"],
+          ...(ranges && { go_complexity_ranges: ranges }),
+        }]]),
       );
 
       const unit = projection.units.find((candidate) => candidate.ownershipId === "project.agent-hook.guard");
@@ -381,7 +387,7 @@ describe("QualityProjector", () => {
       await writeFile(launcher, '#!/bin/sh\nprintf "%s\\n" "$@"\n');
       await chmod(launcher, 0o755);
       expect((await run(join(repository.root, ".railguard/guard"), ["cursor"], { cwd: repository.root })).stdout.split("\n")).toEqual([
-        "hook", "guard", "--harness", "cursor", "--protect", ".golangci.*", "it's config/**", "",
+        "hook", "guard", "--harness", "cursor", "--protect", ".golangci.*", "it's config/**", ...args, "",
       ]);
       await writeFile(launcher, "#!/bin/sh\nexit 127\n");
       expect((await run(join(repository.root, ".railguard/guard"), ["cursor"], { cwd: repository.root })).stdout).toBe('{"permission":"allow"}\n');

@@ -1,6 +1,7 @@
 import type { CatalogSnapshot, CatalogVerificationProfileComponent } from "../domain/catalog/model.js";
-import { compareUtf8, relativePosixPath, type ComponentRef, type Diagnostic } from "../domain/shared/types.js";
-import { DesiredStateModule } from "../project-state/desired-state.js";
+import { DefaultResolver } from "../domain/resolution/resolver.js";
+import { compareUtf8, componentRef, relativePosixPath, type ComponentRef, type Diagnostic } from "../domain/shared/types.js";
+import { DesiredStateModule, selectionRefs, type DesiredSelection } from "../project-state/desired-state.js";
 import {
   acceptableKinds,
   assessApproval,
@@ -145,7 +146,7 @@ export class VerificationService {
         ? scan.resolution.components.map((component) => component.ref)
         : scan.desired.state.selections.filter((selection) => selection.disabled !== true).map((selection) => selection.ref),
     );
-    const profiles = scan.catalog.components
+    const profiles = () => scan.catalog.components
       .filter(
         (component): component is CatalogVerificationProfileComponent =>
           component.kind === "verification-profile" && resolved.has(component.ref),
@@ -153,7 +154,7 @@ export class VerificationService {
       .sort((left, right) => compareUtf8(left.ref, right.ref));
     const projectUnits = scan.assessment.projectUnits;
     if (!request.changed) {
-      const steps = planFullSteps(profiles, projectUnits, selectedInputs, this.#dependencies.providers);
+      const steps = planFullSteps(profiles(), projectUnits, selectedInputs, this.#dependencies.providers);
       return await this.#runFull(request, scan.snapshot.realRoot, steps, progress);
     }
     let pullRequest: PullRequestState | null = null;
@@ -164,17 +165,34 @@ export class VerificationService {
     }
     const kinds = pullRequest === null ? request.kinds : (request.kinds ?? acceptableKinds);
     let changes: ChangeSet;
+    let baseSelections: readonly DesiredSelection[];
     try {
       const read = await this.#dependencies.changeSets.read(scan.snapshot.realRoot, request.base, { staged: request.staged === true });
       changes = changesAt(read, request.paths);
+      const revision = pullRequest === null ? changes.base : request.base ?? changes.base;
+      baseSelections = await this.#baseSelections(scan.snapshot.realRoot, revision, scan.catalog);
     } catch (error) {
       return blocked(request.stage, mode, [changeSetDiagnostic(error)]);
+    }
+
+    // The working tree may disable the guard, including by removing a pack. It also
+    // need not match the index being checked. Only the base can authorize exceptions.
+    const guard = componentRef("verification-profile:change-guard");
+    const refs = selectionRefs(baseSelections);
+    const guarded = refs.direct.includes(guard) || (refs.direct.length > 0 && new DefaultResolver().resolve({
+      catalog: scan.catalog, directSelections: refs.direct, disabled: refs.disabled, projectUnits: [], targets: [],
+    }).components.some((component) => component.ref === guard));
+    if (guarded) {
+      resolved.add(guard);
+      selectedInputs.set(guard, baseSelections.find((selection) => selection.ref === guard)?.inputs ?? {});
+    } else if (resolved.has(guard)) {
+      selectedInputs.set(guard, { ...selectedInputs.get(guard), go_complexity_ranges: [] });
     }
 
     const results: CheckResult[] = [];
     // How each result's check judges another checkout of the repository, for earlier approvals.
     const reruns = new Map<CheckResult, (root: string) => Promise<CheckOutcome>>();
-    for (const profile of profiles) {
+    for (const profile of profiles()) {
       const inputs = profileInputs(profile, selectedInputs.get(profile.ref));
       const checks = profile.checks.filter(
         (check) =>
@@ -234,11 +252,11 @@ export class VerificationService {
     if (results.every((result) => result.outcome.status === "skipped")) {
       return blocked(request.stage, mode, [noAcceptanceProfileDiagnostic()]);
     }
-    const approvers = await this.#approvers(
-      scan.snapshot.realRoot,
-      request.base ?? changes.base,
-      scan.catalog,
-    );
+    const approvers = new Map<ComponentRef, readonly string[]>();
+    for (const selection of baseSelections) {
+      const logins = selection.inputs.approvers;
+      if (logins !== undefined) approvers.set(selection.ref, logins);
+    }
     const checkouts = new Map<string, Promise<RevisionCheckout | null>>();
     let settled: Awaited<ReturnType<typeof resolvePending>>;
     try {
@@ -293,26 +311,17 @@ export class VerificationService {
     return { pullRequest };
   }
 
-  /**
-   * Who may accept each profile's findings, as the target branch holds the selection: a pull
-   * request cannot add itself as an approver.
-   */
-  async #approvers(
+  /** A pull request cannot add itself as an approver or change its own guard policy. */
+  async #baseSelections(
     root: string,
     revision: string | null,
     catalog: CatalogSnapshot,
-  ): Promise<ReadonlyMap<ComponentRef, readonly string[]>> {
-    const approvers = new Map<ComponentRef, readonly string[]>();
-    if (revision === null) return approvers;
+  ): Promise<readonly DesiredSelection[]> {
+    if (revision === null) return [];
     const source = await this.#dependencies.changeSets.show(root, revision, ".railguard/project.yaml");
-    if (source === null) return approvers;
+    if (source === null) return [];
     const desired = new DesiredStateModule().evaluate({ kind: "yaml", source }, catalog);
-    if (desired.kind !== "ready") return approvers;
-    for (const selection of desired.state.selections) {
-      const logins = selection.inputs.approvers;
-      if (logins !== undefined) approvers.set(selection.ref, logins);
-    }
-    return approvers;
+    return desired.kind === "ready" ? desired.state.selections : [];
   }
 
   /** Runs the stage's steps through the versioned script, which must match the current selection. */

@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
-import { posix } from "node:path";
-import { matchesWorkingDirectory } from "../../application/vitest-edit.js";
+import { lstat } from "node:fs/promises";
+import { join, posix } from "node:path";
+import { isLimitConfig, projectLineLimit, projectPath, verifiedLimitEdit } from "../../domain/verification/limit-config.js";
+import { matchesWorkingDirectory } from "../../application/config-edit.js";
 import { importCandidates, isVitestConfig, uniqueImports, vitestEdit } from "../../domain/verification/vitest-config.js";
 import {
   changedLineCount,
@@ -71,6 +73,11 @@ export class ChangeCheckProvider implements CheckProvider {
             verified.push(path + ": verified Vitest configuration edit");
             continue;
           }
+          if (changes.base && isLimitConfig(path) && content && content.length <= maxScannedBytes
+            && await this.#verifiedLimit(request, changes, path, content)) {
+            verified.push(path + ": verified threshold edit");
+            continue;
+          }
           const digest = content === null ? "unreadable" : createHash("sha256").update(content).digest("hex");
           add("protected-config", [`${path}: protected quality configuration changed`], () => `${path}@${digest}`);
         }
@@ -101,7 +108,14 @@ export class ChangeCheckProvider implements CheckProvider {
     const level = (kind: FindingKind) => policy.get(kind) ?? "block";
     // A justification names the finding's kind, or the check's to cover all of its justifiable kinds,
     // and may name the finding's file.
-    const justification = ({ kind, text }: Finding) => justificationFor(justified, kind, "change-integrity", findingPath(text));
+    const tip = justified.length === 0 && findings.some(({ kind }) => kind.startsWith("test-") && level(kind) === "justify")
+      ? await this.#acceptance.tipTestReasons(request.repositoryRoot, request.changes.base)
+      : [];
+    const justification = ({ kind, text }: Finding) => {
+      const path = findingPath(text);
+      return justificationFor(justified, kind, "change-integrity", path)
+        ?? tip.find((entry) => entry.kind === kind && entry.path === path)?.reason;
+    };
     const blocking = findings.filter((finding) =>
       level(finding.kind) === "block" || (level(finding.kind) === "justify" && justification(finding) === undefined));
     const passing = findings
@@ -110,7 +124,7 @@ export class ChangeCheckProvider implements CheckProvider {
         ? `${finding.text} (reported: ${finding.kind}=report)`
         : `${finding.text} (justified: ${justification(finding)})`);
     if (blocking.length === 0 && passing.length === 0 && verified.length > 0) {
-      return { status: "passed", summary: "Verified Vitest changes preserve or strengthen the checks", details: verified };
+      return { status: "passed", summary: "Verified configuration edits respect the review policy", details: verified };
     }
     if (blocking.length === 0) {
       return passing.length === 0
@@ -130,6 +144,24 @@ export class ChangeCheckProvider implements CheckProvider {
       ],
       findings: [...new Set(blocking.map(({ key }) => key))].sort(),
     };
+  }
+
+  async #verifiedLimit(request: CheckRequest, changes: ChangeSet, path: string, content: Buffer): Promise<boolean> {
+    const root = request.repositoryRoot;
+    if (!changes.base) return false;
+    const before = await this.changeSets.show(root, changes.base, path);
+    if (before === null || !verifiedLimitEdit(path, before, content.toString("utf8"), request.inputs.go_complexity_ranges ?? [])) return false;
+    // A symlink can resolve to harmless text now and point elsewhere after checkout.
+    const mode = async (args: string[]) => {
+      const result = await this.process.run("git", ["--literal-pathspecs", ...args, "--", path], { cwd: root, timeoutMs: 30_000 });
+      if (result.exitCode !== 0) return undefined;
+      return /^(100(?:644|755)) (?:blob )?[0-9a-f]+(?: 0)?\t[^\0]+\0$/u.exec(result.stdout)?.[1];
+    };
+    const original = await mode(["ls-tree", "-z", changes.base]);
+    if (!original) return false;
+    if (changes.staged) return original === await mode(["ls-files", "--stage", "-z"]);
+    const stat = await lstat(join(root, path)).catch(() => null);
+    return !!stat?.isFile() && (stat.mode & 0o100 ? "100755" : "100644") === original;
   }
 
   async #verifiedVitest(root: string, base: string, staged: boolean, path: string, content: Buffer): Promise<boolean> {
@@ -164,7 +196,10 @@ export class ChangeCheckProvider implements CheckProvider {
   }
 
   async #size(request: CheckRequest, changes: ChangeSet): Promise<CheckOutcome> {
-    const limit = Number(request.inputs.max_changed_lines?.[0] ?? 400);
+    // An acceptance or path filter can narrow the diff while the lower budget still applies.
+    const file = await this.changeSets.content(request.repositoryRoot, projectPath, changes.staged);
+    const baseLimit = Number(request.inputs.max_changed_lines?.[0] ?? 400);
+    const limit = Math.min(baseLimit, file ? projectLineLimit(file.toString("utf8")) ?? baseLimit : baseLimit);
     const excluded = [
       ...(request.inputs.size_excluded_paths ?? []),
       ...(request.inputs.size_excluded_data ?? []).filter((glob) => glob !== "none"),

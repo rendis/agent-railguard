@@ -1,5 +1,7 @@
 import type { ChangedLines } from "./checks.js";
 
+export const maxConfigBytes = 256 * 1024;
+
 /**
  * Converts a repository glob to an anchored expression: `*` and `?` stay inside one path segment,
  * `**` crosses segments, and a pattern without `/` matches a file name at any depth.

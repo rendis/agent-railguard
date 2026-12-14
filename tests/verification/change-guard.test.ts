@@ -526,6 +526,27 @@ describe("ChangeCheckProvider", () => {
     expect(justifiable.status).toBe("passed");
   });
 
+  it("keeps a file-specific test justification from the empty tip on the default branch only", async () => {
+    const file = "a_test.go";
+    const { root, git } = await repository({ [file]: "package a\nfunc TestOld(t *testing.T) {}\n" });
+    const judge = async (staged = false) => (await provider().run("change-integrity",
+      await request(root, {}, staged, { defaultPolicy: true }))).status;
+    const explain = async (scope: string) => git("commit", "-q", "--allow-empty", "-m", "chore: explain",
+      "-m", `Railguard-Justify: test-renamed${scope}: align with new terminology`);
+    await writeFile(join(root, file), "package a\nfunc TestNew(t *testing.T) {}\n");
+    await explain("");
+    expect(await judge()).toBe("failed");
+    await explain(" *_test.go");
+    expect(await judge()).toBe("failed");
+    await explain(" a_test.go");
+    expect(await judge()).toBe("passed");
+    await git("add", file);
+    expect(await judge(true)).toBe("passed");
+    await git("commit", "-q", "-m", "test: rename", "-m", "Railguard-Justify: test-renamed a_test.go: earlier change");
+    await writeFile(join(root, file), "package a\nfunc TestOther(t *testing.T) {}\n");
+    expect(await judge()).toBe("failed");
+  });
+
   it("keeps every justification of a kind and gives a file's own reason to its findings", async () => {
     const { root, git } = await repository({
       "a_test.go": "package a\n\nfunc TestA(t *testing.T) {}\n",
@@ -806,6 +827,52 @@ describe("ChangeCheckProvider", () => {
     const source = "export default { test: { coverage: { thresholds: { lines: 85 } } } }";
     for (const edit of ["84", "-1", "101", "90, ...other", "90, lines: 10", "90, perFile: true", "Math.random()", ""]) {
       expect(vitestEdit("vitest.config.js", source, source.replace("85", edit)), edit).toBeNull();
+    }
+  });
+
+  it("judges the staged review limit independently and applies a tighter budget immediately", async () => {
+    const path = ".railguard/project.yaml";
+    const project = "schema: railguard/project/v1\ntargets: [codex]\nselections:\n  - ref: verification-profile:change-guard\n    inputs:\n      max_changed_lines: ['400']\n";
+    const { root, git } = await repository({ [path]: project });
+    await git("checkout", "-q", "-b", "feature");
+    await writeFile(join(root, path), project.replace("400", "1"));
+    await writeFile(join(root, "a.go"), "package a\nvar a = 1\n");
+    await git("add", ".");
+    await writeFile(join(root, path), project.replace("400", "401"));
+    const inputs = { protected_paths: [path], size_excluded_paths: [path], max_changed_lines: ["400"] };
+    const index = await request(root, inputs, true);
+    expect(await provider().run("change-integrity", index)).toMatchObject({ status: "passed" });
+    expect(await provider().run("change-size", index)).toMatchObject({ status: "failed", summary: expect.stringContaining("limit of 1") });
+    const scoped = { ...index, changes: { ...index.changes, files: new Map([["a.go", "all" as const]]) } };
+    expect(await provider().run("change-size", scoped)).toMatchObject({ status: "failed" });
+    expect(await provider().run("change-integrity", await request(root, inputs))).toMatchObject({ status: "failed" });
+  });
+
+  it("allows verified Go limit changes only, including in nested modules", async () => {
+    const path = "api/.golangci.yml";
+    const config = "version: '2'\nlinters:\n  settings:\n    cyclop:\n      max-complexity: 5\n    gocognit:\n      min-complexity: 6\n";
+    const { root, git } = await repository({ [path]: config });
+    await git("checkout", "-q", "-b", "feature");
+    const judge = async (text: string, ranges: string[] = []) => {
+      await writeFile(join(root, path), text);
+      return (await provider().run("change-integrity", await request(root, { go_complexity_ranges: ranges }))).status;
+    };
+    const tighter = config.replace(": 5", ": 4");
+    expect(await judge(tighter)).toBe("passed");
+    await git("add", "--chmod=+x", path);
+    expect(await provider().run("change-integrity", await request(root, {}, true))).toMatchObject({ status: "failed" });
+    await git("restore", "--staged", path);
+    const mixed = tighter.replace(": 6", ": 8");
+    expect(await judge(mixed)).toBe("failed");
+    expect(await judge(mixed, ["gocognit=6..8"])).toBe("passed");
+    expect(await judge(mixed, ["gocognit=6..7"])).toBe("failed");
+    expect(await judge(mixed, ["gocognit=9..10"])).toBe("failed");
+    expect(await judge(mixed, ["cyclop=4..9"])).toBe("failed");
+    expect(await judge(mixed.replace(": 4", ": 10"), ["cyclop=5..10", "gocognit=6..8"])).toBe("passed");
+    expect(await judge(mixed, ["gocognit=6..8", "gocognit=6..9"])).toBe("failed");
+    for (const invalid of [tighter + "  disable: [cyclop]\n", tighter + "version: '2'\n", tighter.replace(": 4", ": 0"),
+      tighter.replace(": 4", ": 04"), tighter.replace(": 4", ": &a 4"), tighter.replace(": 4", ": '4'")]) {
+      expect(await judge(invalid)).toBe("failed");
     }
   });
 

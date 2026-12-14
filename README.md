@@ -43,7 +43,7 @@ judged: the debt the repository already had blocks nobody.
 
 | Moment | What it catches |
 | --- | --- |
-| Before acting | Skipping the Git hooks, editing `.railguard/` or making an unverified change to [protected configuration](docs/guardrails.md#verified-vitest-edits), writing a `Railguard-Allow` trailer. |
+| Before acting | Skipping the Git hooks, making an unverified edit to `.railguard/` or [protected configuration](docs/guardrails.md#verified-threshold-edits), writing a `Railguard-Allow` trailer. |
 | On each edit | Suppressions, protected configuration, deleted or removed tests and secrets in the edited files, in about a second. |
 | When the turn ends | `railguard check --changed`; the agent does not finish with red checks (up to three attempts, then the next session is told). |
 | Commit and push | `check --changed` and `verify --changed` as Git gates through `core.hooksPath`. |

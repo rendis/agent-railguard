@@ -1,7 +1,7 @@
 import type { GuardRule } from "../domain/activity/model.js";
 import { matchesAnyGlob } from "../domain/verification/change-guard.js";
 import type { StopHookHarness } from "./agent-stop-hook.js";
-import { safeVitestEdit } from "./vitest-edit.js";
+import { safeConfigEdit } from "./config-edit.js";
 import { parseToolAction, type ToolAction } from "./agent-tool-input.js";
 
 export interface ActionGuardRequest {
@@ -12,6 +12,7 @@ export interface ActionGuardRequest {
   readonly input: string;
   /** Repository globs an agent must not edit, such as quality configuration. */
   readonly protectedPaths: readonly string[];
+  readonly goComplexityRanges?: readonly string[];
 }
 
 export interface ActionGuardResponse {
@@ -22,7 +23,7 @@ export interface ActionGuardResponse {
 }
 
 /**
- * Paths an agent never edits with its file tools: the guardrails themselves and Git's internals.
+ * Guardrails and Git internals stay protected except for a verified project line budget decrease.
  * Railguard changes them through `railguard sync`, and a person decides what they hold.
  */
 const guardrailPaths = [".railguard/**", ".git/**", ".codex/hooks.json", ".cursor/hooks.json"];
@@ -49,19 +50,20 @@ interface Refusal {
 function refusal(action: ToolAction, request: ActionGuardRequest): Refusal | null {
   if (action.kind === "shell") return shellRefusal(action.command);
   for (const repositoryPath of action.paths) {
-    if (matchesAnyGlob(repositoryPath, guardrailPaths)) {
+    const guardrail = matchesAnyGlob(repositoryPath, guardrailPaths);
+    if (!guardrail && !matchesAnyGlob(repositoryPath, request.protectedPaths)) continue;
+    if (action.paths.length === 1 && (!guardrail || repositoryPath === ".railguard/project.yaml")
+      && safeConfigEdit(request.root, repositoryPath, request.input, request.goComplexityRanges ?? [])) continue;
+    if (guardrail) {
       return {
         rule: "guardrail-path",
         reason: `${repositoryPath} belongs to the guardrails or to Git itself. Leave it to the user; Railguard changes it through \`railguard sync\`.`,
       };
     }
-    if (matchesAnyGlob(repositoryPath, request.protectedPaths)) {
-      if (action.paths.length === 1 && safeVitestEdit(request.root, repositoryPath, request.input)) continue;
-      return {
-        rule: "protected-path",
-        reason: `${repositoryPath} is a protected quality configuration. Fix the code instead of changing the rules; if the rule itself is wrong, ask the user to change it.`,
-      };
-    }
+    return {
+      rule: "protected-path",
+      reason: `${repositoryPath} is a protected quality configuration. Fix the code instead of changing the rules; if the rule itself is wrong, ask the user to change it.`,
+    };
   }
   return null;
 }

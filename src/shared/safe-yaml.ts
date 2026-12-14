@@ -5,7 +5,7 @@ export type SafeYamlResult =
   | { readonly kind: "ready"; readonly value: Readonly<Record<string, unknown>> }
   | { readonly kind: "invalid"; readonly errors: readonly string[] };
 
-export function parseSafeYaml(source: string): SafeYamlResult {
+export function safeYamlDocument(source: string) {
   const document = parseDocument(source, {
     schema: "core",
     uniqueKeys: true,
@@ -25,6 +25,11 @@ export function parseSafeYaml(source: string): SafeYamlResult {
       }
     },
   });
+  return { document, errors };
+}
+
+export function parseSafeYaml(source: string): SafeYamlResult {
+  const { document, errors } = safeYamlDocument(source);
   if (errors.length > 0) {
     return { kind: "invalid", errors: Object.freeze(errors.sort(compareUtf8)) };
   }
