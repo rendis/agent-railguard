@@ -797,6 +797,21 @@ A changed test selection, a reduced percentage or a different import target pass
 verified edit would invalidate this rule. The tests exercise mixed changes and compare
 the index separately from the working tree.
 
+### D-040 — Mutate only the changed lines
+
+`go-mutation` mutated every changed package whole and kept only the mutants on changed
+lines afterwards, so its cost grew with the package, not the change: about 30 minutes for
+two core packages of a service, against 11 seconds for the same 13 mutants on the changed
+lines. With a comparison base and Gremlins v0.9.1 or later pinned, the check passes
+`--diff <base>` and turns the project's thresholds off, which are floors for whole-package
+runs. Railguard keeps judging every changed line from the report. Gremlins v0.6's `--diff`
+compares repository paths with package-relative names, skips every mutant below the
+repository root and still succeeds, so older versions keep the whole-package run.
+
+A mutant on a changed line that `--diff` skips would let a survivor through, so the check
+fails on any SKIPPED mutant on a changed line. The tests pin the arguments per version and
+that failure.
+
 ## Closed observable flow
 
 ```text

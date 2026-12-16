@@ -291,16 +291,18 @@ class GoUnit {
     if (tool.status !== "ready") return tool.outcome;
     const modulePath = await this.#modulePath();
     const config = existsSync(join(this.#dir, ".gremlins.yaml")) ? ["--config", ".gremlins.yaml"] : [];
+    const diff = await this.#gremlinsDiff();
     const scratch = await mkdtemp(join(tmpdir(), "railguard-mutation-"));
     const survivors: string[] = [];
     const limitations: string[] = [];
+    const skippedOnChange: string[] = [];
     let killed = 0;
     try {
       for (const [index, dir] of packages.sort().entries()) {
         const report = join(scratch, `report-${index}.json`);
         const result = await this.#run(
           "go",
-          [...tool.prefix, "gremlins", ...config, "unleash", ...gremlinsOverrides, "--silent", "-o", report, packagePattern(dir)],
+          [...tool.prefix, "gremlins", ...config, "unleash", ...gremlinsOverrides, ...diff, "--silent", "-o", report, packagePattern(dir)],
           60 * minute,
         );
         if (result.exitCode !== 0) return failed(`Gremlins failed for ${packagePattern(dir)}`, output(result));
@@ -317,6 +319,9 @@ class GoUnit {
           for (const mutation of file.mutations ?? []) {
             if (!isLineChanged(this.#changed.get(path), mutation.line)) continue;
             if (mutation.status === "KILLED" || mutation.status === "TIMED OUT") killed += 1;
+            if (mutation.status === "SKIPPED") {
+              skippedOnChange.push(`${posix.join(this.#request.unitRoot, path)}:${mutation.line}:${mutation.column} ${mutation.type} SKIPPED`);
+            }
             if (mutation.status === "LIVED" || mutation.status === "NOT COVERED") unjudged.push({ path, ...mutation });
           }
         }
@@ -329,6 +334,9 @@ class GoUnit {
       }
     } finally {
       await rm(scratch, { recursive: true, force: true });
+    }
+    if (skippedOnChange.length > 0) {
+      return failed(`Gremlins skipped ${skippedOnChange.length} mutant(s) on changed lines; its --diff missed them`, skippedOnChange);
     }
     const unjudgedNote = limitations.length === 0 ? "" : `; ${limitations.length} on case headers left to the engine's limitation`;
     return survivors.length === 0
@@ -535,6 +543,29 @@ class GoUnit {
     };
   }
 
+  /**
+   * With a base to compare against, Gremlins v0.9.1 and later mutate only the changed lines
+   * (`--diff`), so a run costs what the change touches instead of the whole package. The
+   * project's thresholds are floors for whole-package runs and mean nothing on a handful of
+   * mutants, so they are set to zero here; Railguard still judges every changed line itself.
+   * Earlier versions match no file under `--diff` below the repository root, so they keep the
+   * whole-package run.
+   */
+  async #gremlinsDiff(): Promise<readonly string[]> {
+    const base = this.#request.changes.base;
+    if (base === null) return [];
+    const modfile = this.#input("tool_modfile", ["go.mod"])[0] ?? "go.mod";
+    let source: string;
+    try {
+      source = await readFile(join(this.#dir, modfile), "utf8");
+    } catch {
+      return [];
+    }
+    const version = /github\.com\/go-gremlins\/gremlins\s+v(\d+)\.(\d+)\.(\d+)/u.exec(source)?.slice(1).map(Number);
+    if (version === undefined || !atLeast(version, [0, 9, 1])) return [];
+    return ["--diff", base, "--threshold-efficacy", "0", "--threshold-mcover", "0"];
+  }
+
   async #isGenerated(file: string): Promise<boolean> {
     try {
       return isGeneratedGoSource(await readFile(join(this.#dir, file), "utf8"));
@@ -612,6 +643,15 @@ interface GremlinsReport {
       readonly status: string;
     }[];
   }[];
+}
+
+/** Whether a semantic version is at least another, compared part by part. */
+function atLeast(version: readonly number[], minimum: readonly number[]): boolean {
+  for (const [index, part] of minimum.entries()) {
+    const value = version[index] ?? 0;
+    if (value !== part) return value > part;
+  }
+  return true;
 }
 
 /** Whether a unit-relative package directory matches a Go package pattern such as `./internal/...`. */

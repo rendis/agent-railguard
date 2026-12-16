@@ -45,7 +45,7 @@ Pin the validated tool set atomically through repository `tool` directives:
 go get -tool \
   github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2 \
   golang.org/x/vuln/cmd/govulncheck@v1.6.0 \
-  github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
+  github.com/go-gremlins/gremlins/cmd/gremlins@v0.9.1
 ```
 
 Adapt only observed test, core, cover, mutation, fuzz, and E2E inputs. Require bounded fuzz, explicit E2E ownership and one observed `railguard verify --changed` run. When Sonar is adopted, require the CI scanner to wait for the actual Quality Gate and retain its analysis identity; repository-side proxies cannot replace that verdict. A missing behavioral proof remains a product finding; this skill configures its signal without inventing the proof.
