@@ -74,13 +74,13 @@ const gremlinsReport = resolve(import.meta.dirname, "../fixtures/gremlins/unleas
  * A module whose `go` stands in for the toolchain: `go list` finds `calc`, and gremlins records
  * its arguments and writes the real v0.6.0 report wherever `-o` points.
  */
-async function reportingModule() {
+async function reportingModule(gremlins = "", report = gremlinsReport) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "railguard-mutation-")));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   const bin = join(root, ".bin");
   await mkdir(join(root, "calc"), { recursive: true });
   await mkdir(bin);
-  await writeFile(join(root, "go.mod"), "module example.com/svc\n\ngo 1.26\n");
+  await writeFile(join(root, "go.mod"), `module example.com/svc\n\ngo 1.26\n${gremlins}`);
   await writeFile(join(root, "calc/calc.go"), [
     "package calc", "", "// Max returns the larger value.", "func Max(a, b int) int {", "\tif a > b {", "\t\treturn a",
     "\t}", "\treturn b", "}", "", "// Neg negates a value.", "func Neg(a int) int {", "\treturn -a", "}", "",
@@ -92,7 +92,7 @@ async function reportingModule() {
     "  *\" unleash \"*)",
     `    printf '%s\\n' "$*" >> ${JSON.stringify(join(root, ".gremlins-args"))}`,
     '    while [ "$#" -gt 0 ]; do [ "$1" = "-o" ] && report=$2; shift; done',
-    `    cp ${JSON.stringify(gremlinsReport)} "$report"; exit 0 ;;`,
+    `    cp ${JSON.stringify(report)} "$report"; exit 0 ;;`,
     "esac",
     "exit 0",
     "",
@@ -129,6 +129,58 @@ describe("go-mutation on a real Gremlins report", () => {
     const runs = await args();
     expect(runs).toHaveLength(2);
     for (const run of runs) expect(run).toMatch(/ unleash --test-cpu=0 /u);
+  });
+});
+
+const gremlins091 = "\ntool github.com/go-gremlins/gremlins/cmd/gremlins\n\nrequire github.com/go-gremlins/gremlins v0.9.1 // indirect\n";
+
+describe("go-mutation against a base", () => {
+  async function judge(gremlins: string, report?: string) {
+    const { root, environment, changes, args } = await reportingModule(gremlins, report);
+    const previous = process.env.PATH;
+    process.env.PATH = environment.PATH;
+    try {
+      const outcome = await new GoCheckProvider(new NodeProcessRunner()).run("go-mutation", {
+        repositoryRoot: root, unitRoot: ".", params: {}, inputs: {}, changes: { ...changes, base: "0123abc" },
+      });
+      return { outcome, runs: await args() };
+    } finally {
+      process.env.PATH = previous;
+    }
+  }
+
+  it("mutates only the changed lines with Gremlins v0.9.1, without the project's whole-package thresholds", async () => {
+    const { outcome, runs } = await judge(gremlins091);
+
+    expect(outcome).toMatchObject({ status: "failed", summary: "3 mutant(s) survived on changed lines" });
+    expect(runs).toEqual([expect.stringMatching(/ unleash --test-cpu=0 --diff 0123abc --threshold-efficacy 0 --threshold-mcover 0 --silent /u)]);
+  });
+
+  it("keeps the whole-package run with an older Gremlins, whose --diff matches no file below the root", async () => {
+    const { runs } = await judge(gremlins091.replace("v0.9.1", "v0.6.0"));
+
+    expect(runs).toEqual([expect.not.stringContaining("--diff")]);
+  });
+
+  it("fails when Gremlins skipped a mutant on a changed line", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "railguard-skipped-")));
+    cleanups.push(() => rm(root, { recursive: true, force: true }));
+    const report = join(root, "report.json");
+    await writeFile(report, JSON.stringify({
+      go_module: "example.com/svc",
+      files: [{ file_name: "calc.go", mutations: [
+        { type: "CONDITIONALS_NEGATION", status: "KILLED", line: 5, column: 7 },
+        { type: "ARITHMETIC_BASE", status: "SKIPPED", line: 13, column: 9 },
+      ] }],
+    }));
+
+    const { outcome } = await judge(gremlins091, report);
+
+    expect(outcome).toMatchObject({
+      status: "failed",
+      summary: "Gremlins skipped 1 mutant(s) on changed lines; its --diff missed them",
+      details: ["calc/calc.go:13:9 ARITHMETIC_BASE SKIPPED"],
+    });
   });
 });
 
