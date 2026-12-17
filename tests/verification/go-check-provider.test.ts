@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from "node:child_process";
-import { appendFile, mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -238,6 +238,58 @@ describe.skipIf(!hasGo)("tagged suites and dead code against a real module", () 
   afterAll(async () => {
     await cleanup();
   });
+
+  it("counts the coverage of a suite behind a build tag, and nothing of a tagged run that fails", async () => {
+    const store = (env: string) =>
+      `//go:build store\n\npackage handler\n\nimport (\n\t"os"\n\t"testing"\n)\n\nfunc TestStore(t *testing.T) {\n\tSave(2)\n\tif os.Getenv("${env}") == "" {\n\t\tt.Fatal("no database")\n\t}\n}\n`;
+    const handler = await readFile(join(root, "internal/handler/handler.go"), "utf8");
+    await appendFile(join(root, "internal/handler/handler.go"), "\n// Save is reached only by the store suite.\nfunc Save(n int) int {\n\tn++\n\treturn n * 2\n}\n");
+    await writeFile(join(root, "internal/handler/store_test.go"), store("RG_TEST_STORE"));
+    try {
+      const changed = await new NodeChangeSetReader(process).read(root);
+      const run = async (build_tags: string[]) => await provider.run("go-coverage", request({
+        changes: changed,
+        params: { core_min: 100, changed_min: 100 },
+        inputs: { core_packages: ["./internal/core/..."], build_tags },
+      }));
+
+      const untagged = await run(["none"]);
+      expect(untagged.status).toBe("failed");
+      expect(untagged.details.join("\n")).toContain("internal/handler/handler.go: uncovered lines");
+
+      const blocked = await run(["store"]);
+      expect(blocked).toMatchObject({ status: "failed", summary: expect.stringContaining("with -tags=store") });
+      expect(blocked.details.join("\n")).toContain("Tests with -tags=store failed or could not start");
+      expect(blocked.details.join("\n")).toContain("no database");
+
+      globalThis.process.env.RG_TEST_STORE = "1";
+      try {
+        expect(await run(["store"])).toMatchObject({ status: "passed", summary: expect.stringContaining("other 100.0%") });
+      } finally {
+        delete globalThis.process.env.RG_TEST_STORE;
+      }
+    } finally {
+      await writeFile(join(root, "internal/handler/handler.go"), handler);
+      await rm(join(root, "internal/handler/store_test.go"));
+    }
+  }, 240_000);
+
+  it("measures a changed file that builds only with a tag, even when every untagged line is covered", async () => {
+    await writeFile(join(root, "internal/handler/store.go"), "//go:build store\n\npackage handler\n\n// Load is built only with the store tag.\nfunc Load(n int) int {\n\tn++\n\treturn n\n}\n");
+    await writeFile(join(root, "internal/handler/store_test.go"), "//go:build store\n\npackage handler\n\nimport \"testing\"\n\nfunc TestStore(t *testing.T) {}\n");
+    try {
+      const outcome = await provider.run("go-coverage", request({
+        changes: await new NodeChangeSetReader(process).read(root),
+        params: { core_min: 100, changed_min: 100 },
+        inputs: { core_packages: ["./internal/core/..."], build_tags: ["store"] },
+      }));
+      expect(outcome).toMatchObject({ status: "failed", summary: expect.stringContaining("with -tags=store") });
+      expect(outcome.details.join("\n")).toContain("internal/handler/store.go: uncovered lines");
+    } finally {
+      await rm(join(root, "internal/handler/store.go"));
+      await rm(join(root, "internal/handler/store_test.go"));
+    }
+  }, 240_000);
 
   it("vets the suites behind a build tag, in the change and in the verify script", async () => {
     const vet = await provider.run("go-vet", request({ inputs: { build_tags: ["e2e"] } }));

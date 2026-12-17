@@ -166,7 +166,7 @@ catalog:
     go-assurance:
       version: 0.2.0
       description: Add strict static analysis, changed-line coverage and reachable-vulnerability checks to Go verification.
-      details: Check runs the repository-configured golangci-lint only on issues introduced by the change and verifies modules when go.mod or go.sum change. Verify requires coverage of changed lines (100% in core packages, 80% elsewhere) and runs govulncheck when dependencies change. Without --changed the thresholds apply to all statements (100% core, 85% overall). The repository owns pinned Go tool directives and .golangci.yml; a missing prerequisite is reported as unavailable, never as a pass.
+      details: Check runs the repository-configured golangci-lint only on issues introduced by the change and verifies modules when go.mod or go.sum change. Verify requires coverage of changed lines (100% in core packages, 80% elsewhere); when untagged tests leave a changed line uncovered or a changed file names one of build_tags (none by default), the packages whose tests name it run again with those tags and their coverage counts too, while a tagged run that fails or cannot start is a warning and counts nothing. It runs govulncheck when dependencies change. Without --changed the thresholds apply to all statements (100% core, 85% overall). The repository owns pinned Go tool directives and .golangci.yml; a missing prerequisite is reported as unavailable, never as a pass.
       applies:
         languages: [go]
       executables: [go]
@@ -191,6 +191,10 @@ catalog:
           type: string-list
           default: ["./cmd/...", "./internal/..."]
           item_pattern: "^(?:\\./|[A-Za-z0-9_])[A-Za-z0-9_./-]*(?:\\.\\.\\.)?$"
+        build_tags:
+          type: string-list
+          default: ["none"]
+          item_pattern: "^(?:none|[A-Za-z0-9_.]+(?:,[A-Za-z0-9_.]+)*)$"
       checks:
         - id: modules
           kind: go-mod-verify

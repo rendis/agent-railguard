@@ -206,11 +206,16 @@ class GoUnit {
       } catch {
         return failed("Tests did not produce a coverage profile", output(result));
       }
+      const tagged = await this.#taggedCoverage(profile, modulePath, changedSources, coverPackages, testPackages, scratch);
+      profile = tagged.profile;
       const blocks = parseCoverProfile(profile, modulePath);
       const corePatterns = this.#input("core_packages", []);
       const isCore = (file: string) => corePatterns.some((pattern) => matchesPackagePattern(posix.dirname(file), pattern));
       const coreMin = numberParam(this.#request.params.core_min, 100);
-      const warnings = result.exitCode === 0 ? [] : ["Some tests failed; coverage only counts the tests that ran."];
+      const warnings = [
+        ...(result.exitCode === 0 ? [] : ["Some tests failed; coverage only counts the tests that ran."]),
+        ...tagged.warnings,
+      ];
       // A changed file without blocks has no statements, unless its package never ran: a build or
       // test failure leaves the package out of the profile, which must not read as covered.
       const measured = new Set(blocks.map((block) => posix.dirname(block.file)));
@@ -242,12 +247,80 @@ class GoUnit {
       const summary = `Changed-line coverage: core ${percent(core)}, other ${percent(other)}` +
         (outside.length === 0 ? "" : `; ${outside.length} changed file(s) not measured`) +
         (generated.size === 0 ? "" : `; ${generated.size} generated file(s) skipped`);
+      const ran = tagged.ran.length === 0 ? "" : `; with ${tagged.ran.map((tags) => `-tags=${tags}`).join(", ")}`;
       return problems.length === 0
-        ? passed(summary, [...outside, ...generatedDetails, ...warnings])
-        : failed(summary, [...problems, ...uncovered, ...outside, ...generatedDetails, ...warnings]);
+        ? passed(summary + ran, [...outside, ...generatedDetails, ...warnings])
+        : failed(summary + ran, [...problems, ...uncovered, ...outside, ...generatedDetails, ...warnings, ...tagged.failures]);
     } finally {
       await rm(scratch, { recursive: true, force: true });
     }
+  }
+
+  /**
+   * Suites behind a build tag (`build_tags`), such as an adapter's tests that need a database, cover
+   * lines no untagged test reaches. When the untagged run leaves a changed line uncovered, or a
+   * changed file names the tag (it builds only with it), each tag set runs the packages whose test
+   * files name it, and their profile joins the untagged one. No other check runs a tagged suite, so
+   * one that fails, for example because its environment is missing, counts nothing: it warns and
+   * shows its output, and the lines only it would reach stay uncovered.
+   */
+  async #taggedCoverage(
+    profile: string,
+    modulePath: string,
+    changed: ReadonlyMap<string, ChangedLines>,
+    coverPackages: readonly string[],
+    testPackages: readonly string[],
+    scratch: string,
+  ): Promise<{ profile: string; ran: string[]; warnings: string[]; failures: string[] }> {
+    const outcome = { profile, ran: [] as string[], warnings: [] as string[], failures: [] as string[] };
+    for (const tags of this.#input("build_tags", []).filter((value) => value !== "none")) {
+      const all = changedLineCoverage(parseCoverProfile(outcome.profile, modulePath), changed, () => true);
+      if (all.covered === all.total && !(await this.#changedFilesNameTags([...changed.keys()], tags.split(",")))) continue;
+      const packages = await this.#packagesWithTaggedTests(testPackages, tags);
+      if (packages.length === 0) continue;
+      const path = join(scratch, `coverage-${outcome.ran.length}.out`);
+      const result = await this.#run("go", [
+        "test", "-count=1", "-covermode=set", `-tags=${tags}`, `-coverpkg=${coverPackages.join(",")}`,
+        `-coverprofile=${path}`, ...packages,
+      ], 30 * minute);
+      outcome.ran.push(tags);
+      if (result.exitCode === 0) {
+        outcome.profile += `\n${await readFile(path, "utf8").catch(() => "")}`;
+      } else {
+        outcome.warnings.push(`Tests with -tags=${tags} failed or could not start; their coverage counts nothing.`);
+        outcome.failures.push(...output(result));
+      }
+    }
+    return outcome;
+  }
+
+  async #changedFilesNameTags(files: readonly string[], tags: readonly string[]): Promise<boolean> {
+    for (const file of files) {
+      if (namesTags(await readFile(join(this.#dir, file), "utf8").catch(() => ""), tags)) return true;
+    }
+    return false;
+  }
+
+  /** Packages among `patterns` with a test file whose `//go:build` line names one of `tags`. */
+  async #packagesWithTaggedTests(patterns: readonly string[], tags: string): Promise<string[]> {
+    const result = await this.#run(
+      "go",
+      ["list", "-e", `-tags=${tags}`, "-f", "{{.Dir}}\t{{join .TestGoFiles \",\"}},{{join .XTestGoFiles \",\"}}", ...patterns],
+      5 * minute,
+    );
+    const packages: string[] = [];
+    for (const line of lines(result.stdout)) {
+      const [dir, files = ""] = line.split("\t");
+      if (dir === undefined || !dir.startsWith(this.#dir)) continue;
+      for (const file of files.split(",").filter((name) => name.length > 0)) {
+        const source = await readFile(join(dir, file), "utf8").catch(() => "");
+        if (namesTags(source, tags.split(","))) {
+          packages.push(packagePattern(dir === this.#dir ? "." : dir.slice(this.#dir.length + 1).split("\\").join("/")));
+          break;
+        }
+      }
+    }
+    return packages;
   }
 
   public async vulnerabilities(): Promise<CheckOutcome> {
@@ -510,8 +583,7 @@ class GoUnit {
     const files: string[] = [];
     for (const file of this.#changedGoFiles()) {
       const source = await readFile(join(this.#dir, file), "utf8").catch(() => "");
-      const constraint = /^\/\/go:build (.*)$/mu.exec(source)?.[1] ?? "";
-      if (tags.some((tag) => new RegExp(`(?<![\\w.])${tag.replace(/\./gu, "\\.")}(?![\\w.])`, "u").test(constraint))) files.push(file);
+      if (namesTags(source, tags)) files.push(file);
     }
     return files;
   }
@@ -703,6 +775,12 @@ function normalizePackage(pattern: string): string {
 
 function packageDirectory(file: string): string {
   return posix.dirname(file);
+}
+
+/** Whether a Go source's `//go:build` line names one of `tags`. */
+function namesTags(source: string, tags: readonly string[]): boolean {
+  const constraint = /^\/\/go:build (.*)$/mu.exec(source)?.[1] ?? "";
+  return tags.some((tag) => new RegExp(`(?<![\\w.])${tag.replace(/\./gu, "\\.")}(?![\\w.])`, "u").test(constraint));
 }
 
 function packagePattern(dir: string): string {
