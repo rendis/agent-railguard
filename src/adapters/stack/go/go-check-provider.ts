@@ -258,10 +258,11 @@ class GoUnit {
 
   /**
    * Suites behind a build tag (`build_tags`), such as an adapter's tests that need a database, cover
-   * lines no untagged test reaches. When the untagged run leaves a changed line uncovered, each tag
-   * set runs the packages whose test files name it, and their profile joins the untagged one. A
-   * tagged run that fails, for example because its environment is missing, adds only what its
-   * passing tests reached and a warning: what it did not run stays uncovered.
+   * lines no untagged test reaches. When the untagged run leaves a changed line uncovered, or a
+   * changed file names the tag (it builds only with it), each tag set runs the packages whose test
+   * files name it, and their profile joins the untagged one. No other check runs a tagged suite, so
+   * one that fails, for example because its environment is missing, counts nothing: it warns and
+   * shows its output, and the lines only it would reach stay uncovered.
    */
   async #taggedCoverage(
     profile: string,
@@ -274,7 +275,7 @@ class GoUnit {
     const outcome = { profile, ran: [] as string[], warnings: [] as string[], failures: [] as string[] };
     for (const tags of this.#input("build_tags", []).filter((value) => value !== "none")) {
       const all = changedLineCoverage(parseCoverProfile(outcome.profile, modulePath), changed, () => true);
-      if (all.covered === all.total) break;
+      if (all.covered === all.total && !(await this.#changedFilesNameTags([...changed.keys()], tags.split(",")))) continue;
       const packages = await this.#packagesWithTaggedTests(testPackages, tags);
       if (packages.length === 0) continue;
       const path = join(scratch, `coverage-${outcome.ran.length}.out`);
@@ -283,14 +284,21 @@ class GoUnit {
         `-coverprofile=${path}`, ...packages,
       ], 30 * minute);
       outcome.ran.push(tags);
-      const extra = await readFile(path, "utf8").catch(() => "");
-      outcome.profile += `\n${extra}`;
-      if (result.exitCode !== 0) {
-        outcome.warnings.push(`Tests with -tags=${tags} failed or could not start; coverage only counts what they ran.`);
+      if (result.exitCode === 0) {
+        outcome.profile += `\n${await readFile(path, "utf8").catch(() => "")}`;
+      } else {
+        outcome.warnings.push(`Tests with -tags=${tags} failed or could not start; their coverage counts nothing.`);
         outcome.failures.push(...output(result));
       }
     }
     return outcome;
+  }
+
+  async #changedFilesNameTags(files: readonly string[], tags: readonly string[]): Promise<boolean> {
+    for (const file of files) {
+      if (namesTags(await readFile(join(this.#dir, file), "utf8").catch(() => ""), tags)) return true;
+    }
+    return false;
   }
 
   /** Packages among `patterns` with a test file whose `//go:build` line names one of `tags`. */

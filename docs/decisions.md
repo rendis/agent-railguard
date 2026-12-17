@@ -833,12 +833,14 @@ a database. `go-assurance` measured changed-line coverage from untagged tests al
 to that adapter read as uncovered although its suite ran it, while `go-quality` already vets
 those suites through `build_tags`. `go-assurance` takes its own `build_tags` (none by default, so
 nothing changes until a project names one). When the untagged run leaves a changed line
-uncovered, each tag set runs the packages whose test files name it, with the same `-coverpkg`,
+uncovered, or a changed file names the tag (it builds only with it and has no untagged
+statements), each tag set runs the packages whose test files name it, with the same `-coverpkg`,
 and the profiles merge: a block counts as covered when any run executed it. Tagged suites run
 only then, so a change they cannot help costs nothing more.
 
-A tagged run that fails or cannot start its environment adds only what its passing tests
-reached, and the outcome warns and shows its output; nothing it did not run reads as covered.
+No other check runs a tagged suite, and Go writes the counters of a failing test, so a tagged
+run that fails or cannot start its environment counts nothing: the outcome warns and shows its
+output, and the lines only it would reach stay uncovered.
 Whole-module coverage in `.railguard/verify.sh` stays untagged, since CI provides no such
 environment by default.
 
