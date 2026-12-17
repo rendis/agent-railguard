@@ -86,7 +86,8 @@ entry point for agents, scripts or advanced users is subcommands such as `railgu
 init` or `railguard scan --format json`. The TUI and the subcommands consume the same
 functional core.
 
-The global command is installed once per user and is used to configure repositories.
+The global command is installed once per user and is used to configure repositories;
+`railguard self-update` keeps it current (D-041).
 The configuration, including the engine version in use, belongs to each consumer
 repository (D-026).
 
@@ -812,6 +813,19 @@ A mutant on a changed line that `--diff` skips would let a survivor through, so 
 fails on any SKIPPED mutant on a changed line. The tests pin the arguments per version and
 that failure.
 
+### D-041 — The global command updates itself through its install script
+
+Updating the global command meant running the `curl … | bash` installer again, although the
+binary was already installed and already knew its release repository. `railguard self-update`
+replaces it with the latest release, or `--to X.Y.Z`, also backward. The binary ships
+`install.sh` and runs it with `RAILGUARD_VERSION` and the binary's own directory, so one script
+downloads, verifies the SHA-256 and the build provenance, and replaces the binary for both the
+first install and every update; no second download or verification path exists to drift. It
+refuses to run outside an installed binary, such as a Node bundle of a checkout. Windows does not
+replace a running executable, so the script renames it to `railguard.exe.old` first. It reports
+the versions before and after, read back from the new binary, and changes no repository: each
+keeps the version its launcher pins until `railguard update` moves it.
+
 ## Closed observable flow
 
 ```text
@@ -820,7 +834,7 @@ install.sh (gh | curl) → detect platform → download binary + SHA256SUMS → 
         ├── failure ──> actionable diagnostic + exit != 0
         │
         ▼
-~/.local/bin/railguard (atomic replacement)
+~/.local/bin/railguard (atomic replacement) <── railguard self-update runs the same install.sh
         │
         ▼
 railguard init in a repository → .railguard/ with launcher, hooks and instructions

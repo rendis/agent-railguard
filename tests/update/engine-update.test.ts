@@ -43,6 +43,7 @@ describe("update notice", () => {
     const notice = await updateNotice("0.1.0", { cacheFile: file, now, refresh: () => { refreshed += 1; } });
 
     expect(notice).toContain("Railguard 0.2.0 is available; this repository runs 0.1.0.");
+    expect(notice).toContain("the railguard command itself with `railguard self-update`");
     expect(notice).toContain("never update without asking");
     expect(refreshed).toBe(0);
   });

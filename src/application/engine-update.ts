@@ -43,7 +43,8 @@ export async function updateNotice(
   if (latest === null || compareVersions(latest, current) <= 0) return null;
   return [
     `Railguard ${latest} is available; this repository runs ${current}.`,
-    "Update it with `railguard update --yes`, which pins the new version for the whole repository.",
+    "Update it with `railguard update --yes`, which pins the new version for the whole repository,",
+    "and the railguard command itself with `railguard self-update`.",
     "Coding agents: tell the user and ask whether to update; never update without asking.",
   ].join(" ");
 }

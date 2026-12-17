@@ -25,7 +25,7 @@ import { CommandInputError } from "./command-runner.js";
 /** Set for every engine started by Railguard itself, so it never delegates again. */
 const launchedVariable = "RAILGUARD_LAUNCHED";
 
-function latestReleaseSource(): LatestRelease {
+export function latestReleaseSource(): LatestRelease {
   return new GitHubLatestRelease(new NodeProcessRunner(), releaseRepository);
 }
 
@@ -115,8 +115,7 @@ export async function runUpdate(request: UpdateRequest, source: LatestRelease = 
   if (!existsSync(join(request.root, ".railguard", "project.yaml"))) {
     throw new CommandInputError(
       `This directory is not configured by Railguard: ${request.root} has no .railguard/project.yaml.`,
-      "Run railguard update from the root of a repository that uses Railguard. To update the railguard command itself, run: " +
-        `curl -fsSL https://raw.githubusercontent.com/${releaseRepository}/main/install.sh | bash`,
+      "Run railguard update from the root of a repository that uses Railguard. To update the railguard command itself, run: railguard self-update",
     );
   }
   const launcher = join(request.root, launcherPath);
@@ -165,15 +164,18 @@ export async function runUpdate(request: UpdateRequest, source: LatestRelease = 
   }
 }
 
+/** The line that links to the changes between two releases, in either order. */
+export function changesLink(left: string, right: string): string {
+  const [older, newer] = compareVersions(left, right) < 0 ? [left, right] : [right, left];
+  return `Changes: https://github.com/${releaseRepository}/compare/v${older}...v${newer}\n`;
+}
+
 /**
  * The versions an update moved between, read back from the launcher the target engine wrote, with
  * the link to what changed between them.
  */
 export function updateSummary(action: "plan" | "apply", succeeded: boolean, from: string, to: string, pinned: string): string {
-  const compare = (left: string, right: string) => {
-    const [older, newer] = compareVersions(left, right) < 0 ? [left, right] : [right, left];
-    return `Changes: https://github.com/${releaseRepository}/compare/v${older}...v${newer}\n`;
-  };
+  const compare = changesLink;
   if (action === "plan") {
     if (from === to) return `\nPlan only: this repository would re-apply Railguard ${to}; nothing was applied.\n`;
     return `\nPlan only: this repository would move from Railguard ${from} to ${to}; nothing was applied.\n${compare(from, to)}`;

@@ -44,8 +44,12 @@ launcher `checksum mismatch` saves nothing to the cache.
 
 ## Updates
 
-- `railguard update` exits with `4` if it cannot determine or fetch the release. `--to X.Y.Z`
-  avoids querying the latest release, but the download still needs network access.
+- `railguard update` and `railguard self-update` exit with `4` if they cannot determine the
+  release. `--to X.Y.Z` avoids querying the latest release, but the download still needs network
+  access.
+- `railguard self-update` exits with `2` when it does not run from an installed binary, such as
+  `node dist/cli.js`; install with `install.sh` instead. A failed download or checksum keeps the
+  current binary.
 - The new-version notice is stored in `~/.cache/railguard/latest.json`; deleting it forces
   a new query. `RAILGUARD_NO_UPDATE_CHECK=1` disables it.
 

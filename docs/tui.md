@@ -34,4 +34,5 @@ previous step; in the main menu, it exits, and so does `q`.
 
 The content comes from the engine the repository pins (its launcher) or from `--source`. On
 exit, the TUI warns if there is a newer release; `railguard update --yes` moves the repository to
-it ([Installation and updates](installation.md#updating)).
+it and `railguard self-update` updates the global command
+([Installation and updates](installation.md#updating)).
