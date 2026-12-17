@@ -411,7 +411,17 @@ describe.sequential("production CLI contract", () => {
 
       const release = join(workspace, "release");
       const asset = `railguard-${process.platform}-${process.arch}`;
-      const engine = '#!/bin/sh\nif [ "$1" = --version ]; then echo 9.9.9; exit 0; fi\necho "engine 9.9.9 ran $*"\n';
+      // Like a real engine, sync --yes rewrites the launcher with its own version.
+      const engine = [
+        "#!/bin/sh",
+        'if [ "$1" = --version ]; then echo 9.9.9; exit 0; fi',
+        'echo "engine 9.9.9 ran $*"',
+        'if [ "$1 $2" = "sync --yes" ]; then',
+        '  sed "s/^version=.*/version=9.9.9/" "$4/.railguard/bin/railguard" > "$4/.railguard/bin/next" \\',
+        '    && cat "$4/.railguard/bin/next" > "$4/.railguard/bin/railguard" && rm "$4/.railguard/bin/next"',
+        "fi",
+        "",
+      ].join("\n");
       await mkdir(release);
       await writeFile(join(release, asset), engine);
       await writeFile(join(release, "SHA256SUMS"), `${sha256(engine).slice("sha256:".length)}  ${asset}\n`);
@@ -420,11 +430,27 @@ describe.sequential("production CLI contract", () => {
       const check = await cli(["update", "--check", "--to", "9.9.9", "--cwd", repository.root], environment);
       expect(check).toMatchObject({ code: 6, stdout: `Railguard 9.9.9 is available; this repository runs ${engineVersion}.\n` });
 
+      const plan = await cli(["update", "--plan-only", "--to", "9.9.9", "--cwd", repository.root], environment);
+      expect(plan.code, plan.stderr).toBe(0);
+      expect(plan.stdout).toBe([
+        `engine 9.9.9 ran sync --plan-only --cwd ${repository.root} --format text`,
+        "",
+        `Plan only: this repository would move from Railguard ${engineVersion} to 9.9.9; nothing was applied.`,
+        `Changes: https://github.com/rendis/agent-railguard/compare/v${engineVersion}...v9.9.9`,
+        "",
+      ].join("\n"));
+      expect(await readFile(launcher, "utf8")).toBe(pinned);
+
       const update = await cli(["update", "--yes", "--to", "9.9.9", "--cwd", repository.root], environment);
       expect(update.code, update.stderr).toBe(0);
-      expect(update.stdout).toBe(`engine 9.9.9 ran sync --yes --cwd ${repository.root} --format text\n`);
-
-      await writeFile(launcher, pinned.replace(`version=${engineVersion}`, "version=9.9.9"));
+      expect(update.stdout).toBe([
+        `engine 9.9.9 ran sync --yes --cwd ${repository.root} --format text`,
+        "",
+        `Railguard updated from ${engineVersion} to 9.9.9.`,
+        `Changes: https://github.com/rendis/agent-railguard/compare/v${engineVersion}...v9.9.9`,
+        "",
+      ].join("\n"));
+      expect(await readFile(launcher, "utf8")).toBe(pinned.replace(`version=${engineVersion}`, "version=9.9.9"));
       const delegated = await cli(["status", "--cwd", repository.root], environment);
       expect(delegated).toMatchObject({ code: 0, stdout: `engine 9.9.9 ran status --cwd ${repository.root}\n` });
       const subdirectory = join(repository.root, "internal");

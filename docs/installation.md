@@ -170,7 +170,9 @@ jobs:
 - **Repository.** `railguard update --check|--plan-only|--yes` moves the repository to the latest
   release (or to an exact one with `--to X.Y.Z`, also backward): that version is obtained the same
   way the launcher does and runs `sync`, which rewrites the launcher with its version and applies
-  the content it brings. It is a repository change that gets reviewed and shared through Git, so
+  the content it brings. In text output it ends with the version the launcher pinned before and
+  the one it pins now, read back from the launcher, and a link to the changes between them. It is a
+  repository change that gets reviewed and shared through Git, so
   the team receives the new version on pull.
 - **Global command.** Running the installer again updates the global `railguard`, which is only
   needed to configure new repositories.

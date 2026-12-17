@@ -153,8 +153,33 @@ export async function runUpdate(request: UpdateRequest, source: LatestRelease = 
       { stdio: "inherit", env: { ...process.env, [launchedVariable]: "1" } },
     );
     if (result.status === engineUnavailable) return 4;
+    if (request.format === "text") {
+      const pinned = existsSync(join(request.root, launcherPath))
+        ? pinnedVersion(readFileSync(join(request.root, launcherPath), "utf8")) ?? current
+        : current;
+      process.stdout.write(updateSummary(request.action, result.status === 0, current, latest, pinned));
+    }
     return result.status ?? 1;
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
+}
+
+/**
+ * The versions an update moved between, read back from the launcher the target engine wrote, with
+ * the link to what changed between them.
+ */
+export function updateSummary(action: "plan" | "apply", succeeded: boolean, from: string, to: string, pinned: string): string {
+  const compare = (left: string, right: string) => {
+    const [older, newer] = compareVersions(left, right) < 0 ? [left, right] : [right, left];
+    return `Changes: https://github.com/${releaseRepository}/compare/v${older}...v${newer}\n`;
+  };
+  if (action === "plan") {
+    if (from === to) return `\nPlan only: this repository would re-apply Railguard ${to}; nothing was applied.\n`;
+    return `\nPlan only: this repository would move from Railguard ${from} to ${to}; nothing was applied.\n${compare(from, to)}`;
+  }
+  if (!succeeded || pinned !== to) return `\nRailguard was not updated: this repository pins ${pinned}.\n`;
+  if (from === to) return `\nRailguard ${to} re-applied.\n`;
+  const verb = compareVersions(to, from) > 0 ? "updated" : "moved back";
+  return `\nRailguard ${verb} from ${from} to ${to}.\n${compare(from, to)}`;
 }
