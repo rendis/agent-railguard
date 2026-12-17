@@ -117,8 +117,16 @@ export interface ProcessRunner {
   run(
     command: string,
     args: readonly string[],
-    options: { readonly cwd: string; readonly timeoutMs?: number; readonly signal?: AbortSignal },
+    options: ProcessOptions,
   ): Promise<ProcessResult>;
+}
+
+export interface ProcessOptions {
+  readonly cwd: string;
+  readonly timeoutMs?: number;
+  readonly signal?: AbortSignal;
+  /** Variables set on top of the runner's environment for this command only. */
+  readonly env?: Readonly<Record<string, string>>;
 }
 
 /** Paths of the change that live under a unit root, re-rooted relative to that unit. */

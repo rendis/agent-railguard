@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import type { ProcessResult, ProcessRunner } from "../../../domain/verification/checks.js";
+import type { ProcessOptions, ProcessResult, ProcessRunner } from "../../../domain/verification/checks.js";
 
 const maximumOutputBytes = 8 * 1024 * 1024;
 
@@ -40,7 +40,7 @@ export class NodeProcessRunner implements ProcessRunner {
   public async run(
     command: string,
     args: readonly string[],
-    options: { readonly cwd: string; readonly timeoutMs?: number; readonly signal?: AbortSignal },
+    options: ProcessOptions,
   ): Promise<ProcessResult> {
     return await new Promise((resolve) => {
       const stdout: Buffer[] = [];
@@ -49,7 +49,9 @@ export class NodeProcessRunner implements ProcessRunner {
       let timedOut = false;
       const child = spawn(command, [...args], {
         cwd: options.cwd,
-        ...(this.environment === undefined ? {} : { env: this.environment() }),
+        ...(this.environment === undefined && options.env === undefined
+          ? {}
+          : { env: { ...(this.environment?.() ?? process.env), ...options.env } }),
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
         ...(options.signal === undefined ? {} : { signal: options.signal }),

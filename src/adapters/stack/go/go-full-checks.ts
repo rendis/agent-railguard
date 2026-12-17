@@ -80,8 +80,14 @@ export function goFullCheck(kind: string, request: FullCheckRequest): FullCheck 
     case "go-mutation":
       return script(
         tool("gremlins"),
-        'report=$(mktemp) || exit 4',
-        'trap \'rm -f "$report"\' EXIT',
+        // Every mutant is new code that Go caches and never reuses, and Go's cache has no size
+        // limit. Mutants build in a cache of their own, removed on exit.
+        'scratch=$(mktemp -d) || exit 4',
+        'trap \'rm -rf "$scratch"\' EXIT',
+        'report="$scratch/report.json"',
+        'GOCACHE="$scratch/go-build"',
+        "export GOCACHE",
+        `go tool -modfile=${shellQuote(modfile)} -n gremlins >/dev/null || exit 1`,
         `packages=$(go list -e -f '{{.Dir}}' ${words(input("packages", ["./..."]))}) || exit 1`,
         '[ -n "$packages" ] || { echo "No package in the mutation scope"; exit 0; }',
         "survivors=0",
@@ -90,7 +96,12 @@ export function goFullCheck(kind: string, request: FullCheckRequest): FullCheck 
         '  rm -f "$report"',
         "  set --",
         "  [ ! -f .gremlins.yaml ] || set -- --config .gremlins.yaml",
+        // What the package's tests build is reused by every mutant: build it before the marker,
+        // so only the mutants' builds come after it and are removed once the package is judged.
+        '  go test -c -cover -o "$scratch/" "$package" >/dev/null 2>&1',
+        '  : > "$scratch/marker"',
         `  ${run("gremlins")} "$@" unleash ${words(gremlinsOverrides)} -o "$report" "$package" || { echo "Gremlins failed for $package" >&2; exit 1; }`,
+        '  find "$GOCACHE" -type f -newer "$scratch/marker" -exec rm -f {} +',
         // A package without statements, such as one that only declares types, has no mutant.
         '  [ -s "$report" ] || continue',
         `  lived=$(grep -Eo '"status"[[:space:]]*:[[:space:]]*"(LIVED|NOT COVERED)"' "$report" | wc -l)`,

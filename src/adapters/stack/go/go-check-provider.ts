@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import {
@@ -293,18 +293,29 @@ class GoUnit {
     const config = existsSync(join(this.#dir, ".gremlins.yaml")) ? ["--config", ".gremlins.yaml"] : [];
     const diff = await this.#gremlinsDiff();
     const scratch = await mkdtemp(join(tmpdir(), "railguard-mutation-"));
+    // Every mutant is new code that Go caches and never reuses, and Go's cache has no size
+    // limit. Mutants build in a cache of their own, removed with the scratch directory.
+    const cache = { GOCACHE: join(scratch, "go-build") };
+    const marker = join(scratch, "marker");
     const survivors: string[] = [];
     const limitations: string[] = [];
     const skippedOnChange: string[] = [];
     let killed = 0;
     try {
+      await this.#run("go", [...tool.prefix, "-n", "gremlins"], 10 * minute, cache);
       for (const [index, dir] of packages.sort().entries()) {
         const report = join(scratch, `report-${index}.json`);
+        // What the package's tests build is reused by every mutant: build it before the marker,
+        // so only the mutants' builds come after it and are removed once the package is judged.
+        await this.#run("go", ["test", "-c", "-cover", "-o", `${scratch}/`, packagePattern(dir)], 30 * minute, cache);
+        await writeFile(marker, "");
         const result = await this.#run(
           "go",
           [...tool.prefix, "gremlins", ...config, "unleash", ...gremlinsOverrides, ...diff, "--silent", "-o", report, packagePattern(dir)],
           60 * minute,
+          cache,
         );
+        await removeNewerThan(cache.GOCACHE, (await stat(marker)).mtimeMs);
         if (result.exitCode !== 0) return failed(`Gremlins failed for ${packagePattern(dir)}`, output(result));
         let parsed: GremlinsReport;
         try {
@@ -596,12 +607,33 @@ class GoUnit {
     return this.#request.inputs[id] ?? fallback;
   }
 
-  async #run(command: string, args: readonly string[], timeoutMs: number): Promise<ProcessResult> {
+  async #run(
+    command: string,
+    args: readonly string[],
+    timeoutMs: number,
+    env?: Readonly<Record<string, string>>,
+  ): Promise<ProcessResult> {
     return await this.#process.run(command, args, {
       cwd: this.#dir,
       timeoutMs,
+      ...(env === undefined ? {} : { env }),
       ...(this.#request.signal === undefined ? {} : { signal: this.#request.signal }),
     });
+  }
+}
+
+/** Removes the files under `dir` written after `mtimeMs`; a missing cache file is a cache miss to Go. */
+async function removeNewerThan(dir: string, mtimeMs: number): Promise<void> {
+  let entries;
+  try {
+    entries = await readdir(dir, { recursive: true, withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const path = join(entry.parentPath, entry.name);
+    if ((await stat(path)).mtimeMs > mtimeMs) await rm(path, { force: true });
   }
 }
 

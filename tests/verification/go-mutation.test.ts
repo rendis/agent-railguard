@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -91,6 +92,8 @@ async function reportingModule(gremlins = "", report = gremlinsReport) {
     '  "list -e -f {{.Dir}} "*) echo "$PWD/calc"; exit 0 ;;',
     "  *\" unleash \"*)",
     `    printf '%s\\n' "$*" >> ${JSON.stringify(join(root, ".gremlins-args"))}`,
+    `    printf '%s\\n' "$GOCACHE" >> ${JSON.stringify(join(root, ".gremlins-cache"))}`,
+    '    mkdir -p "$GOCACHE" && : > "$GOCACHE/mutant"',
     '    while [ "$#" -gt 0 ]; do [ "$1" = "-o" ] && report=$2; shift; done',
     `    cp ${JSON.stringify(report)} "$report"; exit 0 ;;`,
     "esac",
@@ -100,7 +103,8 @@ async function reportingModule(gremlins = "", report = gremlinsReport) {
   await chmod(join(bin, "go"), 0o755);
   const changes: ChangeSet = { base: null, baseRef: null, files: new Map([["calc/calc.go", "all"]]), deleted: [], staged: false };
   const args = async () => (await readFile(join(root, ".gremlins-args"), "utf8")).trim().split("\n");
-  return { root, environment: { PATH: `${bin}:${process.env.PATH ?? ""}` }, changes, args };
+  const caches = async () => (await readFile(join(root, ".gremlins-cache"), "utf8")).trim().split("\n");
+  return { root, environment: { PATH: `${bin}:${process.env.PATH ?? ""}` }, changes, args, caches };
 }
 
 describe("go-mutation on a real Gremlins report", () => {
@@ -129,6 +133,94 @@ describe("go-mutation on a real Gremlins report", () => {
     const runs = await args();
     expect(runs).toHaveLength(2);
     for (const run of runs) expect(run).toMatch(/ unleash --test-cpu=0 /u);
+  });
+});
+
+describe("go-mutation build cache", () => {
+  it("builds mutants in a cache of their own and removes it, in the verify script and on a change", async () => {
+    const { root, environment, changes, caches } = await reportingModule();
+    const shared = join(root, ".shared-go-build");
+    const provider = new GoCheckProvider(new NodeProcessRunner());
+
+    await runFullCheck(root, provider, "go-mutation", {}, { ...environment, GOCACHE: shared });
+    const previous = { PATH: process.env.PATH, GOCACHE: process.env.GOCACHE };
+    process.env.PATH = environment.PATH;
+    process.env.GOCACHE = shared;
+    try {
+      await provider.run("go-mutation", { repositoryRoot: root, unitRoot: ".", params: {}, inputs: {}, changes });
+    } finally {
+      for (const [name, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+    const used = await caches();
+    expect(used).toHaveLength(2);
+    for (const cache of used) {
+      expect(cache).not.toBe("");
+      expect(cache).not.toBe(shared);
+      expect(existsSync(cache)).toBe(false);
+    }
+    expect(existsSync(join(shared, "mutant"))).toBe(false);
+  });
+});
+
+/**
+ * Two packages whose `go` stands in for the toolchain: `go test -c` leaves a dependency build in
+ * GOCACHE, and gremlins records what it finds there before it leaves a mutant build of its own.
+ */
+async function twoPackageModule() {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "railguard-mutation-")));
+  cleanups.push(() => rm(root, { recursive: true, force: true }));
+  const bin = join(root, ".bin");
+  const seen = join(root, ".gremlins-seen");
+  for (const name of ["one", "two"]) {
+    await mkdir(join(root, name), { recursive: true });
+    await writeFile(join(root, name, `${name}.go`), `package ${name}\n\n// Neg negates.\nfunc Neg(a int) int { return -a }\n`);
+  }
+  await mkdir(bin);
+  await writeFile(join(root, "go.mod"), "module example.com/svc\n\ngo 1.26\n");
+  await writeFile(join(bin, "go"), [
+    "#!/bin/sh",
+    'case "$*" in',
+    '  "list -e -f {{.Dir}} "*) printf \'%s\\n\' "$PWD/one" "$PWD/two"; exit 0 ;;',
+    '  "test -c "*) mkdir -p "$GOCACHE" && : > "$GOCACHE/dependency"; exit 0 ;;',
+    "  *\" unleash \"*)",
+    `    { [ -e "$GOCACHE/dependency" ] && echo dependency; [ -e "$GOCACHE/mutant" ] && echo mutant; echo end; } >> ${JSON.stringify(seen)}`,
+    '    sleep 1; : > "$GOCACHE/mutant"; exit 0 ;;',
+    "esac",
+    "exit 0",
+    "",
+  ].join("\n"));
+  await chmod(join(bin, "go"), 0o755);
+  const changes: ChangeSet = {
+    base: null, baseRef: null, deleted: [], staged: false,
+    files: new Map([["one/one.go", "all"], ["two/two.go", "all"]]),
+  };
+  return {
+    root, changes, environment: { PATH: `${bin}:${process.env.PATH ?? ""}` },
+    seen: async () => (await readFile(seen, "utf8")).trim().split("\n"),
+  };
+}
+
+describe("go-mutation build cache between packages", () => {
+  it("keeps what the tests build and removes each package's mutant builds before the next", async () => {
+    const expected = ["dependency", "end", "dependency", "end"];
+    const verify = await twoPackageModule();
+    await runFullCheck(verify.root, new GoCheckProvider(new NodeProcessRunner()), "go-mutation", {}, verify.environment);
+    expect(await verify.seen()).toEqual(expected);
+
+    const change = await twoPackageModule();
+    const previous = process.env.PATH;
+    process.env.PATH = change.environment.PATH;
+    try {
+      await new GoCheckProvider(new NodeProcessRunner()).run("go-mutation", {
+        repositoryRoot: change.root, unitRoot: ".", params: {}, inputs: {}, changes: change.changes,
+      });
+    } finally {
+      process.env.PATH = previous;
+    }
+    expect(await change.seen()).toEqual(expected);
   });
 });
 
