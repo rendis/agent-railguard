@@ -113,8 +113,9 @@ railguard repair --yes
 ```
 
 `sync` reconciles skills, configurations, sections, hooks, and repository state with the current
-content. To update the binary, run the installer again ([Installation](installation.md));
-afterward, `sync` applies the new content to the repository.
+content. To move a repository to a new release, run `railguard update --yes`, which pins that
+version and applies its content; to update the global command itself, run `railguard
+self-update` ([Installation and updates](installation.md#updating)).
 
 Uninstall selections or everything managed:
 

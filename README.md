@@ -83,7 +83,8 @@ curl -fsSL https://raw.githubusercontent.com/rendis/agent-railguard/main/install
 Installs a self-contained binary (engine + catalog + skills) into `~/.local/bin` after verifying
 its SHA-256, and with an authenticated `gh` also its build provenance. It works on macOS, Linux and
 Windows (from Git Bash, with Git for Windows). A repository is updated with
-`railguard update --yes`; every command tells you when a new release is out. Details in
+`railguard update --yes` and the global command with `railguard self-update`; every command tells
+you when a new release is out. Details in
 [Installation and updates](docs/installation.md).
 
 ## Get started

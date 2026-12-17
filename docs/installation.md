@@ -28,7 +28,9 @@ The script:
 5. atomically replaces `~/.local/bin/railguard` and shows the installed version;
 6. warns if the install directory is not on `PATH`. It does not edit shell files.
 
-Running it again updates the global command.
+Once installed, `railguard self-update` updates the global command: it runs this same script,
+shipped inside the binary, so every update is verified like the first install. Running the script
+again does the same.
 
 ### Windows
 
@@ -174,8 +176,13 @@ jobs:
   the one it pins now, read back from the launcher, and a link to the changes between them. It is a
   repository change that gets reviewed and shared through Git, so
   the team receives the new version on pull.
-- **Global command.** Running the installer again updates the global `railguard`, which is only
-  needed to configure new repositories.
+- **Global command.** `railguard self-update [--check] [--to X.Y.Z]` replaces the global
+  `railguard` with the latest release (or an exact one, also backward). It runs the install script
+  the binary ships for that version, which verifies the SHA-256 and, with an authenticated `gh`,
+  the build provenance, then replaces the binary atomically; on Windows the running `.exe` is
+  renamed to `railguard.exe.old` first, since Windows does not replace a running executable. It
+  ends with the version before and after and a link to the changes. Repositories keep the version
+  they pin: move each one with `railguard update --yes`. Running the installer again also works.
 
 ## From a checkout
 

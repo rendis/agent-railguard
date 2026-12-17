@@ -74,7 +74,9 @@ to the GitHub API about the latest release. It sends no repository data. `CI` or
   (`actions/attest-build-provenance`) when the repository is public; GitHub does not
   offer this on private repositories of a personal account;
 - `install.sh` verifies the SHA-256 against `SHA256SUMS`, verifies the attestation when
-  an authenticated `gh` is available, and replaces the binary atomically;
+  an authenticated `gh` is available, and replaces the binary atomically; `railguard
+  self-update` runs the same script, shipped inside the binary, so an update is verified
+  exactly like the first install;
 - the embedded content is materialized by digest and rejects paths that escape its root.
 
 ## Reporting issues

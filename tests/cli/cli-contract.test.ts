@@ -54,7 +54,8 @@ describe.sequential("production CLI contract", () => {
     expect(syncHelp).toContain("--plan-only");
     expect(syncHelp).toContain("--yes");
 
-    expect(rootHelp).toContain("re-run the install script");
+    expect(rootHelp).toContain("railguard self-update [--check] replaces the");
+    expect(rootHelp).toMatch(/^\s+self-update \[options\]\s+Replace this railguard command with the/m);
     expect(rootHelp).toContain("railguard update --check|--plan-only|--yes");
     expect(rootHelp).toMatch(/^\s+update \[options\]\s+Move this repository to the latest Railguard/m);
 
@@ -705,8 +706,7 @@ describe.sequential("production CLI contract", () => {
       // Its own next step replaces the generic advice to correct the input, which is not wrong.
       expect(unconfigured.stderr).toBe(
         `This directory is not configured by Railguard: ${repository.root} has no .railguard/project.yaml.\n` +
-        "Run railguard update from the root of a repository that uses Railguard. To update the railguard command itself, run: " +
-        "curl -fsSL https://raw.githubusercontent.com/rendis/agent-railguard/main/install.sh | bash\n",
+        "Run railguard update from the root of a repository that uses Railguard. To update the railguard command itself, run: railguard self-update\n",
       );
       const malformed = await cli(["update", "--yes", "--to", "latest", "--cwd", repository.root]);
       expect(malformed.stderr).toContain("correct the input");

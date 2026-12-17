@@ -23,8 +23,10 @@ import {
   printUpdateNotice,
   repositoryPinnedVersion,
   runRefreshLatest,
+  latestReleaseSource,
   runUpdate,
 } from "./cli/engine-updates.js";
+import { installedBinary, runSelfUpdate } from "./cli/self-update.js";
 import {
   internalErrorRun,
   correctInputStep,
@@ -80,11 +82,11 @@ const program = new Command()
 
 // A global railguard runs every command with the engine version the repository pins. An issue
 // report names the pinned version itself, an update moves the repository to another version, and
-// versions manages the machine's engine cache, so none needs the pinned engine, which may be
-// unobtainable.
-const commandsWithoutDelegation = new Set(["refresh-latest", "issue", "update", "versions"]);
+// versions manages the machine's engine cache and self-update replaces the global command, so none
+// needs the pinned engine, which may be unobtainable.
+const commandsWithoutDelegation = new Set(["refresh-latest", "issue", "update", "self-update", "versions"]);
 // Commands that change the repository's selection manage the Git hooks through their own plan.
-const commandsWithoutGateActivation = new Set(["refresh-latest", "issue", "update", "versions", "init", "remove"]);
+const commandsWithoutGateActivation = new Set(["refresh-latest", "issue", "update", "self-update", "versions", "init", "remove"]);
 program.hook("preAction", async (_program, actionCommand) => {
   const options = actionCommand.optsWithGlobals() as Readonly<Record<string, unknown>>;
   if (!commandsWithoutDelegation.has(actionCommand.name())) {
@@ -94,7 +96,7 @@ program.hook("preAction", async (_program, actionCommand) => {
   if (!commandsWithoutGateActivation.has(actionCommand.name())) await activateDeclaredGitGates(rootFrom(options));
 });
 
-const commandsWithoutUpdateNotice = new Set(["stop", "refresh-latest", "update"]);
+const commandsWithoutUpdateNotice = new Set(["stop", "refresh-latest", "update", "self-update"]);
 program.hook("postAction", async (_program, actionCommand) => {
   if (!commandsWithoutUpdateNotice.has(actionCommand.name())) await printUpdateNotice();
 });
@@ -450,6 +452,25 @@ addFormat(
     });
   });
 });
+
+program
+  .command("self-update")
+  .description("Replace this railguard command with the latest release")
+  .option("--check", "report whether a newer release exists", false)
+  .option("--to <version>", "install this exact release instead of the latest, also to go back")
+  .action(async (_options, command: Command) => {
+    await direct(async () => {
+      const options = command.optsWithGlobals() as Readonly<Record<string, unknown>>;
+      const to = options.to === undefined ? undefined : String(options.to);
+      if (to !== undefined && !/^\d+\.\d+\.\d+$/u.test(to)) {
+        throw new CommandInputError(`--to requires a release version such as 0.2.0, not ${to}`);
+      }
+      process.exitCode = await runSelfUpdate(
+        { check: options.check === true, to },
+        { binary: installedBinary(), source: latestReleaseSource() },
+      );
+    });
+  });
 
 program
   .command("refresh-latest", { hidden: true })
@@ -986,8 +1007,8 @@ Engine update:
   Each configured repository pins its engine in .railguard/bin/railguard, and a global
   railguard runs every command but update and issue with that pinned version.
   railguard update --check|--plan-only|--yes
-  moves the repository to the latest release; re-run the install script to update the
-  global command itself. railguard versions lists the engines cached on this machine and
+  moves the repository to the latest release; railguard self-update [--check] replaces the
+  global command itself with it. railguard versions lists the engines cached on this machine and
   railguard versions --remove VERSION... --yes deletes the ones no repository needs. A notice on stderr reports a newer release, checked once a day in
   the background (disabled in CI or with RAILGUARD_NO_UPDATE_CHECK=1).
 
@@ -1071,6 +1092,18 @@ rewrites .railguard/bin/railguard with its version and applies the content it sh
 reviewable change of the repository. Exit codes: 0 applied or already current; 2 invalid
 input; 4 release unavailable; 6 a newer release exists (--check).
 Output: --format text|json.`);
+  command(root, "self-update").addHelpText("after", `
+Examples:
+  railguard self-update --check
+  railguard self-update
+  railguard self-update --to 0.1.0
+
+Effect: runs the install script this binary ships for the target release, which verifies its
+SHA-256 and, with an authenticated gh, its build provenance, then atomically replaces this
+binary. Repositories keep the version they pin; railguard update moves each one. Exit codes:
+0 updated or already current; 2 invalid input or not an installed binary; 4 release
+unavailable; 6 a newer release exists (--check).
+Output: text.`);
   command(root, "versions").addHelpText("after", `
 Examples:
   railguard versions

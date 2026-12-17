@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Install or update the railguard binary.
+# Install or update the railguard binary. An installed railguard runs this same script, shipped
+# inside it, for `railguard self-update`.
 #
 #   curl -fsSL https://raw.githubusercontent.com/rendis/agent-railguard/main/install.sh | bash
 #   bash install.sh --local        # build and install from this checkout (requires Node, pnpm and Bun)
@@ -70,6 +71,11 @@ install_binary() {
   mkdir -p "$INSTALL_DIR"
   cp "$source" "$INSTALL_DIR/.railguard.tmp.$$$(executable_suffix)"
   chmod 0755 "$INSTALL_DIR/.railguard.tmp.$$$(executable_suffix)"
+  # Windows refuses to replace a running .exe but lets it be renamed, as railguard self-update
+  # needs; the next install replaces the renamed copy.
+  if [ -n "$(executable_suffix)" ] && [ -e "$target" ]; then
+    mv -f "$target" "$target.old"
+  fi
   mv -f "$INSTALL_DIR/.railguard.tmp.$$$(executable_suffix)" "$target"
   say "installed $("$target" --version) at $target"
   case ":$PATH:" in
