@@ -104,6 +104,8 @@ async function run(command: string, args: readonly string[], stdin = ""): Promis
     child.stderr.on("data", (chunk: Buffer) => { text += chunk.toString(); });
     child.on("error", fail);
     child.on("close", () => done(text));
+    // A command that never reads its input, such as git, may exit before the write: that is no failure.
+    child.stdin.on("error", () => undefined);
     child.stdin.end(stdin);
   });
 }
