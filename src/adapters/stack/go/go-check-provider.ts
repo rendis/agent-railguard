@@ -302,7 +302,6 @@ class GoUnit {
     return false;
   }
 
-  /** Packages among `patterns` with a test file whose `//go:build` line names one of `tags`. */
   /**
    * The packages among `patterns` whose tests can reach a changed file: the changed packages and
    * those whose test binary links one. Only those can cover a changed line, so the rest need not
@@ -332,6 +331,7 @@ class GoUnit {
     return affected.size === 0 ? patterns : [...affected].sort();
   }
 
+  /** Packages among `patterns` with a test file whose `//go:build` line names one of `tags`. */
   async #packagesWithTaggedTests(patterns: readonly string[], tags: string): Promise<string[]> {
     const result = await this.#run(
       "go",
