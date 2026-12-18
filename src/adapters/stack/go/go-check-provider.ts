@@ -14,6 +14,7 @@ import {
   type ProcessResult,
   type ProcessRunner,
 } from "../../../domain/verification/checks.js";
+import { railguardCacheRoot } from "../../platform/tools/pinned-tool.js";
 import caseHeadersSource from "./case-headers.go";
 import { changedLineCoverage, isGeneratedGoSource, lineRanges, parseCoverProfile } from "./go-coverage.js";
 import { deadcodeModule, goFullCheck, gremlinsOverrides, noCore, noProgram } from "./go-full-checks.js";
@@ -366,10 +367,8 @@ class GoUnit {
     const config = existsSync(join(this.#dir, ".gremlins.yaml")) ? ["--config", ".gremlins.yaml"] : [];
     const diff = await this.#gremlinsDiff();
     const scratch = await mkdtemp(join(tmpdir(), "railguard-mutation-"));
-    // Every mutant is new code that Go caches and never reuses, and Go's cache has no size
-    // limit. Mutants build in a cache of their own, removed with the scratch directory.
-    const cache = { GOCACHE: join(scratch, "go-build") };
-    const marker = join(scratch, "marker");
+    const mutationCache = await claimMutationCache(scratch);
+    const cache = { GOCACHE: mutationCache.dir };
     const survivors: string[] = [];
     const limitations: string[] = [];
     const skippedOnChange: string[] = [];
@@ -378,17 +377,17 @@ class GoUnit {
       await this.#run("go", [...tool.prefix, "-n", "gremlins"], 10 * minute, cache);
       for (const [index, dir] of packages.sort().entries()) {
         const report = join(scratch, `report-${index}.json`);
-        // What the package's tests build is reused by every mutant: build it before the marker,
-        // so only the mutants' builds come after it and are removed once the package is judged.
+        // What the package's tests build is reused by every mutant: build it first, so only the
+        // mutants' builds are new afterwards and are removed once the package is judged.
         await this.#run("go", ["test", "-c", "-cover", "-o", `${scratch}/`, packagePattern(dir)], 30 * minute, cache);
-        await writeFile(marker, "");
+        const kept = await cacheFiles(cache.GOCACHE);
         const result = await this.#run(
           "go",
           [...tool.prefix, "gremlins", ...config, "unleash", ...gremlinsOverrides, ...diff, "--silent", "-o", report, packagePattern(dir)],
           60 * minute,
           cache,
         );
-        await removeNewerThan(cache.GOCACHE, (await stat(marker)).mtimeMs);
+        await removeAddedFiles(cache.GOCACHE, kept);
         if (result.exitCode !== 0) return failed(`Gremlins failed for ${packagePattern(dir)}`, output(result));
         let parsed: GremlinsReport;
         try {
@@ -417,6 +416,7 @@ class GoUnit {
         }
       }
     } finally {
+      await mutationCache.release();
       await rm(scratch, { recursive: true, force: true });
     }
     if (skippedOnChange.length > 0) {
@@ -694,18 +694,72 @@ class GoUnit {
   }
 }
 
-/** Removes the files under `dir` written after `mtimeMs`; a missing cache file is a cache miss to Go. */
-async function removeNewerThan(dir: string, mtimeMs: number): Promise<void> {
-  let entries;
+/**
+ * The Go build cache mutants build in. Every mutant is new code that Go caches and never reuses,
+ * so it must not reach the user's own cache; but an empty cache recompiles the standard library
+ * and every dependency on each run. The cache under Railguard's cache root keeps what the tests
+ * build, and each run removes its mutants' builds by name. Go itself trims entries unused for
+ * days. One run holds it at a time, since a run removes what is new; a run that finds it held
+ * builds in a cache of its own under `scratch`, removed with it.
+ */
+async function claimMutationCache(scratch: string): Promise<{ readonly dir: string; release(): Promise<void> }> {
+  const dir = join(railguardCacheRoot(process.env), "go-mutation");
+  const lock = `${dir}.lock`;
+  const own = { dir: join(scratch, "go-build"), release: async () => undefined };
   try {
-    entries = await readdir(dir, { recursive: true, withFileTypes: true });
+    await mkdir(dirname(dir), { recursive: true });
+    if (!(await takeLock(lock))) return own;
   } catch {
-    return;
+    return own;
   }
-  for (const entry of entries) {
-    if (!entry.isFile()) continue;
-    const path = join(entry.parentPath, entry.name);
-    if ((await stat(path)).mtimeMs > mtimeMs) await rm(path, { force: true });
+  return { dir, release: async () => await rm(lock, { recursive: true, force: true }) };
+}
+
+/** Takes a lock directory, or one whose owner process is gone. */
+async function takeLock(lock: string): Promise<boolean> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      await mkdir(lock);
+      await writeFile(join(lock, "pid"), `${process.pid}\n`);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    const owner = Number((await readFile(join(lock, "pid"), "utf8").catch(() => "")).trim());
+    if (Number.isInteger(owner) && owner > 0 && isAlive(owner)) return false;
+    // No owner yet may mean another run is between its mkdir and its pid write.
+    if (owner === 0 && Date.now() - (await stat(lock)).mtimeMs < minute) return false;
+    await rm(lock, { recursive: true, force: true });
+  }
+  return false;
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** Every file in a build cache, by path: Go names an entry by its content, so a new name is a new build. */
+async function cacheFiles(dir: string): Promise<ReadonlySet<string>> {
+  try {
+    const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+    return new Set(entries.filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)));
+  } catch {
+    return new Set();
+  }
+}
+
+/**
+ * Removes what the cache gained since `kept` was listed. By name, not by time: Go refreshes the
+ * time of an entry it reuses, so a time cut would also remove the dependencies mutants reused.
+ */
+async function removeAddedFiles(dir: string, kept: ReadonlySet<string>): Promise<void> {
+  for (const path of await cacheFiles(dir)) {
+    if (!kept.has(path)) await rm(path, { force: true });
   }
 }
 

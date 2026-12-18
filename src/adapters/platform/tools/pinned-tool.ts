@@ -112,9 +112,14 @@ export class PinnedToolInstaller implements ToolLocator {
 
 /** `$XDG_CACHE_HOME/railguard/tools`, by default `~/.cache/railguard/tools`. */
 export function toolCacheRoot(environment: Readonly<NodeJS.ProcessEnv>): string {
+  return join(railguardCacheRoot(environment), "tools");
+}
+
+/** `$XDG_CACHE_HOME/railguard`, by default `~/.cache/railguard`: what Railguard keeps between runs. */
+export function railguardCacheRoot(environment: Readonly<NodeJS.ProcessEnv>): string {
   const base = environment.XDG_CACHE_HOME?.trim();
   const home = environment.HOME?.trim() || homedir();
-  return join(base === undefined || base.length === 0 ? join(home, ".cache") : base, "railguard", "tools");
+  return join(base === undefined || base.length === 0 ? join(home, ".cache") : base, "railguard");
 }
 
 function currentPlatform(): ToolPlatform | null {
