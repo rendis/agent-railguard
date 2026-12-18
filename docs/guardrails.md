@@ -12,7 +12,8 @@ railguard verify --changed    # everything: plus race, dead code, coverage of ch
 ```
 
 With `--changed` the baseline is the merge-base with the default branch (or `--base <ref>`).
-Each check looks only at what the change touched:
+Up to four checks run at once (half the machine's cores, at least one), and the report lists them
+in catalog order. Each check looks only at what the change touched:
 
 | Check | What it judges with `--changed` |
 | --- | --- |
