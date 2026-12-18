@@ -1,4 +1,4 @@
-import { isLineChanged, type ChangedLines } from "../../../domain/verification/checks.js";
+import type { LineCoverage } from "../../../domain/verification/coverage.js";
 
 export interface CoverBlock {
   /** Unit-relative POSIX path of the source file. */
@@ -35,48 +35,21 @@ export function parseCoverProfile(profile: string, modulePath: string): readonly
   return [...blocks.values()];
 }
 
-export interface CoverageTally {
-  readonly covered: number;
-  readonly total: number;
-}
-
 /**
- * Coverage of changed lines that contain statements. A changed line is covered when any block that
- * spans it was executed. Returns the uncovered lines per file for diagnostics.
+ * The executable lines of the blocks and how many times they ran: a line spanned by several blocks
+ * counts as run when any of them ran. Blocks without statements hold no executable line.
  */
-export function changedLineCoverage(
-  blocks: readonly CoverBlock[],
-  changed: ReadonlyMap<string, ChangedLines>,
-  include: (file: string) => boolean,
-): CoverageTally & { readonly uncovered: ReadonlyMap<string, readonly number[]> } {
-  const lines = new Map<string, Map<number, boolean>>();
+export function coverProfileLines(blocks: readonly CoverBlock[]): LineCoverage {
+  const files = new Map<string, Map<number, number>>();
   for (const block of blocks) {
-    if (!include(block.file) || block.statements === 0) continue;
-    const fileChanges = changed.get(block.file);
-    if (fileChanges === undefined) continue;
-    const fileLines = lines.get(block.file) ?? new Map<number, boolean>();
-    lines.set(block.file, fileLines);
+    if (block.statements === 0) continue;
+    const lines = files.get(block.file) ?? new Map<number, number>();
+    files.set(block.file, lines);
     for (let line = block.startLine; line <= block.endLine; line += 1) {
-      if (!isLineChanged(fileChanges, line)) continue;
-      fileLines.set(line, (fileLines.get(line) ?? false) || block.count > 0);
+      lines.set(line, Math.max(lines.get(line) ?? 0, block.count));
     }
   }
-  let covered = 0;
-  let total = 0;
-  const uncovered = new Map<string, number[]>();
-  for (const [file, fileLines] of [...lines].sort(([left], [right]) => left.localeCompare(right))) {
-    for (const [line, hit] of [...fileLines].sort(([left], [right]) => left - right)) {
-      total += 1;
-      if (hit) {
-        covered += 1;
-      } else {
-        const missing = uncovered.get(file) ?? [];
-        missing.push(line);
-        uncovered.set(file, missing);
-      }
-    }
-  }
-  return { covered, total, uncovered };
+  return files;
 }
 
 const generatedMarker = /^\/\/ Code generated .* DO NOT EDIT\.$/;
@@ -104,24 +77,6 @@ export function isGeneratedGoSource(source: string): boolean {
     return false;
   }
   return false;
-}
-
-/** Renders `[3, 4, 5, 9]` as `3-5, 9`. */
-export function lineRanges(lines: readonly number[]): string {
-  const ranges: string[] = [];
-  let start: number | undefined;
-  let previous: number | undefined;
-  for (const line of lines) {
-    if (start !== undefined && previous !== undefined && line === previous + 1) {
-      previous = line;
-      continue;
-    }
-    if (start !== undefined) ranges.push(start === previous ? `${start}` : `${start}-${previous}`);
-    start = line;
-    previous = line;
-  }
-  if (start !== undefined) ranges.push(start === previous ? `${start}` : `${start}-${previous}`);
-  return ranges.join(", ");
 }
 
 function unitRelative(importFile: string, modulePath: string): string {
