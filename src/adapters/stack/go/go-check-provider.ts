@@ -489,10 +489,31 @@ class GoUnit {
     const packages = this.#input("packages", ["disabled"]).filter((value) => value !== "disabled");
     if (packages.length === 0) return skipped("No end-to-end package configured");
     if (this.#changed.size === 0) return skipped("Module unchanged");
-    const result = await this.#run("go", ["test", "-count=1", "-tags=e2e", "-timeout=5m", ...packages], 10 * minute);
-    return result.exitCode === 0
-      ? passed(`End-to-end suites passed for ${describePackages(packages)}`)
-      : failed("End-to-end suites failed", output(result));
+    const result = await this.#run("go", ["test", "-json", "-count=1", "-tags=e2e", "-timeout=5m", ...packages], 10 * minute);
+    const run = endToEndRun(result.stdout);
+    if (result.exitCode !== 0) {
+      return failed("End-to-end suites failed", run.output.length > 0 ? run.output : output(result));
+    }
+    const where = describePackages(packages);
+    // Go reports a package whose tests all skipped, or one without tests, as passing.
+    if (run.passed === 0 && run.skipped.length === 0 && run.silent > 0) {
+      return unavailable(`No end-to-end test ran in ${where}`, [
+        "The suite started and ran no test: its TestMain may have skipped it, for example for a missing environment.",
+      ]);
+    }
+    if (run.passed === 0 && run.skipped.length === 0) {
+      return failed(`No end-to-end test ran in ${where}`, [
+        "No test file in these packages builds with the e2e tag. Add the suite, or set packages to disabled.",
+      ]);
+    }
+    if (run.passed === 0) {
+      return unavailable(`Every end-to-end test in ${where} was skipped`, run.skipped);
+    }
+    return passed(
+      `End-to-end suites passed for ${where}: ${run.passed} test(s)` +
+        (run.skipped.length === 0 ? "" : `, ${run.skipped.length} skipped`),
+      run.skipped,
+    );
   }
 
   /**
@@ -934,6 +955,56 @@ function chunks<T>(values: readonly T[], size: number): T[][] {
 
 function lines(text: string): string[] {
   return text.split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
+}
+
+/**
+ * What `go test -json` reports. Only leaf tests count: Go reports a parent as passed when every
+ * subtest skipped. `silent` counts packages that ran without reporting any test, as when TestMain
+ * exits before running them.
+ */
+function endToEndRun(stdout: string): { passed: number; skipped: string[]; silent: number; output: string[] } {
+  const passedTests = new Set<string>();
+  const skippedTests = new Set<string>();
+  const named = new Set<string>();
+  const ranPackages = new Set<string>();
+  const testedPackages = new Set<string>();
+  const reasons = new Map<string, string>();
+  const text: string[] = [];
+  for (const line of lines(stdout)) {
+    let event: { Action?: string; Package?: string; Test?: string; Output?: string };
+    try {
+      event = JSON.parse(line) as typeof event;
+    } catch {
+      text.push(line);
+      continue;
+    }
+    if (typeof event.Output === "string") {
+      text.push(event.Output.replace(/\n$/u, ""));
+      const reason = /^\s+\S+\.go:\d+: (.*)$/u.exec(event.Output.replace(/\n$/u, ""));
+      if (event.Test !== undefined && reason?.[1] !== undefined) reasons.set(`${event.Package}\t${event.Test}`, reason[1]);
+    }
+    if (event.Test === undefined) {
+      if (event.Action === "pass" && event.Package !== undefined) ranPackages.add(event.Package);
+      continue;
+    }
+    const key = `${event.Package}\t${event.Test}`;
+    named.add(key);
+    testedPackages.add(event.Package ?? "");
+    if (event.Action === "pass") passedTests.add(key);
+    if (event.Action === "skip") skippedTests.add(key);
+  }
+  const leaf = (key: string) => ![...named].some((other) => other.startsWith(`${key}/`));
+  const skipped = [...skippedTests].filter(leaf).map((key) => {
+    const [pkg, test] = key.split("\t");
+    const reason = reasons.get(key);
+    return `${pkg} ${test}: skipped${reason === undefined ? "" : `: ${reason}`}`;
+  });
+  return {
+    passed: [...passedTests].filter(leaf).length,
+    skipped,
+    silent: [...ranPackages].filter((pkg) => !testedPackages.has(pkg)).length,
+    output: text.slice(-80),
+  };
 }
 
 function output(result: ProcessResult): string[] {
