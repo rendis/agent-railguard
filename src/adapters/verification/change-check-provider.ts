@@ -336,8 +336,8 @@ export class ChangeCheckProvider implements CheckProvider {
 
 /**
  * What a `change-integrity` finding is about. `finding_policy` sets each relaxable kind to `block`,
- * `justify` (passes once a `Railguard-Justify` trailer on the branch explains it) or `report` (shown,
- * never failing). An unverified configuration edit and a file too large to scan always block, since
+ * `justify` (passes once a `Railguard-Justify` trailer on the branch, or in the message of the
+ * commit being made, explains it) or `report` (shown, never failing). An unverified configuration edit and a file too large to scan always block, since
  * relaxing them would hide the policy itself or what nobody could read.
  */
 const relaxableFindings = ["suppression", "test-deleted", "test-removed", "test-renamed", "test-obsolete"] as const;
@@ -379,9 +379,9 @@ function findingPolicy(entries: readonly string[]): ReadonlyMap<string, FindingL
 function justifyAdvice(kinds: readonly string[]): string {
   const kind = kinds.length === 1 ? kinds[0] as string : "change-integrity";
   return [
-    `To keep ${kinds.join(", ")} on purpose, justify it: \`git commit --allow-empty -m "chore: justify ${kind}" -m "Railguard-Justify: ${kind}: <why this is right>"\`, then commit the change.`,
-    "Use a finding kind to cover only that kind, or change-integrity to cover every justifiable finding of the branch.",
-    `Name the file after the kind (\`Railguard-Justify: ${kind} <path>: <why>\`, one trailer per file) to keep each reason with its own findings; a reason without a file is shown on every finding of its kind, beside the other such reasons, in the checks and in \`railguard report\`.`,
+    `To keep ${kinds.join(", ")} on purpose, justify it in the commit that carries the change: \`git commit -m "<your message>" -m "Railguard-Justify: ${kind} <path>: <why this is right>"\`, one trailer per file, to keep each reason with its own findings.`,
+    `\`Railguard-Justify: ${kind}: <why>\` without a file covers every finding of its kind and is shown beside the other such reasons, in the checks and in \`railguard report\`; change-integrity in place of a finding kind covers every justifiable finding of the branch.`,
+    "A change already committed is justified by an empty commit with the same trailer (`git commit --allow-empty`).",
   ].join(" ");
 }
 

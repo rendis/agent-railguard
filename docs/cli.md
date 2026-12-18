@@ -145,12 +145,15 @@ branch (`origin/HEAD`, `origin/main`, `main`, or `master`) or the explicit `--ba
 check judges only what changed: modified files, new lines, affected packages. Untracked files
 count as changes. `--staged` narrows the change to the index, as the `pre-commit` gate runs it:
 unstaged edits and untracked files are left out and file content comes from the index; code
-tools such as tests still run on the working tree. `--git-hook pre-commit|pre-push` judges as that
-Git hook does, and the managed hooks pass it: a profile whose `git_hooks` input leaves the hook out
-is reported as skipped. With no commits yet, the whole repository is the change. If there are commits
-but none of those branches exist (for example, a shallow clone), the result is `blocked`: the
-change is never compared against itself. Fetch the default branch with enough history or pass
-`--base`.
+tools such as tests still run on the working tree. `--git-hook pre-commit|commit-msg|pre-push`
+judges as that Git hook does, and the managed hooks pass it: a profile whose `git_hooks` input
+leaves the hook out is reported as skipped (`commit-msg` counts as `pre-commit` there). The commit
+gate is two hooks: `pre-commit` leaves `change-integrity` to `commit-msg`, which runs it with
+`--commit-message <file>`, the message Git is about to record, so a `Railguard-Justify` trailer in
+the commit that carries a change justifies it. Nothing else in that message counts. With no
+commits yet, the whole repository is the change. If there are commits but none of those branches
+exist (for example, a shallow clone), the result is `blocked`: the change is never compared
+against itself. Fetch the default branch with enough history or pass `--base`.
 
 Without `--changed`, Railguard runs the [whole-repository steps](guardrails.md#the-whole-repository-railguardverifysh)
 in `.railguard/verify.sh`. When a required script is missing or stale, the result is
@@ -188,8 +191,9 @@ the repository. Nothing is written to GitHub or to the repository.
   approver of its profile (the `approvers` input) approved the pull request's head commit, or an
   earlier commit whose findings for that check include every finding of the head (a rebase keeps an
   approval), and **fails** with `awaiting approval` otherwise.
-- A finding that the policy lets pass with a reason passes once a commit of the branch carries a
-  `Railguard-Justify: <kind>: <reason>` trailer, with no approval.
+- A finding that the policy lets pass with a reason passes once a commit of the branch, usually the
+  one that carries the change, holds a `Railguard-Justify: <kind>: <reason>` trailer, with no
+  approval.
 - A finding with no request fails; a person's `Railguard-Allow` trailer still accepts it.
 - The checkout must be the pull request's head commit with its full history; any other commit
   blocks the gate (`verification.pull-request.head-mismatch`). Reviews by the author or by a bot,

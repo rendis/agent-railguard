@@ -146,8 +146,8 @@ only reported
 [D-035](decisions.md#d-035--test-findings-pass-with-a-reason-and-an-approval-follows-its-findings)):
 
 - `block` fails the check until a person accepts the finding.
-- `justify` fails the check until a commit of the branch explains it with a
-  `Railguard-Justify: <kind>: <reason>` trailer, which an agent may write. `<kind>` is the finding's
+- `justify` fails the check until a commit of the branch, usually the one that carries the change,
+  explains it with a `Railguard-Justify: <kind>: <reason>` trailer, which an agent may write. `<kind>` is the finding's
   kind, or `change-integrity` to cover every justifiable finding of the branch. The check then
   passes and lists the finding with `(justified: <reason>)`, and `railguard report` records each
   reason. Without the trailer the failure prints the exact commit to make.
@@ -169,18 +169,22 @@ A suppression keeps blocking by default: it silences a check on code that stays,
 test leaves with its behavior. A project may still set `suppression=justify`.
 
 ```bash
-git commit --allow-empty -m "chore: justify test-deleted" \
-  -m "Railguard-Justify: test-deleted: the export feature and its tests went with #41"
+git commit -m "refactor: drop the export feature" \
+  -m "Railguard-Justify: test-deleted src/report/report_test.go: the report left with #13" \
+  -m "Railguard-Justify: test-deleted src/cli/cli_test.go: the CLI left with #12"
 ```
 
-Like a request, the justification goes into an empty commit before the change, because a commit is
-checked before its message exists. The pre-commit gate judges what the commit stages, so an empty
-commit has nothing to judge and passes even while the working tree holds the unstaged change.
+The justification goes in the message of the commit that carries the change. Git runs `pre-commit`
+before that message exists, so the commit gate judges `change-integrity` in its second hook,
+`commit-msg`, which reads the message being recorded: only its `Railguard-Justify` trailers count
+there, never a request or an acceptance, which are read from commits that exist
+([D-043](decisions.md#d-043--a-commit-justifies-its-own-findings)). The pre-push gate and CI read
+the same trailer from the commit. A change already committed is justified by an empty commit with
+the trailer, which has nothing staged for the commit gate to judge:
 
 ```bash
 git commit --allow-empty -m "chore: justify test-deleted" \
-  -m "Railguard-Justify: test-deleted src/report/report_test.go: the report left with #13" \
-  -m "Railguard-Justify: test-deleted src/cli/cli_test.go: the CLI left with #12"
+  -m "Railguard-Justify: test-deleted: the export feature and its tests went with #41"
 ```
 
 When the comparison base is HEAD itself, Railguard also checks the latest commit
@@ -457,7 +461,10 @@ suppression on its own.
    ([D-032](decisions.md#d-032--scans-and-units-stop-at-nested-repositories-the-hooks-path-is-read-per-worktree)). Even
    when activated, `git commit --no-verify` skips them. The pre-commit gate judges only what
    the commit holds (`--changed --staged`): unrelated unstaged or untracked work never blocks
-   it, and the pre-push gate judges the whole branch. A gate runs the selected profiles,
+   it, and the pre-push gate judges the whole branch. A commit gate installs two hooks:
+   `pre-commit` runs every check except `change-integrity`, which `commit-msg` runs with the
+   commit's message so the commit can justify its own findings; a merge commit is left to the
+   pre-push gate. A gate runs the selected profiles,
    whatever stack they belong to; with none, the plan blocks
    (`resolution.git-gate.profile-missing`) instead of installing a hook that always
    passes. A profile with a `git_hooks` input, such as `go-mutation`, runs only in the hooks it

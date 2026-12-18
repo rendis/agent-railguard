@@ -137,18 +137,21 @@ export class QualityProjector implements ProjectArtifactProjector {
       );
     }
     for (const [event, eventGates] of groupGatesByEvent(gates)) {
-      intents.push(
-        Object.freeze({
-          kind: "file",
-          owner: `git-gates:${event}`,
-          scopeRoot: relativePosixPath(".railguard/hooks"),
-          path: relativePosixPath(`.railguard/hooks/${event}`),
-          bytes: new ReadonlyBytes(
-            Buffer.from(hookBody(event, eventGates), "utf8"),
-          ),
-          mode: 0o755,
-        }),
-      );
+      // A commit gate has two hooks: the commit's message exists only after pre-commit.
+      for (const hook of event === "pre-commit" ? ["pre-commit", "commit-msg"] as const : [event]) {
+        intents.push(
+          Object.freeze({
+            kind: "file",
+            owner: `git-gates:${hook}`,
+            scopeRoot: relativePosixPath(".railguard/hooks"),
+            path: relativePosixPath(`.railguard/hooks/${hook}`),
+            bytes: new ReadonlyBytes(
+              Buffer.from(hook === "commit-msg" ? commitMessageHookBody(eventGates) : hookBody(event, eventGates), "utf8"),
+            ),
+            mode: 0o755,
+          }),
+        );
+      }
     }
     if (stopHooks.length > 0) {
       intents.push(
@@ -309,7 +312,8 @@ function intentSources(
   gates: readonly CatalogGitGateComponent[],
 ): readonly ComponentRef[] {
   if (intent.kind === "file") {
-    const event = intent.path.slice(".railguard/hooks/".length);
+    const hook = intent.path.slice(".railguard/hooks/".length);
+    const event = hook === "commit-msg" ? "pre-commit" : hook;
     const sources = gates.filter((gate) => gate.event === event).map((gate) => gate.ref);
     if (sources.length > 0) return sources;
   }
@@ -443,6 +447,31 @@ function hookBody(
     `${launcherPath} ${operation} --changed${event === "pre-commit" ? " --staged" : ""} --git-hook ${event} || status=$?`,
     `if [ "$status" -eq ${engineUnavailable} ]; then`,
     `  echo "Railguard is unavailable; skipping the ${event} ${operation}." >&2`,
+    "  exit 0",
+    "fi",
+    'exit "$status"',
+    "",
+  ].join("\n");
+}
+
+/**
+ * The second half of a commit gate. Git runs it after pre-commit with the message file, so the
+ * checks a `Railguard-Justify` trailer in that message can satisfy run here. A merge commit is
+ * left to the push gate, which judges it against the base the merge moves to; pre-commit does not
+ * run for a merge Git makes without conflicts either.
+ */
+function commitMessageHookBody(gates: readonly CatalogGitGateComponent[]): string {
+  const operation = gates.some((gate) => gate.operation === "verify") ? "verify" : "check";
+  return [
+    "#!/bin/sh",
+    "# Managed by Railguard.",
+    "set -u",
+    'cd "$(git rev-parse --show-toplevel)" || exit 1',
+    "git rev-parse -q --verify MERGE_HEAD >/dev/null && exit 0",
+    "status=0",
+    `${launcherPath} ${operation} --changed --staged --git-hook commit-msg --commit-message "$1" || status=$?`,
+    `if [ "$status" -eq ${engineUnavailable} ]; then`,
+    `  echo "Railguard is unavailable; skipping the commit-msg ${operation}." >&2`,
     "  exit 0",
     "fi",
     'exit "$status"',

@@ -20,7 +20,10 @@ import {
  *   block locally and which CI resolves with the pull request's approval.
  * - A `Railguard-Justify: <kind>: <reason>` trailer, which an agent may write, explains a finding
  *   that the check's policy lets pass once justified. The check reads those trailers from the same
- *   commits, newest first, and shows each reason; it decides which findings they cover.
+ *   commits, newest first, and shows each reason; it decides which findings they cover. At the
+ *   `commit-msg` hook the message of the commit being made counts too, as the newest: it is the
+ *   only trailer read from text that is not yet a commit, since a justification accepts nothing a
+ *   person must decide.
  */
 export class ChangeAcceptance {
   public constructor(
@@ -33,7 +36,7 @@ export class ChangeAcceptance {
     kind: string,
     judge: (scope: ChangeSet, justified: readonly Justification[]) => Promise<CheckOutcome>,
   ): Promise<CheckOutcome> {
-    const trailers = await this.#trailers(request.repositoryRoot, request.changes.base);
+    const trailers = await this.#trailers(request.repositoryRoot, request.changes.base, request.commitMessage);
     const accepted = trailers.allowed.get(kind) ?? null;
     let outcome: CheckOutcome;
     if (accepted === null) {
@@ -72,6 +75,7 @@ export class ChangeAcceptance {
   async #trailers(
     root: string,
     base: string | null,
+    message: string | undefined,
   ): Promise<{
     readonly allowed: ReadonlyMap<string, { readonly commit: string; readonly reason: string }>;
     readonly requested: ReadonlyMap<string, string>;
@@ -79,7 +83,7 @@ export class ChangeAcceptance {
   }> {
     const allowed = new Map<string, { readonly commit: string; readonly reason: string }>();
     const requested = new Map<string, string>();
-    const justified: Justification[] = [];
+    const justified: Justification[] = message === undefined ? [] : [...parseJustifications(message)];
     if (base === null) return { allowed, requested, justified };
     const log = await this.process.run("git", ["log", "--format=%H%x1f%B%x1e", `${base}..HEAD`], { cwd: root, timeoutMs: 60_000 });
     if (log.exitCode !== 0) return { allowed, requested, justified };

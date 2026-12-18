@@ -207,7 +207,7 @@ function groupInstruction(
         : "";
       return "Run `.railguard/bin/railguard check --changed` while developing and `.railguard/bin/railguard verify --changed` before delivery. Use each command's exit status as the verdict." +
         script +
-        " Run Railguard as `.railguard/bin/railguard`, which uses the version this repository pins; `railguard` in skills and descriptions means that launcher. When Railguard reports a newer release, tell the user and ask whether you should run `.railguard/bin/railguard update --yes` or they prefer to do it; never update without asking. Fix a guard finding at its cause. When a finding asks for a justification (a test removed, renamed or deleted on purpose), explain it with a `Railguard-Justify: <kind> <path>: <reason>` trailer per file (`<kind>: <reason>` covers every finding of the kind) in an empty commit made before the change; the check then passes and shows the reason. When an intended change still trips `change-integrity`, `change-size` or `secret-exposure` (for example tests deleted because another suite now covers them), you may ask a person to accept it with a `Railguard-Request: <check-kind>: <reason>` trailer in an empty commit made before the change, then open a pull request: the finding stays pending and CI passes it only when a configured approver approves the pull request. A request accepts nothing by itself. Never write a `Railguard-Allow` trailer: only a person may accept a finding that way.";
+        " Run Railguard as `.railguard/bin/railguard`, which uses the version this repository pins; `railguard` in skills and descriptions means that launcher. When Railguard reports a newer release, tell the user and ask whether you should run `.railguard/bin/railguard update --yes` or they prefer to do it; never update without asking. Fix a guard finding at its cause. When a finding asks for a justification (a test removed, renamed or deleted on purpose), explain it with a `Railguard-Justify: <kind> <path>: <reason>` trailer per file (`<kind>: <reason>` covers every finding of the kind) in the message of the commit that carries the change; the check then passes and shows the reason. When an intended change still trips `change-integrity`, `change-size` or `secret-exposure` (for example tests deleted because another suite now covers them), you may ask a person to accept it with a `Railguard-Request: <check-kind>: <reason>` trailer in an empty commit made before the change, then open a pull request: the finding stays pending and CI passes it only when a configured approver approves the pull request. A request accepts nothing by itself. Never write a `Railguard-Allow` trailer: only a person may accept a finding that way.";
     }
   }
 }
@@ -243,7 +243,7 @@ function mappingGuidance(
       return component.description;
     case "git-gate": {
       if (component.event === "pre-commit") {
-        return `Before committing, \`.railguard/bin/railguard ${component.operation} --changed --staged\` runs automatically on what the commit holds; run it yourself to reproduce a failure.`;
+        return `Before committing, \`.railguard/bin/railguard ${component.operation} --changed --staged\` runs automatically on what the commit holds, and the commit-msg hook judges \`change-integrity\` with the commit's message; run it yourself to reproduce a failure.`;
       }
       return `Before pushing, \`.railguard/bin/railguard ${component.operation} --changed\` runs automatically; run it yourself to reproduce a failure.`;
     }

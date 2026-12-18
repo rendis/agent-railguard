@@ -50,6 +50,11 @@ export interface VerificationRequest {
    * out is reported as skipped instead of run.
    */
   readonly gitHook?: GitHook;
+  /**
+   * At the `commit-msg` hook, the message of the commit being made. Only its `Railguard-Justify`
+   * trailers count; an acceptance or a request is read from commits that exist.
+   */
+  readonly commitMessage?: string;
   /** Run only checks of these kinds; by default every check of the stage runs. */
   readonly kinds?: readonly string[];
   /**
@@ -60,7 +65,14 @@ export interface VerificationRequest {
   readonly signal?: AbortSignal;
 }
 
-export type GitHook = "pre-commit" | "pre-push";
+/**
+ * `commit-msg` is the second half of a commit: Git runs it after `pre-commit`, with the message,
+ * so the checks whose findings that message can justify run there instead of before it.
+ */
+export type GitHook = "pre-commit" | "commit-msg" | "pre-push";
+
+/** Checks whose findings a `Railguard-Justify` trailer in the commit's own message can pass. */
+const messageKinds: readonly string[] = ["change-integrity"];
 
 export interface CheckResult {
   readonly profile: ComponentRef;
@@ -197,15 +209,21 @@ export class VerificationService {
       const checks = profile.checks.filter(
         (check) =>
           (request.stage === "verify" || check.stage === "check") &&
-          (kinds === undefined || kinds.includes(check.kind)),
+          (kinds === undefined || kinds.includes(check.kind)) &&
+          (request.gitHook !== "commit-msg" || messageKinds.includes(check.kind)),
       );
-      const leftOut = request.gitHook !== undefined && inputs.git_hooks !== undefined && !inputs.git_hooks.includes(request.gitHook);
+      // A profile's git_hooks input names the commit as pre-commit; commit-msg belongs to it.
+      const hook = request.gitHook === "commit-msg" ? "pre-commit" : request.gitHook;
+      const leftOut = hook !== undefined && inputs.git_hooks !== undefined && !inputs.git_hooks.includes(hook);
       for (const unit of profileUnits(profile, projectUnits)) {
         for (const check of checks) {
-          if (leftOut) {
+          const later = request.gitHook === "pre-commit" && messageKinds.includes(check.kind);
+          if (leftOut || later) {
             const outcome = Object.freeze({
               status: "skipped" as const,
-              summary: `Not run in the ${request.gitHook} hook (git_hooks); railguard ${request.stage} --changed runs it`,
+              summary: later
+                ? "Judged by the commit-msg hook, where the commit's message can justify a finding"
+                : `Not run in the ${request.gitHook} hook (git_hooks); railguard ${request.stage} --changed runs it`,
               details: [],
             });
             const result = Object.freeze({ profile: profile.ref, check: check.id, kind: check.kind, unit, outcome });
@@ -221,6 +239,7 @@ export class VerificationService {
             inputs,
             changes: judged,
             ...(request.paths === undefined ? {} : { paths: request.paths }),
+            ...(request.commitMessage === undefined ? {} : { commitMessage: request.commitMessage }),
             ...(request.signal === undefined ? {} : { signal: request.signal }),
           });
           const outcome = unitUnchanged(changes, unit)

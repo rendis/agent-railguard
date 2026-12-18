@@ -395,6 +395,7 @@ describe("RailguardApplication", () => {
         ".railguard/bin",
         ".railguard/hooks",
         ".railguard/bin/railguard",
+        ".railguard/hooks/commit-msg",
         ".railguard/hooks/pre-commit",
         ".railguard/hooks/pre-push",
         ".railguard/verify.sh",
@@ -407,6 +408,9 @@ describe("RailguardApplication", () => {
 
       expect(await readFile(`${repository.root}/.railguard/hooks/pre-commit`, "utf8")).toContain(
         "railguard check --changed",
+      );
+      expect(await readFile(`${repository.root}/.railguard/hooks/commit-msg`, "utf8")).toContain(
+        'railguard check --changed --staged --git-hook commit-msg --commit-message "$1"',
       );
       expect(await readFile(`${repository.root}/.railguard/hooks/pre-push`, "utf8")).toContain(
         "railguard verify --changed",
