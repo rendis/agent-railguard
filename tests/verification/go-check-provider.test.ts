@@ -67,6 +67,28 @@ describe.skipIf(!hasGo)("GoCheckProvider against a real module", () => {
     expect(test).toMatchObject({ status: "passed", summary: expect.stringContaining("./internal/core/order") });
   }, 120_000);
 
+  it("measures changed lines with the tests of the packages that use them, and runs no other", async () => {
+    await mkdir(join(root, "internal/api"), { recursive: true });
+    await writeFile(join(root, "internal/api/api.go"), "package api\n\nimport \"example.com/svc/internal/core/order\"\n\n// Price discounts a total.\nfunc Price(total, percent int) int {\n\treturn order.Discount(total, percent)\n}\n");
+    await writeFile(
+      join(root, "internal/api/api_test.go"),
+      "package api\n\nimport \"testing\"\n\nfunc TestPrice(t *testing.T) {\n\tif Price(200, 10) != 180 || Price(200, 150) != 0 {\n\t\tt.Fatal(\"price\")\n\t}\n}\n",
+    );
+    try {
+      const outcome = await provider.run("go-coverage", request({
+        changes: await new NodeChangeSetReader(process).read(root),
+        params: { core_min: 100, changed_min: 80 },
+        inputs: { core_packages: ["./internal/core/..."] },
+      }));
+
+      // internal/legacy neither uses the change nor is changed: its failing test does not run.
+      expect(outcome).toMatchObject({ status: "passed", summary: expect.stringContaining("core 100.0%") });
+      expect(outcome.details).not.toContain("Some tests failed; coverage only counts the tests that ran.");
+    } finally {
+      await rm(join(root, "internal/api"), { recursive: true });
+    }
+  }, 180_000);
+
   it("still reports the pre-existing debt through the verify script", async () => {
     const format = await runFullCheck(root, provider, "go-format");
     const test = await runFullCheck(root, provider, "go-test");
