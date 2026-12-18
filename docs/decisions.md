@@ -262,7 +262,7 @@ support it; selecting it with another one blocks the plan instead of skipping it
 
 ### D-015 — First-line ecosystems and harnesses
 
-The initial ecosystems will be Go, Python, TypeScript and Java. The target harnesses
+The initial ecosystems will be Go, Python, TypeScript, Java and Rust. The target harnesses
 will be Codex, Claude Code, VS Code/GitHub Copilot, Cursor and OpenCode. Pi and any
 other host stay out of the first line until a later decision adds them.
 
@@ -270,9 +270,10 @@ other host stay out of the first line until a later decision adds them.
 will publish certified versions and capabilities; a combination with no evidence can be
 detected for diagnostics, but it is not configured by resemblance.
 
-Framework detection stays out of the first line. It will only be designed and certified
-later if a demonstrated product need appears, as an extension independent of the stack
-and the harness.
+Frameworks enter as facets of a stack, under D-044: React and CSS on TypeScript first, because
+monorepos with a React front and a Go or Java back are the demonstrated need. A facet is detected
+from the unit's own manifest, adds checks and skills to that unit, and stays independent of the
+harness.
 
 ### D-016 — Modular architecture on orthogonal axes
 
@@ -876,6 +877,48 @@ What would prove this wrong: a commit that records a change the hooks did not ju
 running `commit-msg` against an index other than the one `pre-commit` saw. Both hooks read the
 same `GIT_INDEX_FILE`; `git commit --no-verify` skips both, as it skipped `pre-commit`.
 
+### D-044 — Quality rules are common; each stack supplies its tools
+
+Railguard judged quality in depth only for Go, and the rules that apply to every language
+(coverage of changed lines, mutation of changed lines, an end-to-end suite that really ran) lived
+inside the Go adapter. Adding Python, TypeScript, Java and Rust the same way would copy each rule
+per language, and the copies would drift. Two levels replace that:
+
+- *Common rules.* A check kind states the rule once, in the domain: changed-line coverage with a
+  core threshold and another for the rest, mutants on changed lines that must die, at least one
+  leaf end-to-end test that passed, the change guard and the secret scan. It knows no language.
+- *Stack tools.* A stack supplies the command that measures, and reads its output into the rule's
+  terms. Where tools share a format the reading is shared too: test results as JUnit XML,
+  coverage as LCOV or Cobertura XML, findings as SARIF 2.1.0, the one formal standard among them.
+  Mutation has no common format (StrykerJS, PIT, cargo-mutants, mutmut and Gremlins each write
+  their own), so each mutation tool keeps a reader of its own.
+- *Facets.* A framework such as React adds checks to the stack it builds on and never replaces
+  them.
+- *Units.* Each project unit of a monorepo inherits the selected profiles' inputs and may
+  override them, as Nx `targetDefaults` and moon's inherited tasks do; a change runs only the
+  units it touches.
+- *Pinning.* A stack's tools are pinned by the ecosystem's own mechanism and lockfile: the `tool`
+  directive in `go.mod`, `devDependencies` with the package manager's lockfile, `uv.lock`, Maven
+  or Gradle plugin versions, `rust-toolchain.toml` and `Cargo.lock`. Railguard checks the pin and
+  runs the pinned tool; CI runs the same tool without the binary (the rule of the repository).
+  A tool with no ecosystem of its own, such as Betterleaks, stays a pinned download (D-027).
+
+Each stack's default set is the one current adoption data and official guidance support, recorded
+with its evidence when the stack is added: for example ruff and mypy for Python, Vitest and
+Playwright for TypeScript, cargo-nextest and cargo-llvm-cov for Rust, JUnit with JaCoCo and PIT
+for Java. Skills follow the same split: a generic skill states the practice (TDD, end-to-end
+suites, hexagonal design, review) and keeps one reference per stack, the domain-specific
+organization Anthropic's skill guidance describes.
+
+- *Rejected.* A provider per language with its own rules (today's Go shape) multiplies the rules.
+  A generic provider with no stack code cannot read mutation results or Go's coverage profile.
+  Downloading every tool as a pinned binary ignores the lockfiles CI already trusts and does not
+  exist for Java or Python tools.
+
+What would prove this wrong: a stack whose tests or coverage cannot be read through JUnit, LCOV or
+Cobertura without a reader of its own, or a common rule that has to ask which language it judges.
+The first stack moved onto the shared readers is Go itself.
+
 ## Closed observable flow
 
 ```text
@@ -913,7 +956,6 @@ agents, hooks and global railguard → .railguard/bin/railguard → pinned-versi
 ## Out of scope
 
 - global configuration of components or modifying a harness's global trust;
-- framework detection;
 - native harness plugins;
 - remote enforcement beyond the acceptance gate: the binary does not generate workflows, and the
   whole-repository checks in CI are `.railguard/verify.sh`, which needs no binary. Only the
