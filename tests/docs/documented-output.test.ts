@@ -115,7 +115,6 @@ const hook = (name: string, input: object) => railguard(["hook", name, "--harnes
 const commit = (message: string) => run("git", ["-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", message]);
 
 beforeAll(async () => {
-  await execute(process.execPath, ["esbuild.config.mjs"], { cwd: resolve(".") });
   const repository = await createTempRepository({ "go.mod": "module example.com/orders\n\ngo 1.24\n", "main.go": "package main\n\nfunc main() {}\n" });
   root = repository.root;
   cleanup = repository.cleanup;
