@@ -12,10 +12,6 @@ const ptyRunner = resolve("scripts/verification/pty-runner.py");
 
 describe("interactive wizard in a PTY", () => {
   beforeAll(async () => {
-    await execute(process.execPath, ["esbuild.config.mjs"], {
-      cwd: resolve("."),
-      timeout: 30_000,
-    });
     await execute("python3", ["--version"], { timeout: 5_000 });
   }, 35_000);
 
