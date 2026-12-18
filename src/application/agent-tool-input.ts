@@ -13,12 +13,14 @@ export type ToolAction =
  * tools (`file_path` and similar fields) and Codex `apply_patch` envelopes.
  */
 export function parseToolAction(harness: StopHookHarness, source: string, root: string): ToolAction | null {
-  let value: Record<string, unknown>;
+  let parsed: unknown;
   try {
-    value = JSON.parse(source) as Record<string, unknown>;
+    parsed = JSON.parse(source);
   } catch {
     return null;
   }
+  if (!isRecord(parsed)) return null;
+  const value = parsed;
   const tool = typeof value.tool_name === "string" ? value.tool_name : "";
   // Relative paths are relative to the session's working directory, not the repository root.
   const cwd = typeof value.cwd === "string" && value.cwd.length > 0 ? value.cwd : root;

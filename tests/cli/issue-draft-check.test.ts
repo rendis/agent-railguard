@@ -32,8 +32,8 @@ describe("issue draft check", () => {
       [2, "absolute-path", "C:\\Users\\jroe\\app"],
       [2, "internal-url", "http://ci.corp/job/1"],
       [2, "ip-address", "10.2.3.4"],
-      [3, "secret", "toke…(18 caracteres)"],
-      [3, "secret", "ghp_…(40 caracteres)"],
+      [3, "secret", "toke…(18 characters)"],
+      [3, "secret", "ghp_…(40 characters)"],
       [3, "commit", "3f9c2ab"],
       [3, "commit", "4105278"],
     ]);

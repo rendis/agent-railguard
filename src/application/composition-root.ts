@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CodexAdapter } from "../adapters/harness/codex/codex-adapter.js";
@@ -201,6 +202,9 @@ export async function createDefaultApplication(
     script: new NodeVerifyScript(unitProcessRunner),
     pullRequests: new GitHubPullRequests(processRunner, options.environment ?? process.env),
     revisions: new NodeRevisionCheckouts(processRunner),
+    // Go, linters and scanners spread over every core themselves: a few at once overlap their
+    // serial parts without starving each other.
+    concurrency: Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2))),
   });
   return Object.freeze({
     application,

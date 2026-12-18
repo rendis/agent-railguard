@@ -91,7 +91,11 @@ export function goFullCheck(kind: string, request: FullCheckRequest): FullCheck 
         `packages=$(go list -e -f '{{.Dir}}' ${words(input("packages", ["./..."]))}) || exit 1`,
         '[ -n "$packages" ] || { echo "No package in the mutation scope"; exit 0; }',
         "survivors=0",
+        // `go list` prints one directory per line, and a directory may hold spaces or glob characters.
+        "set -f",
+        'IFS=$(printf "\\n_"); IFS=${IFS%_}',
         "for dir in $packages; do",
+        "  unset IFS",
         '  if [ "$dir" = "$PWD" ]; then package=.; else package="./${dir#"$PWD"/}"; fi',
         '  rm -f "$report"',
         "  set --",
@@ -107,6 +111,7 @@ export function goFullCheck(kind: string, request: FullCheckRequest): FullCheck 
         `  lived=$(grep -Eo '"status"[[:space:]]*:[[:space:]]*"(LIVED|NOT COVERED)"' "$report" | wc -l)`,
         "  survivors=$((survivors + lived))",
         "done",
+        "set +f",
         '[ "$survivors" -eq 0 ] || { echo "$survivors mutant(s) survived or were not covered" >&2; exit 1; }',
       );
     case "go-e2e": {
@@ -119,7 +124,34 @@ export function goFullCheck(kind: string, request: FullCheckRequest): FullCheck 
         "fi",
         'TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE="${TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE:-/var/run/docker.sock}"',
         "export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE",
-        `go test -count=1 -tags=e2e -timeout=5m ${words(packages)} || exit 1`,
+        // Go reports a package whose tests all skipped, or one without tests, as passing: at least
+        // one leaf test (a parent passes when every subtest skips) must pass.
+        "run=$(mktemp) || exit 4",
+        `go test -v -count=1 -tags=e2e -timeout=5m ${words(packages)} >"$run" 2>&1`,
+        "status=$?",
+        'cat "$run"',
+        'if [ "$status" -ne 0 ]; then rm -f "$run"; exit 1; fi',
+        "awk '",
+        "  /^[ \t]*--- (PASS|SKIP): / { seen[$3] = 1; if ($2 == \"PASS:\") passed[$3] = 1; else skipped = 1 }",
+        "  /^ok[ \t]/ { ran = 1 }",
+        "  END {",
+        "    for (name in passed) {",
+        "      leaf = 1",
+        "      for (other in seen) if (index(other, name \"/\") == 1) { leaf = 0; break }",
+        "      if (leaf) exit 0",
+        "    }",
+        "    exit (skipped || ran) ? 3 : 1",
+        "  }",
+        "' \"$run\"",
+        "verdict=$?",
+        'rm -f "$run"',
+        'if [ "$verdict" -eq 0 ]; then exit 0; fi',
+        'if [ "$verdict" -eq 3 ]; then',
+        `  echo "railguard: no end-to-end test passed: every test was skipped, or TestMain skipped the suite" >&2`,
+        "  exit 4",
+        "fi",
+        `echo "railguard: no end-to-end test ran; add the suite or set packages to disabled" >&2`,
+        "exit 1",
       );
     }
     case "go-imports":

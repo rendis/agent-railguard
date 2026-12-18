@@ -1,5 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import {
@@ -14,6 +15,7 @@ import {
   type ProcessResult,
   type ProcessRunner,
 } from "../../../domain/verification/checks.js";
+import { railguardCacheRoot } from "../../platform/tools/pinned-tool.js";
 import caseHeadersSource from "./case-headers.go";
 import { changedLineCoverage, isGeneratedGoSource, lineRanges, parseCoverProfile } from "./go-coverage.js";
 import { deadcodeModule, goFullCheck, gremlinsOverrides, noCore, noProgram } from "./go-full-checks.js";
@@ -396,10 +398,8 @@ class GoUnit {
     const config = existsSync(join(this.#dir, ".gremlins.yaml")) ? ["--config", ".gremlins.yaml"] : [];
     const diff = await this.#gremlinsDiff();
     const scratch = await mkdtemp(join(tmpdir(), "railguard-mutation-"));
-    // Every mutant is new code that Go caches and never reuses, and Go's cache has no size
-    // limit. Mutants build in a cache of their own, removed with the scratch directory.
-    const cache = { GOCACHE: join(scratch, "go-build") };
-    const marker = join(scratch, "marker");
+    const mutationCache = await claimMutationCache(scratch);
+    const cache = { GOCACHE: mutationCache.dir };
     const survivors: string[] = [];
     const limitations: string[] = [];
     const skippedOnChange: string[] = [];
@@ -408,17 +408,19 @@ class GoUnit {
       await this.#run("go", [...tool.prefix, "-n", "gremlins"], 10 * minute, cache);
       for (const [index, dir] of packages.sort().entries()) {
         const report = join(scratch, `report-${index}.json`);
-        // What the package's tests build is reused by every mutant: build it before the marker,
-        // so only the mutants' builds come after it and are removed once the package is judged.
+        // What the package's tests build is reused by every mutant: build it first, so only the
+        // mutants' builds are new afterwards and are removed once the package is judged.
         await this.#run("go", ["test", "-c", "-cover", "-o", `${scratch}/`, packagePattern(dir)], 30 * minute, cache);
-        await writeFile(marker, "");
+        const kept = await cacheFiles(cache.GOCACHE);
         const result = await this.#run(
           "go",
           [...tool.prefix, "gremlins", ...config, "unleash", ...gremlinsOverrides, ...diff, "--silent", "-o", report, packagePattern(dir)],
           60 * minute,
           cache,
         );
-        await removeNewerThan(cache.GOCACHE, (await stat(marker)).mtimeMs);
+        // A run that lost the cache to another leaves its builds for Go to trim: removing what is
+        // new would remove what the other run is building.
+        if (await mutationCache.owns()) await removeAddedFiles(cache.GOCACHE, kept);
         if (result.exitCode !== 0) return failed(`Gremlins failed for ${packagePattern(dir)}`, output(result));
         let parsed: GremlinsReport;
         try {
@@ -447,6 +449,7 @@ class GoUnit {
         }
       }
     } finally {
+      await mutationCache.release();
       await rm(scratch, { recursive: true, force: true });
     }
     if (skippedOnChange.length > 0) {
@@ -516,10 +519,31 @@ class GoUnit {
     const packages = this.#input("packages", ["disabled"]).filter((value) => value !== "disabled");
     if (packages.length === 0) return skipped("No end-to-end package configured");
     if (this.#changed.size === 0) return skipped("Module unchanged");
-    const result = await this.#run("go", ["test", "-count=1", "-tags=e2e", "-timeout=5m", ...packages], 10 * minute);
-    return result.exitCode === 0
-      ? passed(`End-to-end suites passed for ${describePackages(packages)}`)
-      : failed("End-to-end suites failed", output(result));
+    const result = await this.#run("go", ["test", "-json", "-count=1", "-tags=e2e", "-timeout=5m", ...packages], 10 * minute);
+    const run = endToEndRun(result.stdout);
+    if (result.exitCode !== 0) {
+      return failed("End-to-end suites failed", run.output.length > 0 ? run.output : output(result));
+    }
+    const where = describePackages(packages);
+    // Go reports a package whose tests all skipped, or one without tests, as passing.
+    if (run.passed === 0 && run.skipped.length === 0 && run.silent > 0) {
+      return unavailable(`No end-to-end test ran in ${where}`, [
+        "The suite started and ran no test: its TestMain may have skipped it, for example for a missing environment.",
+      ]);
+    }
+    if (run.passed === 0 && run.skipped.length === 0) {
+      return failed(`No end-to-end test ran in ${where}`, [
+        "No test file in these packages builds with the e2e tag. Add the suite, or set packages to disabled.",
+      ]);
+    }
+    if (run.passed === 0) {
+      return unavailable(`Every end-to-end test in ${where} was skipped`, run.skipped);
+    }
+    return passed(
+      `End-to-end suites passed for ${where}: ${run.passed} test(s)` +
+        (run.skipped.length === 0 ? "" : `, ${run.skipped.length} skipped`),
+      run.skipped,
+    );
   }
 
   /**
@@ -724,18 +748,99 @@ class GoUnit {
   }
 }
 
-/** Removes the files under `dir` written after `mtimeMs`; a missing cache file is a cache miss to Go. */
-async function removeNewerThan(dir: string, mtimeMs: number): Promise<void> {
-  let entries;
+/**
+ * The Go build cache mutants build in. Every mutant is new code that Go caches and never reuses,
+ * so it must not reach the user's own cache; but an empty cache recompiles the standard library
+ * and every dependency on each run. The cache under Railguard's cache root keeps what the tests
+ * build, and each run removes its mutants' builds by name. Go itself trims entries unused for
+ * days. One run holds it at a time, since a run removes what is new; a run that finds it held
+ * builds in a cache of its own under `scratch`, removed with it.
+ */
+async function claimMutationCache(
+  scratch: string,
+): Promise<{ readonly dir: string; owns(): Promise<boolean>; release(): Promise<void> }> {
+  const dir = join(railguardCacheRoot(process.env), "go-mutation");
+  const lock = `${dir}.lock`;
+  const own = { dir: join(scratch, "go-build"), owns: async () => true, release: async () => undefined };
+  let token: string | null;
   try {
-    entries = await readdir(dir, { recursive: true, withFileTypes: true });
+    await mkdir(dirname(dir), { recursive: true });
+    token = await takeLock(lock);
   } catch {
-    return;
+    return own;
   }
-  for (const entry of entries) {
-    if (!entry.isFile()) continue;
-    const path = join(entry.parentPath, entry.name);
-    if ((await stat(path)).mtimeMs > mtimeMs) await rm(path, { force: true });
+  if (token === null) return own;
+  const owns = async () => (await readFile(join(lock, "owner"), "utf8").catch(() => "")) === token;
+  return {
+    dir,
+    owns,
+    release: async () => {
+      if (await owns()) await rm(lock, { recursive: true, force: true });
+    },
+  };
+}
+
+/**
+ * Takes a lock directory, or one whose owner process is gone, and returns the token it wrote in
+ * it. A run takes over a dead run's lock by moving it aside first: if what it moved is not the
+ * lock it judged dead, another run took it in between, and it goes back where it was.
+ */
+async function takeLock(lock: string): Promise<string | null> {
+  const token = `${process.pid} ${randomUUID()}`;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      await mkdir(lock);
+      await writeFile(join(lock, "owner"), token);
+      return token;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    }
+    const content = await readFile(join(lock, "owner"), "utf8").catch(() => "");
+    const owner = Number.parseInt(content, 10);
+    if (Number.isInteger(owner) && owner > 0 && isAlive(owner)) return null;
+    // No owner yet may mean another run is between its mkdir and its owner write.
+    if (content === "" && Date.now() - (await stat(lock)).mtimeMs < minute) return null;
+    const aside = `${lock}.${randomUUID()}`;
+    try {
+      await rename(lock, aside);
+    } catch {
+      continue;
+    }
+    if ((await readFile(join(aside, "owner"), "utf8").catch(() => "")) !== content) {
+      await rename(aside, lock).catch(() => undefined);
+      return null;
+    }
+    await rm(aside, { recursive: true, force: true });
+  }
+  return null;
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/** Every file in a build cache, by path: Go names an entry by its content, so a new name is a new build. */
+async function cacheFiles(dir: string): Promise<ReadonlySet<string>> {
+  try {
+    const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+    return new Set(entries.filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)));
+  } catch {
+    return new Set();
+  }
+}
+
+/**
+ * Removes what the cache gained since `kept` was listed. By name, not by time: Go refreshes the
+ * time of an entry it reuses, so a time cut would also remove the dependencies mutants reused.
+ */
+async function removeAddedFiles(dir: string, kept: ReadonlySet<string>): Promise<void> {
+  for (const path of await cacheFiles(dir)) {
+    if (!kept.has(path)) await rm(path, { force: true });
   }
 }
 
@@ -880,6 +985,56 @@ function chunks<T>(values: readonly T[], size: number): T[][] {
 
 function lines(text: string): string[] {
   return text.split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
+}
+
+/**
+ * What `go test -json` reports. Only leaf tests count: Go reports a parent as passed when every
+ * subtest skipped. `silent` counts packages that ran without reporting any test, as when TestMain
+ * exits before running them.
+ */
+function endToEndRun(stdout: string): { passed: number; skipped: string[]; silent: number; output: string[] } {
+  const passedTests = new Set<string>();
+  const skippedTests = new Set<string>();
+  const named = new Set<string>();
+  const ranPackages = new Set<string>();
+  const testedPackages = new Set<string>();
+  const reasons = new Map<string, string>();
+  const text: string[] = [];
+  for (const line of lines(stdout)) {
+    let event: { Action?: string; Package?: string; Test?: string; Output?: string };
+    try {
+      event = JSON.parse(line) as typeof event;
+    } catch {
+      text.push(line);
+      continue;
+    }
+    if (typeof event.Output === "string") {
+      text.push(event.Output.replace(/\n$/u, ""));
+      const reason = /^\s+\S+\.go:\d+: (.*)$/u.exec(event.Output.replace(/\n$/u, ""));
+      if (event.Test !== undefined && reason?.[1] !== undefined) reasons.set(`${event.Package}\t${event.Test}`, reason[1]);
+    }
+    if (event.Test === undefined) {
+      if (event.Action === "pass" && event.Package !== undefined) ranPackages.add(event.Package);
+      continue;
+    }
+    const key = `${event.Package}\t${event.Test}`;
+    named.add(key);
+    testedPackages.add(event.Package ?? "");
+    if (event.Action === "pass") passedTests.add(key);
+    if (event.Action === "skip") skippedTests.add(key);
+  }
+  const leaf = (key: string) => ![...named].some((other) => other.startsWith(`${key}/`));
+  const skipped = [...skippedTests].filter(leaf).map((key) => {
+    const [pkg, test] = key.split("\t");
+    const reason = reasons.get(key);
+    return `${pkg} ${test}: skipped${reason === undefined ? "" : `: ${reason}`}`;
+  });
+  return {
+    passed: [...passedTests].filter(leaf).length,
+    skipped,
+    silent: [...ranPackages].filter((pkg) => !testedPackages.has(pkg)).length,
+    output: text.slice(-80),
+  };
 }
 
 function output(result: ProcessResult): string[] {

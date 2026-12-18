@@ -104,6 +104,8 @@ async function run(command: string, args: readonly string[], stdin = ""): Promis
     child.stderr.on("data", (chunk: Buffer) => { text += chunk.toString(); });
     child.on("error", fail);
     child.on("close", () => done(text));
+    // A command that never reads its input, such as git, may exit before the write: that is no failure.
+    child.stdin.on("error", () => undefined);
     child.stdin.end(stdin);
   });
 }
@@ -113,7 +115,6 @@ const hook = (name: string, input: object) => railguard(["hook", name, "--harnes
 const commit = (message: string) => run("git", ["-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", message]);
 
 beforeAll(async () => {
-  await execute(process.execPath, ["esbuild.config.mjs"], { cwd: resolve(".") });
   const repository = await createTempRepository({ "go.mod": "module example.com/orders\n\ngo 1.24\n", "main.go": "package main\n\nfunc main() {}\n" });
   root = repository.root;
   cleanup = repository.cleanup;

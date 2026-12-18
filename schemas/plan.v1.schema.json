@@ -94,6 +94,7 @@
       "required": ["ref", "inputs"],
       "properties": {
         "ref": { "$ref": "#/$defs/componentRef" },
+        "disabled": { "const": true },
         "inputs": {
           "type": "object",
           "propertyNames": {

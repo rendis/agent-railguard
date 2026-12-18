@@ -122,6 +122,8 @@ export interface VerificationDependencies {
   readonly pullRequests?: PullRequestReader;
   /** Checks out the commit an earlier approval was given on, to compare its findings with the head's. */
   readonly revisions?: RevisionCheckouts;
+  /** How many checks of a `changed` run may run at once; 1 by default. */
+  readonly concurrency?: number;
 }
 
 /**
@@ -201,7 +203,10 @@ export class VerificationService {
       selectedInputs.set(guard, { ...selectedInputs.get(guard), go_complexity_ranges: [] });
     }
 
-    const results: CheckResult[] = [];
+    // Each check judges the same change on its own, so checks run concurrently; the report keeps
+    // their catalog order, whatever order they finish in.
+    const slots: (CheckResult | undefined)[] = [];
+    const jobs: (() => Promise<void>)[] = [];
     // How each result's check judges another checkout of the repository, for earlier approvals.
     const reruns = new Map<CheckResult, (root: string) => Promise<CheckOutcome>>();
     for (const profile of profiles()) {
@@ -227,11 +232,11 @@ export class VerificationService {
               details: [],
             });
             const result = Object.freeze({ profile: profile.ref, check: check.id, kind: check.kind, unit, outcome });
-            results.push(result);
+            slots.push(result);
             progress({ type: "completed", result });
             continue;
           }
-          progress({ type: "started", profile: profile.ref, check: check.id, unit });
+          const slot = slots.push(undefined) - 1;
           const checkRequest = (repositoryRoot: string, judged: ChangeSet): CheckRequest => ({
             repositoryRoot,
             unitRoot: unit,
@@ -242,21 +247,26 @@ export class VerificationService {
             ...(request.commitMessage === undefined ? {} : { commitMessage: request.commitMessage }),
             ...(request.signal === undefined ? {} : { signal: request.signal }),
           });
-          const outcome = unitUnchanged(changes, unit)
-            ? Object.freeze({ status: "skipped" as const, summary: "No change in this project unit", details: [] })
-            : await this.#run(check.kind, checkRequest(scan.snapshot.realRoot, changes));
-          const result = Object.freeze({ profile: profile.ref, check: check.id, kind: check.kind, unit, outcome });
-          results.push(result);
-          reruns.set(result, async (root) => {
-            const judged = await this.#dependencies.changeSets.read(root, request.base);
-            return unitUnchanged(judged, unit)
-              ? { status: "passed", summary: "No change in this project unit", details: [], findings: [] }
-              : await this.#run(check.kind, checkRequest(root, judged));
+          jobs.push(async () => {
+            progress({ type: "started", profile: profile.ref, check: check.id, unit });
+            const outcome = unitUnchanged(changes, unit)
+              ? Object.freeze({ status: "skipped" as const, summary: "No change in this project unit", details: [] })
+              : await this.#run(check.kind, checkRequest(scan.snapshot.realRoot, changes));
+            const result = Object.freeze({ profile: profile.ref, check: check.id, kind: check.kind, unit, outcome });
+            slots[slot] = result;
+            reruns.set(result, async (root) => {
+              const judged = await this.#dependencies.changeSets.read(root, request.base);
+              return unitUnchanged(judged, unit)
+                ? { status: "passed", summary: "No change in this project unit", details: [], findings: [] }
+                : await this.#run(check.kind, checkRequest(root, judged));
+            });
+            progress({ type: "completed", result });
           });
-          progress({ type: "completed", result });
         }
       }
     }
+    await runConcurrently(jobs, this.#dependencies.concurrency ?? 1);
+    const results = slots.filter((result): result is CheckResult => result !== undefined);
     if (pullRequest === null) {
       return Object.freeze({
         stage: request.stage,
@@ -637,4 +647,17 @@ function noAcceptanceProfileDiagnostic(): Diagnostic {
     impact: "The pull request gate would pass without judging anything.",
     action: "Select verification-profile:change-guard or verification-profile:secret-guard, or remove the gate from CI.",
   });
+}
+
+/** Runs `jobs` with at most `limit` at once, starting them in order. */
+async function runConcurrently(jobs: readonly (() => Promise<void>)[], limit: number): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    while (next < jobs.length) {
+      const job = jobs[next]!;
+      next += 1;
+      await job();
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, jobs.length)) }, worker));
 }

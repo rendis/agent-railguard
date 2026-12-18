@@ -10,7 +10,7 @@ export default defineConfig({
   }],
   test: {
     environment: "node",
-    fileParallelism: false,
+    globalSetup: ["tests/global-setup.ts"],
     include: ["tests/**/*.test.ts"],
     testTimeout: 30_000,
     hookTimeout: 30_000,

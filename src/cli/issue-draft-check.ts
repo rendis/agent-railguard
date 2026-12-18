@@ -94,7 +94,7 @@ function publicIpv4Leak(address: string): boolean {
 }
 
 function mask(secret: string): string {
-  return `${secret.slice(0, 4)}…(${secret.length} caracteres)`;
+  return `${secret.slice(0, 4)}…(${secret.length} characters)`;
 }
 
 function escape(term: string): string {
