@@ -195,6 +195,38 @@ describe("VerificationService", () => {
     expect(provider.requests.map((request) => request.inputs.max_changed_lines)).toEqual([["400"], ["400"]]);
   });
 
+  it("runs a change's checks concurrently up to the limit and reports them in catalog order", async () => {
+    const changes: ChangeSet = { base: "a".repeat(40), baseRef: "main", files: new Map([["main.go", "all"]]), deleted: [], staged: false };
+    let running = 0;
+    let peak = 0;
+    const finished: string[] = [];
+    const base = recordingProvider(() => passed());
+    const provider: CheckProvider = {
+      ...base,
+      async run(kind) {
+        running += 1;
+        peak = Math.max(peak, running);
+        // Earlier checks take longer, so they finish after later ones.
+        await new Promise((done) => setTimeout(done, kind === "go-format" ? 40 : kind === "go-vet" ? 20 : 1));
+        running -= 1;
+        finished.push(kind);
+        return passed();
+      },
+    };
+    const serial = await serviceFor(provider, ["verification-profile:go-quality"], {}, ["."], changes);
+    const parallel = await serviceFor(provider, ["verification-profile:go-quality"], {}, ["."], changes, {}, null, 2);
+
+    await serial.service.run({ root: "/repo", stage: "check", changed: true });
+    expect(peak).toBe(1);
+    expect(finished).toEqual(["go-format", "go-vet", "go-test"]);
+
+    finished.length = 0;
+    const report = await parallel.service.run({ root: "/repo", stage: "check", changed: true });
+    expect(peak).toBe(2);
+    expect(finished).not.toEqual(["go-format", "go-vet", "go-test"]);
+    expect(report.results.map((result) => result.check)).toEqual(["format", "vet", "test"]);
+  });
+
   it("reports a changed-mode check kind without provider as unavailable", async () => {
     const changes: ChangeSet = { base: "a".repeat(40), baseRef: "main", files: new Map([["main.go", "all"]]), deleted: [], staged: false };
     const { service } = await serviceFor(
@@ -261,6 +293,7 @@ async function serviceFor(
   changes?: ChangeSet,
   script: ScriptFake = {},
   baseProject: string | null = null,
+  concurrency?: number,
 ): Promise<{ service: VerificationService; steps: string[] }> {
   const catalog = await loadCatalog();
   const projectUnits = units.map((root) => ({ id: root, root, languages: [languageId("go")] }));
@@ -301,6 +334,7 @@ async function serviceFor(
       show: async (_root, revision, path) => revision === changes?.base && path === ".railguard/project.yaml" ? baseProject : null,
     },
     providers: [provider],
+    ...(concurrency === undefined ? {} : { concurrency }),
     script: {
       async read() {
         return script.content === "missing" ? null : script.content === "stale" ? "#!/bin/sh\n" : current;

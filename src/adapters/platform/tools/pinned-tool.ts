@@ -96,11 +96,13 @@ export class PinnedToolInstaller implements ToolLocator {
         return { unavailable: `${label}: the executable in ${asset.archive} does not match its pinned SHA-256` };
       }
       await chmod(candidate, 0o755);
+      // Rename replaces the file in one step: removing it first would let a concurrent check that
+      // found it installed run a file that is gone.
       try {
-        await rm(path, { force: true });
         await rename(candidate, path);
       } catch (error) {
-        // Another run may have installed the same executable first.
+        // Another run may have installed the same executable first, or Windows may refuse to
+        // replace one that is running.
         if ((await fileDigest(path)) !== asset.executableSha256) throw error;
       }
     } finally {
