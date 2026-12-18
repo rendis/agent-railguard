@@ -35,6 +35,7 @@ export interface PublicDesiredState {
   readonly selections: readonly {
     readonly ref: ComponentRef;
     readonly inputs: Readonly<Record<string, readonly string[]>>;
+    readonly disabled?: true;
   }[];
 }
 
@@ -237,6 +238,7 @@ function publicDesiredState(desired: ReadyDesiredState): PublicDesiredState {
     selections: desired.state.selections.map((selection) => ({
       ref: selection.ref,
       inputs: selection.inputs,
+      ...(selection.disabled === true ? { disabled: true as const } : {}),
     })),
   };
 }

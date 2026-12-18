@@ -37,6 +37,13 @@ function denial(response: { readonly stdout: string }): string | null {
 }
 
 describe("action guard", () => {
+  it("allows a tool call whose input is valid JSON but not an object", async () => {
+    const { root } = await repository();
+    for (const input of ["null", "[]", "\"text\"", "7"]) {
+      expect(guardAction({ harness: "claude-code", root, input, protectedPaths: [] })).toMatchObject({ stdout: "", refused: null });
+    }
+  });
+
   it("refuses shell commands that skip hooks, accept findings or move the hooks", async () => {
     const { root } = await repository();
     const shell = (command: string) => denial(guard("claude-code", root, { tool_name: "Bash", tool_input: { command } }));

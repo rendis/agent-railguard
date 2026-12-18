@@ -234,4 +234,22 @@ describe("parseAddedLines", () => {
       ["dir/with space.txt", new Map([[1, "hello"]])],
     ]));
   });
+
+  it("reads lines that look like file headers inside a hunk as content", () => {
+    const diff = [
+      "diff --git a/counter.c b/counter.c",
+      "--- a/counter.c",
+      "+++ b/counter.c",
+      "@@ -3,2 +3,3 @@",
+      "--- old comment",
+      "-- decrement",
+      "+++ counter;",
+      "++ total;",
+      "+token = \"value\";",
+    ].join("\n");
+
+    expect(parseAddedLines(diff)).toEqual(new Map([
+      ["counter.c", new Map([[3, "++ counter;"], [4, "+ total;"], [5, "token = \"value\";"]])],
+    ]));
+  });
 });

@@ -91,7 +91,11 @@ export function goFullCheck(kind: string, request: FullCheckRequest): FullCheck 
         `packages=$(go list -e -f '{{.Dir}}' ${words(input("packages", ["./..."]))}) || exit 1`,
         '[ -n "$packages" ] || { echo "No package in the mutation scope"; exit 0; }',
         "survivors=0",
+        // `go list` prints one directory per line, and a directory may hold spaces or glob characters.
+        "set -f",
+        'IFS=$(printf "\\n_"); IFS=${IFS%_}',
         "for dir in $packages; do",
+        "  unset IFS",
         '  if [ "$dir" = "$PWD" ]; then package=.; else package="./${dir#"$PWD"/}"; fi',
         '  rm -f "$report"',
         "  set --",
@@ -107,6 +111,7 @@ export function goFullCheck(kind: string, request: FullCheckRequest): FullCheck 
         `  lived=$(grep -Eo '"status"[[:space:]]*:[[:space:]]*"(LIVED|NOT COVERED)"' "$report" | wc -l)`,
         "  survivors=$((survivors + lived))",
         "done",
+        "set +f",
         '[ "$survivors" -eq 0 ] || { echo "$survivors mutant(s) survived or were not covered" >&2; exit 1; }',
       );
     case "go-e2e": {

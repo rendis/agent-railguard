@@ -77,7 +77,9 @@ function testDeclarationsIn(path: string, content: string): readonly Declaration
   if (rule === undefined) return [];
   const syntax = syntaxOf(path);
   const code = syntax === undefined ? content : blankLiterals(content, syntax);
-  const matches = [...content.matchAll(rule.declaration)];
+  // Names are read from the content, where a test's name string survives; a match that starts
+  // inside a comment or a string is no declaration, or commenting a test out would hide its removal.
+  const matches = [...content.matchAll(rule.declaration)].filter((match) => inCode(code, content, match));
   return matches.map((match, index) => {
     const next = matches[index + 1]?.index ?? content.length;
     // Every declaration pattern but Python's and Gherkin's ends inside the test's opening bracket.
@@ -86,6 +88,15 @@ function testDeclarationsIn(path: string, content: string): readonly Declaration
     const end = Math.min(next, extent ?? next);
     return { name: match.slice(1).find((name) => name !== undefined) ?? "", start: match.index, end, body: content.slice(match.index, end) };
   });
+}
+
+/**
+ * Whether a match starts in live code: `blankLiterals` keeps code, while comments and strings turn
+ * into spaces. The first visible character decides, since a pattern may begin with indentation.
+ */
+function inCode(code: string, content: string, match: RegExpExecArray | RegExpMatchArray): boolean {
+  const index = (match.index ?? 0) + Math.max(0, match[0].search(/\S/u));
+  return code[index] === content[index];
 }
 
 type Syntax = "c" | "python";
@@ -219,7 +230,9 @@ function declarationsIn(path: string, content: string, rules: readonly Declarati
   const code = syntax === undefined ? content : blankLiterals(content, syntax);
   const starts = [
     ...rules.flatMap(({ pattern, value }) =>
-      [...content.matchAll(pattern)].map((match) => ({ name: match[1]!, start: match.index, value: value === true }))),
+      [...content.matchAll(pattern)]
+        .filter((match) => inCode(code, content, match))
+        .map((match) => ({ name: match[1]!, start: match.index, value: value === true }))),
     ...(path.endsWith(".go") ? goValueDeclarations(code) : []),
   ].sort((left, right) => left.start - right.start);
   let following = 0;

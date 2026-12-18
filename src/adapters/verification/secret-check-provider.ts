@@ -191,7 +191,10 @@ export class SecretCheckProvider implements CheckProvider {
       const commit = entry.slice(0, entry.indexOf("\n"));
       for (const [path, lines] of parseAddedLines(entry)) {
         if (path.split("/").some((segment) => segment === ".." || segment === "")) continue;
-        const text = Array.from({ length: Math.max(...lines.keys()) }, (_, index) => lines.get(index + 1) ?? "");
+        // A spread of every line number overflows the stack on a file with a very large addition.
+        let last = 0;
+        for (const line of lines.keys()) last = Math.max(last, line);
+        const text = Array.from({ length: last }, (_, index) => lines.get(index + 1) ?? "");
         await mkdir(dirname(join(history, commit, path)), { recursive: true });
         await writeFile(join(history, commit, path), `${text.join("\n")}\n`);
         paths.push(`${commit}/${path}`);

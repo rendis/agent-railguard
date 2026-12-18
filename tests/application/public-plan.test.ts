@@ -78,6 +78,38 @@ describe("public plan contract", () => {
     }
   });
 
+  it("keeps a component the project disables, so the exported plan replays to the same plan", async () => {
+    const repository = await goRepository();
+    const runtime = await createDefaultApplication({ catalogFile: resolve("railguard.yaml") });
+    cleanups.push(repository.cleanup, runtime.dispose);
+
+    const scan = await runtime.application.scan(repository.root);
+    if (scan.kind !== "ready") throw new Error("Expected a ready scan");
+    const preparation = await runtime.application.preparePlan(
+      scan,
+      [
+        { ref: componentRef("pack:go-service-foundation") },
+        { ref: componentRef("agent:go-reviewer"), disabled: true },
+      ],
+      [harnessTargetId("codex")],
+      "reconcile",
+    );
+    if (preparation.plan?.kind !== "ready" || preparation.resolution.kind !== "ready") {
+      throw new Error("Expected a ready plan");
+    }
+
+    const exported = exportPublicPlan({
+      catalog: scan.catalog,
+      resolution: preparation.resolution,
+      plan: preparation.plan,
+    });
+    expect(exported.desired_after?.selections).toContainEqual({ ref: "agent:go-reviewer", inputs: {}, disabled: true });
+
+    const replay = await rehydratePublicPlan(runtime.application, repository.root, decodePublicPlan(JSON.stringify(exported)));
+    expect(replay.kind).toBe("ready");
+    if (replay.kind === "ready") expect(replay.plan.id).toBe(preparation.plan.id);
+  });
+
   it("rejects unknown fields and stale repository evidence without producing a plan", async () => {
     expect(() =>
       decodePublicPlan({
