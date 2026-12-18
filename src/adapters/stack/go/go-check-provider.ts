@@ -198,9 +198,10 @@ class GoUnit {
         ...this.#input("overall_cover_packages", ["./cmd/...", "./internal/..."]),
       ])];
       const testPackages = this.#input("test_packages", ["./..."]);
+      const affected = await this.#affectedTestPackages(testPackages, [...changedSources.keys()], modulePath);
       const result = await this.#run("go", [
         "test", "-count=1", "-covermode=set", `-coverpkg=${coverPackages.join(",")}`,
-        `-coverprofile=${profilePath}`, ...testPackages,
+        `-coverprofile=${profilePath}`, ...affected,
       ], 30 * minute);
       let profile: string;
       try {
@@ -301,6 +302,35 @@ class GoUnit {
       if (namesTags(await readFile(join(this.#dir, file), "utf8").catch(() => ""), tags)) return true;
     }
     return false;
+  }
+
+  /**
+   * The packages among `patterns` whose tests can reach a changed file: the changed packages and
+   * those whose test binary links one. Only those can cover a changed line, so the rest need not
+   * run. Tagged suites keep every package, since their imports are invisible without the tag.
+   * When Go cannot list them, every package in `patterns` runs.
+   */
+  async #affectedTestPackages(patterns: readonly string[], changedFiles: readonly string[], modulePath: string): Promise<readonly string[]> {
+    const changed = new Set(changedFiles.map((file) => {
+      const dir = posix.dirname(file);
+      return dir === "." ? modulePath : `${modulePath}/${dir}`;
+    }));
+    const result = await this.#run(
+      "go",
+      ["list", "-e", "-test", "-f", "{{.ImportPath}}\t{{join .Deps \",\"}}", ...patterns],
+      5 * minute,
+    );
+    if (result.exitCode !== 0) return patterns;
+    const affected = new Set<string>();
+    for (const line of lines(result.stdout)) {
+      const [importPath = "", deps = ""] = line.split("\t");
+      // `-test` lists each package, its test variants (`p [p.test]`) and its test binary (`p.test`).
+      if (changed.has(importPath)) affected.add(importPath);
+      if (!importPath.endsWith(".test") || importPath.includes(" ")) continue;
+      const linked = deps.split(",").map((dep) => dep.replace(/ \[.*$/u, ""));
+      if (linked.some((dep) => changed.has(dep))) affected.add(importPath.slice(0, -".test".length));
+    }
+    return affected.size === 0 ? patterns : [...affected].sort();
   }
 
   /** Packages among `patterns` with a test file whose `//go:build` line names one of `tags`. */
