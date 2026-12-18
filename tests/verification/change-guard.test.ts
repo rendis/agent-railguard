@@ -85,6 +85,17 @@ describe("change guard rules", () => {
     expect(testNames("orders.go", go)).toEqual([]);
   });
 
+  it("reads a test or symbol left in a comment or a string as removed, not declared", () => {
+    expect(testNames("a.test.ts", "// it('adds', () => {})\n/* test('refunds', f) */\nconst doc = \"it('taxes', f)\"\nit('keeps', f)"))
+      .toEqual(["keeps"]);
+    expect(testNames("orders_test.go", "/*\nfunc TestTotal(t *testing.T) {}\n*/\nfunc TestRefund(t *testing.T) {}")).toEqual(["TestRefund"]);
+    expect(testNames("OrdersTest.java", "// @Test void total() {}\n@Test\nvoid refund() {}")).toEqual(["refund"]);
+    expect(testNames("test_orders.py", "class TestOrders:\n    \"\"\"\n    def test_total(self):\n    \"\"\"\n    def test_refund(self):\n        pass")).toEqual(["test_refund"]);
+    expect(declaredSymbols("src/orders.ts", "// export function total() {}\nexport function refund() {}\n")).toEqual(["refund"]);
+    expect(testChanges([{ path: "a.test.ts", before: "it('adds', f)\nit('keeps', f)", after: "// it('adds', f)\nit('keeps', f)" }]).removed)
+      .toEqual(["a.test.ts: test adds removed"]);
+  });
+
   it("reports tests the change removes but not tests it moves between changed files", () => {
     expect(testChanges([
       { path: "a_test.go", before: "func TestA(t *testing.T) {}\nfunc TestB(t *testing.T) {}", after: "func TestA(t *testing.T) {}" },

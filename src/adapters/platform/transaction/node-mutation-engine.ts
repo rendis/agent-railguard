@@ -451,15 +451,16 @@ async function replaceFile(path: string, bytes: Uint8Array, mode: number): Promi
     mode,
   );
   try {
-    await handle.writeFile(bytes);
-    await handle.chmod(mode);
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-  try {
+    try {
+      await handle.writeFile(bytes);
+      await handle.chmod(mode);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
     await rename(stage, path);
   } catch (error) {
+    // A failed write leaves no stage behind, just as a failed rename does not.
     await unlink(stage).catch(() => undefined);
     throw error;
   }

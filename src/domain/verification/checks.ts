@@ -223,18 +223,34 @@ export function parseAddedLines(diff: string): ReadonlyMap<string, ReadonlyMap<n
   const files = new Map<string, Map<number, string>>();
   let current: Map<number, string> | null = null;
   let next = 0;
+  // Lines still owed to the current hunk: inside it, an added line such as `++ x` reads `+++ x`
+  // and a removed `-- x` reads `--- x`, so only the hunk's counts tell content from a header.
+  let oldLeft = 0;
+  let newLeft = 0;
   for (const line of diff.split("\n")) {
-    if (line.startsWith("diff --git ")) {
+    if (oldLeft > 0 || newLeft > 0) {
+      if (line.startsWith("+")) {
+        current?.set(next, line.slice(1));
+        next += 1;
+        newLeft -= 1;
+      } else if (line.startsWith("-")) {
+        oldLeft -= 1;
+      } else if (line.startsWith(" ")) {
+        next += 1;
+        oldLeft -= 1;
+        newLeft -= 1;
+      }
+    } else if (line.startsWith("diff --git ")) {
       current = null;
     } else if (line.startsWith("+++ ")) {
       const path = diffPath(line.slice(4));
       current = path === null ? null : files.get(path) ?? new Map<number, string>();
       if (path !== null && current !== null) files.set(path, current);
     } else if (line.startsWith("@@ ")) {
-      next = Number(/^@@ -\d+(?:,\d+)? \+(\d+)/.exec(line)?.[1] ?? 0);
-    } else if (line.startsWith("+") && current !== null && next > 0) {
-      current.set(next, line.slice(1));
-      next += 1;
+      const hunk = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+      next = Number(hunk?.[2] ?? 0);
+      oldLeft = hunk === null ? 0 : Number(hunk[1] ?? 1);
+      newLeft = hunk === null ? 0 : Number(hunk[3] ?? 1);
     }
   }
   return files;

@@ -1,4 +1,5 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { ProcessRunner } from "../../domain/verification/checks.js";
 import type { UnverifiedChange, UnverifiedChanges } from "../../domain/verification/unverified-change.js";
@@ -25,7 +26,14 @@ export class UnverifiedChangeStore implements UnverifiedChanges {
     const path = await this.#path(root);
     if (path === null) return;
     await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, `${JSON.stringify(change, null, 2)}\n`);
+    // Written beside the record and renamed over it, so a concurrent read never sees half a file.
+    const temporary = `${path}.${randomUUID()}`;
+    try {
+      await writeFile(temporary, `${JSON.stringify(change, null, 2)}\n`);
+      await rename(temporary, path);
+    } finally {
+      await rm(temporary, { force: true });
+    }
   }
 
   public async clear(root: string): Promise<void> {

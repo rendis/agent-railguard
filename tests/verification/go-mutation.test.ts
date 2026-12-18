@@ -165,6 +165,35 @@ describe("go-mutation build cache", () => {
   });
 });
 
+describe("go-mutation in a repository whose path holds a space", () => {
+  it("mutates each package by its whole directory in the verify script", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "railguard mutation-")));
+    cleanups.push(() => rm(root, { recursive: true, force: true }));
+    const bin = join(root, ".bin");
+    const unleashed = join(root, ".unleashed");
+    await mkdir(join(root, "internal/port"), { recursive: true });
+    await mkdir(bin);
+    await writeFile(join(root, "go.mod"), "module example.com/svc\n\ngo 1.26\n");
+    await writeFile(join(bin, "go"), [
+      "#!/bin/sh",
+      'case "$*" in',
+      '  "list -e -f {{.Dir}} "*) echo "$PWD/internal/port" ;;',
+      `  *" unleash "*) for last; do :; done; echo "$last" >> ${JSON.stringify(unleashed)} ;;`,
+      "esac",
+      "exit 0",
+      "",
+    ].join("\n"));
+    await chmod(join(bin, "go"), 0o755);
+
+    const result = await runFullCheck(root, new GoCheckProvider(new NodeProcessRunner()), "go-mutation", {}, {
+      PATH: `${bin}:${process.env.PATH ?? ""}`,
+    });
+
+    expect(result).toMatchObject({ code: 0 });
+    expect((await readFile(unleashed, "utf8")).trim().split("\n")).toEqual(["./internal/port"]);
+  });
+});
+
 /**
  * Two packages whose `go` stands in for the toolchain: `go test -c` leaves a dependency build in
  * GOCACHE, and gremlins records what it finds there before it leaves a mutant build of its own.
