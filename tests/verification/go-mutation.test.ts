@@ -181,7 +181,7 @@ describe("go-mutation build cache", () => {
     const { root, environment, changes, caches } = await reportingModule();
     const lock = join(cacheHome, "railguard", "go-mutation.lock");
     await mkdir(lock, { recursive: true });
-    await writeFile(join(lock, "pid"), `${process.pid}\n`);
+    await writeFile(join(lock, "owner"), `${process.pid} another-run`);
     const previous = process.env.PATH;
     process.env.PATH = environment.PATH;
     try {
@@ -195,11 +195,31 @@ describe("go-mutation build cache", () => {
     expect(existsSync(lock)).toBe(true);
   });
 
+  it("leaves the cache alone once another run has taken its lock", async () => {
+    const { root, environment, changes } = await reportingModule();
+    // While gremlins runs, another run takes the lock over.
+    const go = join(root, ".bin", "go");
+    await writeFile(go, (await readFile(go, "utf8")).replace(
+      ': > "$GOCACHE/mutant"',
+      ': > "$GOCACHE/mutant" && printf "%s" "4242 another-run" > "$GOCACHE.lock/owner"',
+    ));
+    const previous = process.env.PATH;
+    process.env.PATH = environment.PATH;
+    try {
+      await new GoCheckProvider(new NodeProcessRunner()).run("go-mutation", { repositoryRoot: root, unitRoot: ".", params: {}, inputs: {}, changes });
+    } finally {
+      process.env.PATH = previous;
+    }
+    const kept = join(cacheHome, "railguard", "go-mutation");
+    expect(existsSync(join(kept, "mutant"))).toBe(true);
+    expect(await readFile(join(`${kept}.lock`, "owner"), "utf8")).toBe("4242 another-run");
+  });
+
   it("takes over a lock whose run is gone", async () => {
     const { root, environment, changes, caches } = await reportingModule();
     const lock = join(cacheHome, "railguard", "go-mutation.lock");
     await mkdir(lock, { recursive: true });
-    await writeFile(join(lock, "pid"), "2147483646\n");
+    await writeFile(join(lock, "owner"), "2147483646 a-run-that-is-gone");
     const previous = process.env.PATH;
     process.env.PATH = environment.PATH;
     try {

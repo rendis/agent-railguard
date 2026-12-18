@@ -1,5 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import {
@@ -387,7 +388,9 @@ class GoUnit {
           60 * minute,
           cache,
         );
-        await removeAddedFiles(cache.GOCACHE, kept);
+        // A run that lost the cache to another leaves its builds for Go to trim: removing what is
+        // new would remove what the other run is building.
+        if (await mutationCache.owns()) await removeAddedFiles(cache.GOCACHE, kept);
         if (result.exitCode !== 0) return failed(`Gremlins failed for ${packagePattern(dir)}`, output(result));
         let parsed: GremlinsReport;
         try {
@@ -702,36 +705,63 @@ class GoUnit {
  * days. One run holds it at a time, since a run removes what is new; a run that finds it held
  * builds in a cache of its own under `scratch`, removed with it.
  */
-async function claimMutationCache(scratch: string): Promise<{ readonly dir: string; release(): Promise<void> }> {
+async function claimMutationCache(
+  scratch: string,
+): Promise<{ readonly dir: string; owns(): Promise<boolean>; release(): Promise<void> }> {
   const dir = join(railguardCacheRoot(process.env), "go-mutation");
   const lock = `${dir}.lock`;
-  const own = { dir: join(scratch, "go-build"), release: async () => undefined };
+  const own = { dir: join(scratch, "go-build"), owns: async () => true, release: async () => undefined };
+  let token: string | null;
   try {
     await mkdir(dirname(dir), { recursive: true });
-    if (!(await takeLock(lock))) return own;
+    token = await takeLock(lock);
   } catch {
     return own;
   }
-  return { dir, release: async () => await rm(lock, { recursive: true, force: true }) };
+  if (token === null) return own;
+  const owns = async () => (await readFile(join(lock, "owner"), "utf8").catch(() => "")) === token;
+  return {
+    dir,
+    owns,
+    release: async () => {
+      if (await owns()) await rm(lock, { recursive: true, force: true });
+    },
+  };
 }
 
-/** Takes a lock directory, or one whose owner process is gone. */
-async function takeLock(lock: string): Promise<boolean> {
+/**
+ * Takes a lock directory, or one whose owner process is gone, and returns the token it wrote in
+ * it. A run takes over a dead run's lock by moving it aside first: if what it moved is not the
+ * lock it judged dead, another run took it in between, and it goes back where it was.
+ */
+async function takeLock(lock: string): Promise<string | null> {
+  const token = `${process.pid} ${randomUUID()}`;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
       await mkdir(lock);
-      await writeFile(join(lock, "pid"), `${process.pid}\n`);
-      return true;
+      await writeFile(join(lock, "owner"), token);
+      return token;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
-    const owner = Number((await readFile(join(lock, "pid"), "utf8").catch(() => "")).trim());
-    if (Number.isInteger(owner) && owner > 0 && isAlive(owner)) return false;
-    // No owner yet may mean another run is between its mkdir and its pid write.
-    if (owner === 0 && Date.now() - (await stat(lock)).mtimeMs < minute) return false;
-    await rm(lock, { recursive: true, force: true });
+    const content = await readFile(join(lock, "owner"), "utf8").catch(() => "");
+    const owner = Number.parseInt(content, 10);
+    if (Number.isInteger(owner) && owner > 0 && isAlive(owner)) return null;
+    // No owner yet may mean another run is between its mkdir and its owner write.
+    if (content === "" && Date.now() - (await stat(lock)).mtimeMs < minute) return null;
+    const aside = `${lock}.${randomUUID()}`;
+    try {
+      await rename(lock, aside);
+    } catch {
+      continue;
+    }
+    if ((await readFile(join(aside, "owner"), "utf8").catch(() => "")) !== content) {
+      await rename(aside, lock).catch(() => undefined);
+      return null;
+    }
+    await rm(aside, { recursive: true, force: true });
   }
-  return false;
+  return null;
 }
 
 function isAlive(pid: number): boolean {
