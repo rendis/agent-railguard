@@ -119,7 +119,22 @@ export function goFullCheck(kind: string, request: FullCheckRequest): FullCheck 
         "fi",
         'TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE="${TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE:-/var/run/docker.sock}"',
         "export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE",
-        `go test -count=1 -tags=e2e -timeout=5m ${words(packages)} || exit 1`,
+        // Go reports a package whose tests all skipped, or one without tests, as passing: at least
+        // one end-to-end test must pass.
+        "run=$(mktemp) || exit 4",
+        `go test -v -count=1 -tags=e2e -timeout=5m ${words(packages)} >"$run" 2>&1`,
+        "status=$?",
+        'cat "$run"',
+        'if [ "$status" -ne 0 ]; then rm -f "$run"; exit 1; fi',
+        "if grep -q -- '--- PASS: ' \"$run\"; then rm -f \"$run\"; exit 0; fi",
+        "if grep -q -- '--- SKIP: ' \"$run\"; then",
+        "  rm -f \"$run\"",
+        `  echo "railguard: every end-to-end test was skipped" >&2`,
+        "  exit 4",
+        "fi",
+        'rm -f "$run"',
+        `echo "railguard: no end-to-end test ran; add the suite or set packages to disabled" >&2`,
+        "exit 1",
       );
     }
     case "go-imports":

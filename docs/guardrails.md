@@ -24,7 +24,7 @@ Each check looks only at what the change touched:
 | Coverage | changed lines with statements: 100% in core, 80% in the rest; files with Go's generated-code marker (`// Code generated … DO NOT EDIT.`) are skipped and listed; when untagged tests leave a changed line uncovered or a changed file names one of `build_tags`, the suites behind it run too and count, and one that fails or cannot start is a warning and counts nothing |
 | Mutation | mutants over changed lines: all must die; a NOT COVERED one in a `case` header whose clause body ran is listed as an engine limitation ([D-037](decisions.md#d-037--a-profile-chooses-its-git-hooks-a-case-header-is-the-engines-limitation)); mutants build in a Go cache of their own, purged after each package and removed at the end, so they never grow the shared `GOCACHE` |
 | `go mod verify`, govulncheck | only if `go.mod` or `go.sum` change |
-| E2E | if the module changed |
+| E2E | if the module changed; at least one end-to-end test must pass: when every test skips (a missing database or Docker, say) the check is unavailable, and when none exists it fails |
 
 This way a repository with prior debt (broken tests, unformatted code, architecture
 violations) does not block someone working well on their own part.
