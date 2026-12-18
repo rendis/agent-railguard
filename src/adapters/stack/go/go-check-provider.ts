@@ -15,9 +15,16 @@ import {
   type ProcessResult,
   type ProcessRunner,
 } from "../../../domain/verification/checks.js";
+import {
+  belowThreshold,
+  changedLineCoverage,
+  coveragePercent,
+  lineRanges,
+} from "../../../domain/verification/coverage.js";
+import { endToEndOutcome, type TestCase, type TestRun } from "../../../domain/verification/test-run.js";
 import { railguardCacheRoot } from "../../platform/tools/pinned-tool.js";
 import caseHeadersSource from "./case-headers.go";
-import { changedLineCoverage, isGeneratedGoSource, lineRanges, parseCoverProfile } from "./go-coverage.js";
+import { coverProfileLines, isGeneratedGoSource, parseCoverProfile } from "./go-coverage.js";
 import { deadcodeModule, goFullCheck, gremlinsOverrides, noCore, noProgram } from "./go-full-checks.js";
 
 const minute = 60_000;
@@ -239,15 +246,16 @@ class GoUnit {
         .filter((file) => !inCoverPackages(file))
         .map((file) => `${unitPath(file)}: not measured, outside core_cover_packages and overall_cover_packages`);
       const changedMin = numberParam(this.#request.params.changed_min, 80);
-      const core = changedLineCoverage(blocks, changedSources, isCore);
-      const other = changedLineCoverage(blocks, changedSources, (file) => !isCore(file));
+      const lines = coverProfileLines(blocks);
+      const core = changedLineCoverage(lines, changedSources, isCore);
+      const other = changedLineCoverage(lines, changedSources, (file) => !isCore(file));
       const problems = [
         ...belowThreshold("changed core lines", core, coreMin),
         ...belowThreshold("changed lines", other, changedMin),
       ];
       const uncovered = [...core.uncovered, ...other.uncovered]
         .map(([file, missing]) => `${unitPath(file)}: uncovered lines ${lineRanges(missing)}`);
-      const summary = `Changed-line coverage: core ${percent(core)}, other ${percent(other)}` +
+      const summary = `Changed-line coverage: core ${coveragePercent(core)}, other ${coveragePercent(other)}` +
         (outside.length === 0 ? "" : `; ${outside.length} changed file(s) not measured`) +
         (generated.size === 0 ? "" : `; ${generated.size} generated file(s) skipped`);
       const ran = tagged.ran.length === 0 ? "" : `; with ${tagged.ran.map((tags) => `-tags=${tags}`).join(", ")}`;
@@ -277,7 +285,7 @@ class GoUnit {
   ): Promise<{ profile: string; ran: string[]; warnings: string[]; failures: string[] }> {
     const outcome = { profile, ran: [] as string[], warnings: [] as string[], failures: [] as string[] };
     for (const tags of this.#input("build_tags", []).filter((value) => value !== "none")) {
-      const all = changedLineCoverage(parseCoverProfile(outcome.profile, modulePath), changed, () => true);
+      const all = changedLineCoverage(coverProfileLines(parseCoverProfile(outcome.profile, modulePath)), changed, () => true);
       if (all.covered === all.total && !(await this.#changedFilesNameTags([...changed.keys()], tags.split(",")))) continue;
       const packages = await this.#packagesWithTaggedTests(testPackages, tags);
       if (packages.length === 0) continue;
@@ -521,29 +529,16 @@ class GoUnit {
     if (this.#changed.size === 0) return skipped("Module unchanged");
     const result = await this.#run("go", ["test", "-json", "-count=1", "-tags=e2e", "-timeout=5m", ...packages], 10 * minute);
     const run = endToEndRun(result.stdout);
-    if (result.exitCode !== 0) {
-      return failed("End-to-end suites failed", run.output.length > 0 ? run.output : output(result));
-    }
-    const where = describePackages(packages);
-    // Go reports a package whose tests all skipped, or one without tests, as passing.
-    if (run.passed === 0 && run.skipped.length === 0 && run.silent > 0) {
-      return unavailable(`No end-to-end test ran in ${where}`, [
-        "The suite started and ran no test: its TestMain may have skipped it, for example for a missing environment.",
-      ]);
-    }
-    if (run.passed === 0 && run.skipped.length === 0) {
-      return failed(`No end-to-end test ran in ${where}`, [
-        "No test file in these packages builds with the e2e tag. Add the suite, or set packages to disabled.",
-      ]);
-    }
-    if (run.passed === 0) {
-      return unavailable(`Every end-to-end test in ${where} was skipped`, run.skipped);
-    }
-    return passed(
-      `End-to-end suites passed for ${where}: ${run.passed} test(s)` +
-        (run.skipped.length === 0 ? "" : `, ${run.skipped.length} skipped`),
-      run.skipped,
-    );
+    return endToEndOutcome({
+      succeeded: result.exitCode === 0,
+      run,
+      where: describePackages(packages),
+      hints: {
+        noTest: "No test file in these packages builds with the e2e tag. Add the suite, or set packages to disabled.",
+        silent: "The suite started and ran no test: its TestMain may have skipped it, for example for a missing environment.",
+      },
+      output: run.output.length > 0 ? run.output : output(result),
+    });
   }
 
   /**
@@ -961,18 +956,6 @@ function describePackages(packages: readonly string[]): string {
   return packages.length <= 3 ? packages.join(" ") : `${packages.length} packages`;
 }
 
-function belowThreshold(label: string, tally: { covered: number; total: number }, minimum: number): string[] {
-  if (tally.total === 0) return [];
-  return tally.covered * 100 < tally.total * minimum
-    ? [`${label}: ${percent(tally)} is below the required ${minimum}%`]
-    : [];
-}
-
-function percent(tally: { covered: number; total: number }): string {
-  if (tally.total === 0) return "n/a";
-  return `${((tally.covered * 100) / tally.total).toFixed(1)}% (${tally.covered}/${tally.total})`;
-}
-
 function numberParam(value: string | number | boolean | undefined, fallback: number): number {
   return typeof value === "number" ? value : fallback;
 }
@@ -989,10 +972,10 @@ function lines(text: string): string[] {
 
 /**
  * What `go test -json` reports. Only leaf tests count: Go reports a parent as passed when every
- * subtest skipped. `silent` counts packages that ran without reporting any test, as when TestMain
- * exits before running them.
+ * subtest skipped, and a package whose tests all skipped as passing. `silentSuites` counts packages
+ * that ran without reporting any test, as when TestMain exits before running them.
  */
-function endToEndRun(stdout: string): { passed: number; skipped: string[]; silent: number; output: string[] } {
+function endToEndRun(stdout: string): TestRun & { output: string[] } {
   const passedTests = new Set<string>();
   const skippedTests = new Set<string>();
   const named = new Set<string>();
@@ -1024,15 +1007,17 @@ function endToEndRun(stdout: string): { passed: number; skipped: string[]; silen
     if (event.Action === "skip") skippedTests.add(key);
   }
   const leaf = (key: string) => ![...named].some((other) => other.startsWith(`${key}/`));
-  const skipped = [...skippedTests].filter(leaf).map((key) => {
-    const [pkg, test] = key.split("\t");
-    const reason = reasons.get(key);
-    return `${pkg} ${test}: skipped${reason === undefined ? "" : `: ${reason}`}`;
-  });
+  const cases: TestCase[] = [];
+  for (const [status, keys] of [["passed", passedTests], ["skipped", skippedTests]] as const) {
+    for (const key of [...keys].filter(leaf)) {
+      const [pkg, test] = key.split("\t");
+      const reason = status === "skipped" ? reasons.get(key) : undefined;
+      cases.push({ id: `${pkg} ${test}`, status, ...(reason === undefined ? {} : { reason }) });
+    }
+  }
   return {
-    passed: [...passedTests].filter(leaf).length,
-    skipped,
-    silent: [...ranPackages].filter((pkg) => !testedPackages.has(pkg)).length,
+    cases,
+    silentSuites: [...ranPackages].filter((pkg) => !testedPackages.has(pkg)).length,
     output: text.slice(-80),
   };
 }

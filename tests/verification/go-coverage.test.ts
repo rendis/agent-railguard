@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  changedLineCoverage,
-  isGeneratedGoSource,
-  lineRanges,
-  parseCoverProfile,
-} from "../../src/adapters/stack/go/go-coverage.js";
+import { coverProfileLines, isGeneratedGoSource, parseCoverProfile } from "../../src/adapters/stack/go/go-coverage.js";
+import { changedLineCoverage, lineRanges } from "../../src/domain/verification/coverage.js";
 import { matchesPackagePattern } from "../../src/adapters/stack/go/go-check-provider.js";
 import type { ChangedLines } from "../../src/domain/verification/checks.js";
 
@@ -28,14 +24,14 @@ describe("Go coverage", () => {
   });
 
   it("measures only changed lines that hold statements and lists the uncovered ones", () => {
-    const blocks = parseCoverProfile(profile, "example.com/svc");
+    const lines = coverProfileLines(parseCoverProfile(profile, "example.com/svc"));
     const changed = new Map<string, ChangedLines>([
       ["internal/core/order.go", new Set([4, 8, 12, 13, 40])],
       ["cmd/main.go", "all"],
     ]);
 
-    const core = changedLineCoverage(blocks, changed, (file) => file.startsWith("internal/core/"));
-    const other = changedLineCoverage(blocks, changed, (file) => !file.startsWith("internal/core/"));
+    const core = changedLineCoverage(lines, changed, (file) => file.startsWith("internal/core/"));
+    const other = changedLineCoverage(lines, changed, (file) => !file.startsWith("internal/core/"));
 
     expect(core).toMatchObject({ covered: 2, total: 4 });
     expect([...core.uncovered]).toEqual([["internal/core/order.go", [12, 13]]]);
