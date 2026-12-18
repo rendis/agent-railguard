@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NodeProcessRunner } from "../../src/adapters/platform/process/node-process-runner.js";
 import { GoCheckProvider } from "../../src/adapters/stack/go/go-check-provider.js";
 import type { ChangeSet } from "../../src/domain/verification/checks.js";
@@ -10,7 +10,17 @@ import { runFullCheck } from "../helpers/full-check.js";
 
 const cleanups: (() => Promise<void>)[] = [];
 
+/** Railguard's cache root for the test: the mutation cache lives there, never in the user's. */
+let cacheHome = "";
+
+beforeEach(async () => {
+  cacheHome = await realpath(await mkdtemp(join(tmpdir(), "railguard-cache-")));
+  cleanups.push(() => rm(cacheHome, { recursive: true, force: true }));
+  vi.stubEnv("XDG_CACHE_HOME", cacheHome);
+});
+
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()));
 });
 
@@ -154,14 +164,71 @@ describe("go-mutation build cache", () => {
         else process.env[name] = value;
       }
     }
-    const used = await caches();
-    expect(used).toHaveLength(2);
-    for (const cache of used) {
-      expect(cache).not.toBe("");
-      expect(cache).not.toBe(shared);
-      expect(existsSync(cache)).toBe(false);
-    }
+    const [script, change] = await caches();
+    expect(script).not.toBe("");
+    expect(script).not.toBe(shared);
+    expect(existsSync(script!)).toBe(false);
+    // A change judges its mutants in Railguard's own cache, which keeps what the tests built.
+    const kept = join(cacheHome, "railguard", "go-mutation");
+    expect(change).toBe(kept);
+    expect(existsSync(kept)).toBe(true);
+    expect(existsSync(join(kept, "mutant"))).toBe(false);
+    expect(existsSync(`${kept}.lock`)).toBe(false);
     expect(existsSync(join(shared, "mutant"))).toBe(false);
+  });
+
+  it("builds in a cache of its own while another live run holds Railguard's", async () => {
+    const { root, environment, changes, caches } = await reportingModule();
+    const lock = join(cacheHome, "railguard", "go-mutation.lock");
+    await mkdir(lock, { recursive: true });
+    await writeFile(join(lock, "owner"), `${process.pid} another-run`);
+    const previous = process.env.PATH;
+    process.env.PATH = environment.PATH;
+    try {
+      await new GoCheckProvider(new NodeProcessRunner()).run("go-mutation", { repositoryRoot: root, unitRoot: ".", params: {}, inputs: {}, changes });
+    } finally {
+      process.env.PATH = previous;
+    }
+    const [used] = await caches();
+    expect(used).not.toBe(join(cacheHome, "railguard", "go-mutation"));
+    expect(existsSync(used!)).toBe(false);
+    expect(existsSync(lock)).toBe(true);
+  });
+
+  it("leaves the cache alone once another run has taken its lock", async () => {
+    const { root, environment, changes } = await reportingModule();
+    // While gremlins runs, another run takes the lock over.
+    const go = join(root, ".bin", "go");
+    await writeFile(go, (await readFile(go, "utf8")).replace(
+      ': > "$GOCACHE/mutant"',
+      ': > "$GOCACHE/mutant" && printf "%s" "4242 another-run" > "$GOCACHE.lock/owner"',
+    ));
+    const previous = process.env.PATH;
+    process.env.PATH = environment.PATH;
+    try {
+      await new GoCheckProvider(new NodeProcessRunner()).run("go-mutation", { repositoryRoot: root, unitRoot: ".", params: {}, inputs: {}, changes });
+    } finally {
+      process.env.PATH = previous;
+    }
+    const kept = join(cacheHome, "railguard", "go-mutation");
+    expect(existsSync(join(kept, "mutant"))).toBe(true);
+    expect(await readFile(join(`${kept}.lock`, "owner"), "utf8")).toBe("4242 another-run");
+  });
+
+  it("takes over a lock whose run is gone", async () => {
+    const { root, environment, changes, caches } = await reportingModule();
+    const lock = join(cacheHome, "railguard", "go-mutation.lock");
+    await mkdir(lock, { recursive: true });
+    await writeFile(join(lock, "owner"), "2147483646 a-run-that-is-gone");
+    const previous = process.env.PATH;
+    process.env.PATH = environment.PATH;
+    try {
+      await new GoCheckProvider(new NodeProcessRunner()).run("go-mutation", { repositoryRoot: root, unitRoot: ".", params: {}, inputs: {}, changes });
+    } finally {
+      process.env.PATH = previous;
+    }
+    expect(await caches()).toEqual([join(cacheHome, "railguard", "go-mutation")]);
+    expect(existsSync(lock)).toBe(false);
   });
 });
 
