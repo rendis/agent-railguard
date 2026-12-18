@@ -258,7 +258,7 @@ catalog:
     go-e2e:
       version: 0.2.0
       description: Run the repository's Go end-to-end acceptance packages during verification.
-      details: Run the selected packages with the e2e build tag and a five-minute bound whenever the module changed. At least one end-to-end test must pass; Go reports packages whose tests all skipped, or that hold none, as passing, so a run where every test skipped is unavailable and one where no test ran fails. Skipped tests are listed with their reason. Acceptance suites that use containers own that prerequisite.
+      details: Run the selected packages with the e2e build tag and a five-minute bound whenever the module changed. At least one end-to-end test must pass, counting only leaf tests since Go reports a parent as passed when every subtest skipped; Go also reports packages whose tests all skipped, or that hold none, as passing. A run where every test skipped, or whose TestMain skipped the suite, is unavailable, and one where no test exists fails. Skipped tests are listed with their reason. Acceptance suites that use containers own that prerequisite.
       applies:
         languages: [go]
       executables: [go]

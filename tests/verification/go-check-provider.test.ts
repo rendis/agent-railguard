@@ -347,6 +347,15 @@ describe.skipIf(!hasGo)("end-to-end suites against a real module", () => {
       "b/b.go": "package b\n",
       "b/b_test.go": "//go:build e2e\n\npackage b\n\nimport \"testing\"\n\nfunc TestNeedsDatabase(t *testing.T) { t.Skip(\"no database\") }\n",
       "c/c.go": "package c\n",
+      // Go reports the parent as passed when every subtest skips.
+      "d/d.go": "package d\n",
+      "d/d_test.go": "//go:build e2e\n\npackage d\n\nimport \"testing\"\n\nfunc TestTable(t *testing.T) {\n\tt.Run(\"one\", func(t *testing.T) { t.Skip(\"no database\") })\n}\n",
+      // A suite whose TestMain skips it for a missing environment.
+      "e/e.go": "package e\n",
+      "e/e_test.go": "//go:build e2e\n\npackage e\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestMain(m *testing.M) { os.Exit(0) }\n\nfunc TestFlow(t *testing.T) {}\n",
+      // A skipped test whose log looks like a pass.
+      "f/f.go": "package f\n",
+      "f/f_test.go": "//go:build e2e\n\npackage f\n\nimport \"testing\"\n\nfunc TestLogs(t *testing.T) {\n\tt.Log(\"--- PASS: TestNothing\")\n\tt.Skip(\"no database\")\n}\n",
     });
     cleanup = created.cleanup;
     root = await realpath(created.root);
@@ -365,14 +374,22 @@ describe.skipIf(!hasGo)("end-to-end suites against a real module", () => {
     expect(both.details).toEqual(["example.com/svc/b TestNeedsDatabase: skipped: no database"]);
     expect(skippedOnly).toMatchObject({ status: "unavailable", summary: "Every end-to-end test in ./b was skipped" });
     expect(none).toMatchObject({ status: "failed", summary: "No end-to-end test ran in ./c" });
+    expect(await provider.run("go-e2e", request({ packages: ["./d"] }))).toMatchObject({
+      status: "unavailable", details: ["example.com/svc/d TestTable/one: skipped: no database"],
+    });
+    expect(await provider.run("go-e2e", request({ packages: ["./e"] }))).toMatchObject({ status: "unavailable", summary: "No end-to-end test ran in ./e" });
+    expect(await provider.run("go-e2e", request({ packages: ["./f"] }))).toMatchObject({ status: "unavailable" });
   }, 120_000);
 
   it("judges the same way in the verify script", async () => {
     const run = (packages: string[]) => runFullCheck(root, provider, "go-e2e", { inputs: { packages } });
 
     expect(await run(["./a", "./b"])).toMatchObject({ code: 0 });
-    expect(await run(["./b"])).toMatchObject({ code: 4, output: expect.stringContaining("every end-to-end test was skipped") });
+    expect(await run(["./b"])).toMatchObject({ code: 4, output: expect.stringContaining("every test was skipped") });
     expect(await run(["./c"])).toMatchObject({ code: 1, output: expect.stringContaining("no end-to-end test ran") });
+    for (const packages of [["./d"], ["./e"], ["./f"]]) {
+      expect(await run(packages)).toMatchObject({ code: 4, output: expect.stringContaining("no end-to-end test passed") });
+    }
   }, 120_000);
 
   function request(inputs: Readonly<Record<string, readonly string[]>>): CheckRequest {

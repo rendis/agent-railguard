@@ -493,6 +493,11 @@ class GoUnit {
     }
     const where = describePackages(packages);
     // Go reports a package whose tests all skipped, or one without tests, as passing.
+    if (run.passed === 0 && run.skipped.length === 0 && run.silent > 0) {
+      return unavailable(`No end-to-end test ran in ${where}`, [
+        "The suite started and ran no test: its TestMain may have skipped it, for example for a missing environment.",
+      ]);
+    }
     if (run.passed === 0 && run.skipped.length === 0) {
       return failed(`No end-to-end test ran in ${where}`, [
         "No test file in these packages builds with the e2e tag. Add the suite, or set packages to disabled.",
@@ -869,12 +874,16 @@ function lines(text: string): string[] {
 }
 
 /**
- * What `go test -json` reports: tests that passed, tests that skipped with the reason they gave,
- * and the readable output of the run.
+ * What `go test -json` reports. Only leaf tests count: Go reports a parent as passed when every
+ * subtest skipped. `silent` counts packages that ran without reporting any test, as when TestMain
+ * exits before running them.
  */
-function endToEndRun(stdout: string): { passed: number; skipped: string[]; output: string[] } {
-  let passedTests = 0;
-  const skippedTests: string[] = [];
+function endToEndRun(stdout: string): { passed: number; skipped: string[]; silent: number; output: string[] } {
+  const passedTests = new Set<string>();
+  const skippedTests = new Set<string>();
+  const named = new Set<string>();
+  const ranPackages = new Set<string>();
+  const testedPackages = new Set<string>();
   const reasons = new Map<string, string>();
   const text: string[] = [];
   for (const line of lines(stdout)) {
@@ -890,14 +899,28 @@ function endToEndRun(stdout: string): { passed: number; skipped: string[]; outpu
       const reason = /^\s+\S+\.go:\d+: (.*)$/u.exec(event.Output.replace(/\n$/u, ""));
       if (event.Test !== undefined && reason?.[1] !== undefined) reasons.set(`${event.Package}\t${event.Test}`, reason[1]);
     }
-    if (event.Test === undefined) continue;
-    if (event.Action === "pass") passedTests += 1;
-    if (event.Action === "skip") {
-      const reason = reasons.get(`${event.Package}\t${event.Test}`);
-      skippedTests.push(`${event.Package} ${event.Test}: skipped${reason === undefined ? "" : `: ${reason}`}`);
+    if (event.Test === undefined) {
+      if (event.Action === "pass" && event.Package !== undefined) ranPackages.add(event.Package);
+      continue;
     }
+    const key = `${event.Package}\t${event.Test}`;
+    named.add(key);
+    testedPackages.add(event.Package ?? "");
+    if (event.Action === "pass") passedTests.add(key);
+    if (event.Action === "skip") skippedTests.add(key);
   }
-  return { passed: passedTests, skipped: skippedTests, output: text.slice(-80) };
+  const leaf = (key: string) => ![...named].some((other) => other.startsWith(`${key}/`));
+  const skipped = [...skippedTests].filter(leaf).map((key) => {
+    const [pkg, test] = key.split("\t");
+    const reason = reasons.get(key);
+    return `${pkg} ${test}: skipped${reason === undefined ? "" : `: ${reason}`}`;
+  });
+  return {
+    passed: [...passedTests].filter(leaf).length,
+    skipped,
+    silent: [...ranPackages].filter((pkg) => !testedPackages.has(pkg)).length,
+    output: text.slice(-80),
+  };
 }
 
 function output(result: ProcessResult): string[] {
