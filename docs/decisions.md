@@ -844,6 +844,38 @@ output, and the lines only it would reach stay uncovered.
 Whole-module coverage in `.railguard/verify.sh` stays untagged, since CI provides no such
 environment by default.
 
+### D-043 — A commit justifies its own findings
+
+Git runs `pre-commit` before the commit's message exists, so a `Railguard-Justify` trailer written
+in the commit that renamed or deleted a test could not satisfy the commit gate. The agent had to
+unstage the change, make an empty commit with the trailer, stage the change again and commit it:
+two commits, and every check of the gate ran twice. The commit gate now installs a second hook,
+`commit-msg`, which Git runs after `pre-commit` with the message file, before the commit exists.
+`pre-commit` reports `change-integrity` as skipped, and `commit-msg` runs only that check, on the
+same staged change, with the message's `Railguard-Justify` trailers counted as the newest of the
+branch. The check runs once per commit, and the pre-push gate and CI read the trailer from the
+commit that carries the change, which is in their range.
+
+- *Only a justification is read from the message.* A `Railguard-Allow` or `Railguard-Request` in
+  it counts for nothing until the commit exists: an acceptance stays a person's commit, and a
+  request keeps its empty commit before the change (D-031). A justification passes only findings
+  whose `finding_policy` level is `justify`, as before.
+- *A merge commit is left to the push.* Git also runs `commit-msg` for a merge, where the staged
+  change against the old merge-base holds the other branch's work; `pre-commit` does not run for
+  a merge Git makes without conflicts. The hook exits early while `MERGE_HEAD` exists, and the
+  pre-push gate judges the branch against the base the merge moved to.
+- *The empty commit still works.* An empty commit stages nothing, so the commit gate has nothing to
+  judge, and its trailer counts for later commits as before; it remains the way to justify a
+  change already committed.
+- *Rejected.* Deferring `justify` findings from `pre-commit` to `commit-msg` would run the check
+  twice per commit. Moving the whole gate to `commit-msg` would change which commits are judged and
+  rename the `git_hooks` vocabulary profiles use. Reading the message in `pre-commit` is not
+  possible: Git gives that hook none.
+
+What would prove this wrong: a commit that records a change the hooks did not judge, such as Git
+running `commit-msg` against an index other than the one `pre-commit` saw. Both hooks read the
+same `GIT_INDEX_FILE`; `git commit --no-verify` skips both, as it skipped `pre-commit`.
+
 ## Closed observable flow
 
 ```text

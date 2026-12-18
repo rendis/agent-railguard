@@ -55,6 +55,11 @@ export interface CheckRequest {
    * whole change; `changes` then holds only those paths.
    */
   readonly paths?: readonly string[];
+  /**
+   * The message of the commit being made, at the `commit-msg` hook. Its `Railguard-Justify`
+   * trailers count as the newest of the branch; nothing else in it does.
+   */
+  readonly commitMessage?: string;
   readonly signal?: AbortSignal;
 }
 

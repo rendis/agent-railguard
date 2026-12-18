@@ -51,7 +51,7 @@ describe("acceptance by pull request approval", () => {
       requested: "covered by the e2e suite",
       details: [
         "a_test.go: test file deleted (test-deleted: needs a justification)",
-        expect.stringContaining("Railguard-Justify: test-deleted: <why this is right>"),
+        expect.stringContaining('-m "Railguard-Justify: test-deleted <path>: <why this is right>"'),
         "Fix the cause instead of weakening the checks.",
       ],
     });
@@ -113,7 +113,7 @@ describe("acceptance by pull request approval", () => {
     const gate = await service.run({ root: scenarioRoot(), stage: "verify", changed: true, pullRequest: 7 });
 
     expect(gate.verdict).toBe("failed");
-    expect(gate.results[0]?.outcome.details.join("\n")).toContain('-m "Railguard-Justify: test-deleted: <why this is right>"');
+    expect(gate.results[0]?.outcome.details.join("\n")).toContain('-m "Railguard-Justify: test-deleted <path>: <why this is right>"');
   });
 
   it("does not let a justification of another kind cover the finding", async () => {

@@ -276,7 +276,8 @@ for (const stage of ["check", "verify"] as const) {
       )
       .option("--changed", "judge only what changed relative to the base branch", false)
       .option("--staged", "with --changed, judge only what is staged for the next commit", false)
-      .option("--git-hook <event>", "with --changed, judge as the pre-commit or pre-push hook: profiles whose git_hooks input leaves it out are skipped")
+      .option("--git-hook <event>", "with --changed, judge as the pre-commit, commit-msg or pre-push hook: profiles whose git_hooks input leaves it out are skipped")
+      .option("--commit-message <file>", "with --git-hook commit-msg, the message file Git passes the hook; only its Railguard-Justify trailers count")
       .option("--base <ref>", "branch or commit to compare with; default: merge-base with the default branch"),
     ["text", "json"],
   ).action(async (_options, command: Command) => {
@@ -769,6 +770,7 @@ async function runVerification(stage: "check" | "verify", command: Command): Pro
   const base = baseFrom(options);
   if (options.staged === true && options.changed !== true) throw new CommandInputError("--staged requires --changed");
   const gitHook = gitHookFrom(options);
+  const commitMessage = await commitMessageFrom(options, gitHook);
   const pullRequest = pullRequestFrom(options);
   const runtime = await createDefaultApplication({
     ...(sourcePath === undefined ? {} : { sourcePath }),
@@ -781,6 +783,7 @@ async function runVerification(stage: "check" | "verify", command: Command): Pro
         changed: options.changed === true || pullRequest !== undefined,
         staged: options.staged === true,
         ...(gitHook === undefined ? {} : { gitHook }),
+        ...(commitMessage === undefined ? {} : { commitMessage }),
         ...(base === undefined ? {} : { base }),
         ...(pullRequest === undefined ? {} : { pullRequest }),
       },
@@ -823,8 +826,23 @@ function gitHookFrom(options: Readonly<Record<string, unknown>>): GitHook | unde
   if (options.gitHook === undefined) return undefined;
   if (options.changed !== true) throw new CommandInputError("--git-hook requires --changed");
   const value = String(options.gitHook);
-  if (value !== "pre-commit" && value !== "pre-push") throw new CommandInputError("--git-hook must be pre-commit or pre-push");
+  if (value !== "pre-commit" && value !== "commit-msg" && value !== "pre-push") {
+    throw new CommandInputError("--git-hook must be pre-commit, commit-msg or pre-push");
+  }
   return value;
+}
+
+/** The commit-msg hook judges with the message Git is about to record. */
+async function commitMessageFrom(options: Readonly<Record<string, unknown>>, gitHook: GitHook | undefined): Promise<string | undefined> {
+  if (gitHook === "commit-msg" && options.commitMessage === undefined) throw new CommandInputError("--git-hook commit-msg requires --commit-message");
+  if (options.commitMessage === undefined) return undefined;
+  if (gitHook !== "commit-msg") throw new CommandInputError("--commit-message requires --git-hook commit-msg");
+  const file = requiredString(options.commitMessage, "--commit-message");
+  try {
+    return await readFile(resolve(file), "utf8");
+  } catch (error) {
+    throw new CommandInputError(`Cannot read the commit message ${file}: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 function baseFrom(options: Readonly<Record<string, unknown>>): string | undefined {
@@ -1148,7 +1166,10 @@ With --changed each check judges only what changed since the merge-base with the
 branch (or --base); a repository with commits but no resolvable base is blocked. --staged
 narrows it to what is staged for the next commit, as the pre-commit hook runs it: unstaged
 edits and untracked files are left out and file content comes from the index, while code tools
-such as tests still run on the working tree.
+such as tests still run on the working tree. The commit-msg hook runs change-integrity on the same
+staged change with --git-hook commit-msg --commit-message <file>, so a Railguard-Justify trailer
+in the message of the commit that carries a change justifies it; the pre-commit hook leaves that
+check to it.
 
 Profiles such as change-guard only check changes. Run railguard ${stage} --changed for those
 profiles. Railguard generates .railguard/verify.sh only for whole-repository steps and

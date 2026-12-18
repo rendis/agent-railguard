@@ -516,6 +516,65 @@ describe.sequential("production CLI contract", () => {
     }
   });
 
+  it("lets the commit that renames a test justify it in its own message, through the real Git hooks", async () => {
+    const repository = await goRepository("same-commit-justify");
+    const tools = await mkdtemp(join(tmpdir(), "railguard-shim-"));
+    try {
+      // The launcher runs a `railguard` on PATH of exactly the pinned version: this build.
+      await mkdir(join(tools, "bin"));
+      await writeFile(join(tools, "bin", "railguard"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(cliPath)} "$@"\n`, { mode: 0o755 });
+      const environment = {
+        ...process.env,
+        PATH: `${join(tools, "bin")}:${process.env.PATH ?? ""}`,
+        XDG_CACHE_HOME: join(tools, "cache"),
+        NO_COLOR: "1",
+        RAILGUARD_NO_UPDATE_CHECK: "1",
+      };
+      const git = async (...args: string[]) => {
+        try {
+          const result = await execute("git", ["-C", repository.root, "-c", "user.email=a@b", "-c", "user.name=t", ...args], { env: environment });
+          return { code: 0, output: result.stdout + result.stderr };
+        } catch (error) {
+          const failure = error as { code?: number; stdout?: string; stderr?: string };
+          return { code: failure.code ?? 70, output: (failure.stdout ?? "") + (failure.stderr ?? "") };
+        }
+      };
+      const file = "a_test.go";
+      await writeFile(join(repository.root, file), "package a\n\nimport \"testing\"\n\nfunc TestOld(t *testing.T) {}\n");
+      const init = await cli(["init", "--add", "verification-profile:change-guard", "git-gate:pre-commit-check", "--harness", "codex", "--yes", "--cwd", repository.root]);
+      expect(init.code, init.stdout + init.stderr).toBe(0);
+      await git("add", ".");
+      expect((await git("commit", "-qm", "configure railguard", "--no-verify")).code).toBe(0);
+      await git("branch", "-M", "main");
+      await git("checkout", "-qb", "feature");
+      await writeFile(join(repository.root, file), "package a\n\nimport \"testing\"\n\nfunc TestNew(t *testing.T) {}\n");
+      await git("add", file);
+
+      const unjustified = await git("commit", "-qm", "test: rename the test");
+      expect(unjustified.code, unjustified.output).not.toBe(0);
+      expect(unjustified.output).toContain("a_test.go: test TestOld renamed to TestNew (test-renamed: needs a justification)");
+      expect(unjustified.output).toContain('git commit -m "<your message>" -m "Railguard-Justify: test-renamed <path>: <why this is right>"');
+
+      // Only a justification counts from the message being written; an acceptance never does.
+      const accepted = await git("commit", "-qm", "test: rename the test", "-m", "Railguard-Allow: change-integrity: renamed");
+      expect(accepted.code, accepted.output).not.toBe(0);
+      expect(accepted.output).toContain("(test-renamed: needs a justification)");
+
+      const justified = await git("commit", "-qm", "test: rename the test", "-m", "Railguard-Justify: test-renamed a_test.go: the name follows the new term");
+      expect(justified.code, justified.output).toBe(0);
+      expect((await git("log", "-1", "--format=%B")).output).toContain("Railguard-Justify: test-renamed a_test.go: the name follows the new term");
+      expect((await git("rev-list", "--count", "main..HEAD")).output.trim()).toBe("1");
+
+      // The push gate and CI read the trailer from the commit that carries the change.
+      const branch = await cli(["check", "--changed", "--base", "main", "--cwd", repository.root]);
+      expect(branch.code, branch.stdout).toBe(0);
+      expect(branch.stdout).toContain("(justified: the name follows the new term)");
+    } finally {
+      await rm(tools, { recursive: true, force: true });
+      await repository.cleanup();
+    }
+  }, 90_000);
+
   it("judges only the staged change with --staged, leaving untracked work for its own commit", async () => {
     const repository = await goRepository("staged-check");
     try {

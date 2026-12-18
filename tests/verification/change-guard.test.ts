@@ -490,7 +490,7 @@ describe("ChangeCheckProvider", () => {
     expect(unjustified.details).toEqual([
       "old_test.go: test file deleted (test-deleted: needs a justification)",
       "a_test.go: test TestB removed (test-removed: needs a justification)",
-      expect.stringContaining('-m "Railguard-Justify: change-integrity: <why this is right>"'),
+      expect.stringContaining('git commit -m "<your message>" -m "Railguard-Justify: change-integrity <path>: <why this is right>"'),
       "Fix the cause instead of weakening the checks.",
       expect.stringContaining("Railguard-Request"),
     ]);
