@@ -890,7 +890,8 @@ per language, and the copies would drift. Two levels replace that:
   leaf end-to-end test that passed, the change guard and the secret scan. It knows no language.
 - *Stack tools.* A stack supplies the command that measures, and reads its output into the rule's
   terms. Where tools share a format the reading is shared too: test results as JUnit XML,
-  coverage as LCOV or Cobertura XML, findings as SARIF 2.1.0, the one formal standard among them.
+  coverage as LCOV or Cobertura XML. A linter's findings are judged by its exit status; SARIF 2.1.0,
+  the one formal standard for them, gets a reader when a check needs findings by line.
   Mutation has no common format (StrykerJS, PIT, cargo-mutants, mutmut and Gremlins each write
   their own), so each mutation tool keeps a reader of its own.
 - *Facets.* A framework such as React adds checks to the stack it builds on and never replaces

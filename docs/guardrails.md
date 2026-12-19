@@ -62,14 +62,12 @@ Mutation of changed lines also runs for Rust and Java:
 
 | Profile | What it judges with `--changed` |
 | --- | --- |
-| `rust-mutation` | cargo-mutants with `--in-diff`, given the changed lines as a diff; it mutates a copy of the tree, and any missed mutant or timeout fails |
-| `java-mutation` | PIT on the changed classes (`-DtargetClasses`), its XML report filtered to the changed lines; every mutant there must be killed. The build declares pitest-maven with the plugin of its test library, or gradle-pitest-plugin with XML output |
+| `rust-mutation` | cargo-mutants with `--in-diff`, given the changed lines as a diff, running the whole workspace's tests on each mutant; it mutates a copy of the tree, and any missed mutant or timeout fails |
+| `java-mutation` | PIT on the changed classes (`-DtargetClasses`), its XML report filtered to the changed lines; every mutant there must be killed, and a change with nothing to mutate (an interface) passes. The build declares pitest-maven with the plugin of its test library, or gradle-pitest-plugin with XML output |
 
 Python has no mutation profile: mutmut, its standard tool, cannot limit itself to a change and
 exits 0 when mutants survive, and the names it gives mutants are no documented contract to map
 changed lines onto.
-Mutation of changed lines is declared for TypeScript only: mutmut and PIT have no line-range
-mode, and cargo-mutants needs the change as a diff file.
 
 This way a repository with prior debt (broken tests, unformatted code, architecture
 violations) does not block someone working well on their own part.
@@ -156,11 +154,14 @@ has: `func Test…`, `Benchmark…`, `Fuzz…` and `Example…` in `_test.go` (a
 method); `it(…)` and `test(…)` with a literal name in `*.test.*` and `*.spec.*`; `def
 test…` in Python tests; methods with `@Test`, `@ParameterizedTest`, `@RepeatedTest`,
 `@TestFactory` or `@TestTemplate` in `*Test.java`, `*Tests.java` and `*IT.java`; functions
-marked `#[test]` (or an attribute ending in `::test`, such as `#[tokio::test]`) in Cargo's
-`tests/` directories and in source files, where unit tests sit beside the code (a `#[cfg(test)]`
-module is test code, not program symbols); and the
+marked `#[test]`, `#[rstest]`, `#[test_case]`, `#[wasm_bindgen_test]` or an attribute ending in
+`::test` (such as `#[tokio::test]`) in Cargo's `tests/` directories and in source files, where
+unit tests sit beside the code (a `#[cfg(test)]` item is test code, not program symbols); and the
 `Scenario`, `Scenario Outline` and `Example` of `.feature` files. It is compared by name:
-moving a test to another test file in the same change does not count. A test whose name
+moving a test to another changed file in the same change does not count when the arrival keeps
+using what set the test apart (names such as `it_works` repeat across files, so a same-named but
+unrelated test elsewhere does not hide a removal), and deleting a Rust source that declared no
+test deletes none. A test whose name
 disappears while a new name takes its place in the same file (after the same surviving
 test, or at the start, with as many tests arriving there as leaving) is **renamed**, not
 removed. So is a test of more than one line whose text reappears under a new name in its own

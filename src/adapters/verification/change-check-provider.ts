@@ -236,11 +236,6 @@ export class ChangeCheckProvider implements CheckProvider {
     };
   }
 
-  /**
-   * Files the change moved, by Git's rename detection (at least 50% similar to a file the change
-   * deleted), with the lines added relative to their old path. Untracked files are not paired.
-   */
-
   /** Changed and deleted test files as the base held them and as the change holds them now. */
   async #changedTests(
     root: string,
@@ -369,7 +364,6 @@ function findingPath(text: string): string {
 function isBinary(content: Buffer): boolean {
   return content.subarray(0, 8000).includes(0);
 }
-
 
 function passed(summary: string): CheckOutcome {
   return { status: "passed", summary, details: [] };

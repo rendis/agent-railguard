@@ -9,7 +9,6 @@ import { readJunitReport } from "../../src/adapters/verification/reports/junit-r
 import { readLcovReport } from "../../src/adapters/verification/reports/lcov-report.js";
 import { readPitReport } from "../../src/adapters/verification/reports/pit-report.js";
 import { UnreadableReportError } from "../../src/adapters/verification/reports/report-paths.js";
-import { readSarifReport } from "../../src/adapters/verification/reports/sarif-report.js";
 import type { ChangedLines } from "../../src/domain/verification/checks.js";
 import { changedLineCoverage } from "../../src/domain/verification/coverage.js";
 import { endToEndOutcome } from "../../src/domain/verification/test-run.js";
@@ -120,44 +119,6 @@ const coveragePyCobertura = (root: string) => `<?xml version="1.0" ?>
 	</packages>
 </coverage>
 `;
-
-const ruffSarif = (root: string) => JSON.stringify({
-  $schema: "https://json.schemastore.org/sarif-2.1.0.json",
-  version: "2.1.0",
-  runs: [{
-    tool: { driver: { name: "ruff", informationUri: "https://github.com/astral-sh/ruff", version: "0.17.8" } },
-    results: [{
-      level: "error",
-      message: { text: "Missing docstring in public package" },
-      locations: [{
-        physicalLocation: {
-          artifactLocation: { uri: pathToFileURL(join(root, "app", "__init__.py")).href },
-          region: { startColumn: 1, startLine: 1, endColumn: 1, endLine: 1 },
-        },
-      }],
-      ruleId: "D104",
-    }],
-  }],
-});
-
-const golangciSarif = JSON.stringify({
-  version: "2.1.0",
-  $schema: "https://json.schemastore.org/sarif-2.1.0.json",
-  runs: [{
-    tool: { driver: { name: "golangci-lint" } },
-    results: [{
-      ruleId: "errcheck",
-      level: "error",
-      message: { text: "Error return value of `os.Open` is not checked" },
-      locations: [{ physicalLocation: { artifactLocation: { uri: "lint.go", index: 0 }, region: { startLine: 6, startColumn: 9 } } }],
-    }, {
-      ruleId: "unused",
-      message: { text: "func helper is unused" },
-      locations: [{ physicalLocation: { artifactLocation: { uri: "internal/a.go", uriBaseId: "SRCROOT" }, region: { startLine: 3 } } }],
-    }],
-    originalUriBaseIds: { SRCROOT: { uri: "file:///elsewhere/" } },
-  }],
-});
 
 // What JaCoCo 0.8.12 wrote for com/example/shop/Price.java after a run that called clamp(-1, 0, 5),
 // without its session line.
@@ -277,22 +238,5 @@ describe("PIT XML", () => {
       { path: "src/main/java/Root.java", line: 3, mutator: "VoidMethodCallMutator", status: "NoCoverage", replacement: "VoidMethodCallMutator here" },
     ]);
     expect(() => readPitReport("<report/>", "src/main/java")).toThrow(UnreadableReportError);
-  });
-});
-
-describe("SARIF", () => {
-  it("reads findings with unit-relative paths from file URIs and from paths relative to the unit", () => {
-    expect(readSarifReport(ruffSarif(unit), unit)).toEqual([{
-      tool: "ruff", rule: "D104", level: "error", message: "Missing docstring in public package", path: "app/__init__.py", line: 1,
-    }]);
-    expect(readSarifReport(golangciSarif, unit)).toEqual([
-      { tool: "golangci-lint", rule: "errcheck", level: "error", message: "Error return value of `os.Open` is not checked", path: "lint.go", line: 6 },
-      { tool: "golangci-lint", rule: "unused", level: "warning", message: "func helper is unused", line: 3 },
-    ]);
-  });
-
-  it("refuses a log that is not SARIF 2.1.0", () => {
-    expect(() => readSarifReport("{", unit)).toThrow(UnreadableReportError);
-    expect(() => readSarifReport(JSON.stringify({ version: "2.0.0", runs: [] }), unit)).toThrow(/not a SARIF 2.1.0 log/);
   });
 });

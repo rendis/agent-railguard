@@ -60,6 +60,8 @@ describe("change guard rules", () => {
     ]);
     expect(suppressionFindings("x.go", source, "all")).toHaveLength(2);
     expect(suppressionFindings("README.md", source, "all")).toEqual([]);
+    expect(suppressionFindings("src/lib.rs", "#[cfg(any())]\nmod tests {}\n", "all")).toHaveLength(1);
+    expect(suppressionFindings("src/lib.rs", "#[cfg(any(unix, windows))]\nfn os() {}\n", "all")).toEqual([]);
     expect(suppressionFindings("a.test.ts", "it.only('runs alone', () => {})", "all")[0]).toContain("focused test");
     for (const [path, line] of [
       ["a.test.ts", "it.todo('adds')"],
@@ -168,6 +170,29 @@ describe("change guard rules", () => {
       .toEqual(["Order", "total", "LIMIT", "refund"]);
     expect(suppressionFindings("src/orders.rs", "#[allow(dead_code)]\nfn a() {}\n#[ignore]\n#[coverage(off)]\n", "all").join("\n"))
       .toMatch(/lint suppression[\s\S]*skipped test[\s\S]*coverage exclusion/u);
+  });
+
+  it("pairs a test that moved between files by what it tests, not only by its name", () => {
+    const test = (name: string, body: string) => `#[test]\nfn ${name}() {\n    ${body}\n}\n`;
+    const a = { path: "src/a.rs", before: `pub fn total() {}\n${test("it_works", "assert_eq!(total_of(2), 4);")}`, after: "pub fn total() {}\n" };
+    const unrelated = { path: "src/b.rs", before: "pub fn bar() {}\n", after: `pub fn bar() {}\n${test("it_works", "assert!(bar_ready());")}` };
+    const moved = { path: "src/b.rs", before: "pub fn bar() {}\n", after: `pub fn bar() {}\n${test("it_works", "assert_eq!(total_of(2), 4);")}` };
+
+    expect(testChanges([a, unrelated]).removed).toEqual(["src/a.rs: test it_works removed"]);
+    expect(testChanges([a, moved])).toMatchObject({ removed: [], deleted: [], renamed: [] });
+  });
+
+  it("does not count a deleted Rust module without tests as a deleted test file", () => {
+    expect(testChanges([{ path: "src/legacy.rs", before: "pub fn old() {}\n", after: "", deleted: true }]).deleted).toEqual([]);
+    expect(testChanges([{ path: "tests/helpers_test.go", before: "package x\n", after: "", deleted: true }]).deleted)
+      .toEqual(["tests/helpers_test.go: test file deleted"]);
+  });
+
+  it("scans an unclosed Rust attribute or a body-less test in a large file in linear time", () => {
+    const started = performance.now();
+    testNames("src/lib.rs", "#[test\n".repeat(20_000));
+    testNames("src/lib.rs", "#[test]\nfn fxxx()\n".repeat(5_000));
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 
   it("reads the unit tests a Rust source declares beside its code", () => {

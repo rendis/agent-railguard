@@ -323,12 +323,14 @@ class GoUnit {
       const dir = posix.dirname(file);
       return dir === "." ? modulePath : `${modulePath}/${dir}`;
     }));
+    // Only a test binary's dependencies matter; listing every package's would multiply the output.
     const result = await this.#run(
       "go",
-      ["list", "-e", "-test", "-f", "{{.ImportPath}}\t{{join .Deps \",\"}}", ...patterns],
+      ["list", "-e", "-test", "-f", "{{.ImportPath}}{{if and (not .ForTest) (eq .Name \"main\")}}\t{{join .Deps \",\"}}{{end}}", ...patterns],
       5 * minute,
     );
-    if (result.exitCode !== 0) return patterns;
+    // A listing cut short could leave a changed package's own tests out: run them all instead.
+    if (result.exitCode !== 0 || /earlier bytes of output were left out/u.test(result.stderr)) return patterns;
     const affected = new Set<string>();
     for (const line of lines(result.stdout)) {
       const [importPath = "", deps = ""] = line.split("\t");
@@ -527,16 +529,18 @@ class GoUnit {
     const packages = this.#input("packages", ["disabled"]).filter((value) => value !== "disabled");
     if (packages.length === 0) return skipped("No end-to-end package configured");
     if (this.#changed.size === 0) return skipped("Module unchanged");
-    // Only tests in files that build with the e2e tag are the suite: an untagged unit test beside
-    // them would otherwise pass for it.
-    const names = await this.#endToEndTests(packages);
-    if (names === null) return unavailable("go list could not resolve the end-to-end packages");
+    // Only tests in files that build with the e2e tag, in the packages that hold them, are the suite:
+    // an untagged unit test beside them, or of the same name in another package, would otherwise
+    // pass for it.
+    const suite = await this.#endToEndTests(packages);
+    if (suite === null) return unavailable("go list could not resolve the end-to-end packages");
+    const { names, packages: tagged } = suite;
     if (names.length === 0) {
       return failed(`No end-to-end test ran in ${describePackages(packages)}`, [
         "No test file in these packages builds with the e2e tag. Add the suite, or set packages to disabled.",
       ]);
     }
-    const result = await this.#run("go", ["test", "-json", "-count=1", "-tags=e2e", "-timeout=5m", `-run=^(?:${names.join("|")})$`, ...packages], 10 * minute);
+    const result = await this.#run("go", ["test", "-json", "-count=1", "-tags=e2e", "-timeout=5m", `-run=^(?:${names.join("|")})$`, ...tagged], 10 * minute);
     const run = endToEndRun(result.stdout);
     return endToEndOutcome({
       succeeded: result.exitCode === 0,
@@ -550,22 +554,26 @@ class GoUnit {
     });
   }
 
-  /** Top-level tests declared in the packages' test files whose //go:build line names e2e. */
-  async #endToEndTests(packages: readonly string[]): Promise<string[] | null> {
-    const listed = await this.#run("go", ["list", "-tags=e2e", "-f", "{{.Dir}}", ...packages], 5 * minute);
+  /** Top-level tests declared in test files whose //go:build line names e2e, and their packages. */
+  async #endToEndTests(packages: readonly string[]): Promise<{ names: string[]; packages: string[] } | null> {
+    const listed = await this.#run("go", ["list", "-tags=e2e", "-f", "{{.ImportPath}}|{{.Dir}}", ...packages], 5 * minute);
     if (listed.exitCode !== 0) return null;
     const names = new Set<string>();
-    for (const dir of lines(listed.stdout)) {
+    const tagged = new Set<string>();
+    for (const line of lines(listed.stdout)) {
+      const split = line.indexOf("|");
+      const [path, dir] = [line.slice(0, split), line.slice(split + 1)];
       for (const name of await readdir(dir).catch(() => [] as string[])) {
         if (!name.endsWith("_test.go")) continue;
         const source = await readFile(join(dir, name), "utf8").catch(() => "");
         if (!/^\/\/go:build\b.*(?<![\w.])e2e(?![\w.])/mu.test(source)) continue;
+        tagged.add(path);
         for (const match of source.matchAll(/^func[ \t]+(Test\w*)[ \t]*\(/gmu)) {
           if (match[1] !== "TestMain") names.add(match[1]!);
         }
       }
     }
-    return [...names].sort();
+    return { names: [...names].sort(), packages: [...tagged].sort() };
   }
 
   /**
