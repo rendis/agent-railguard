@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import {
+  parseRenamedLines,
   parseUnifiedDiff,
   type ChangedLines,
   type ChangeSet,
@@ -31,6 +32,7 @@ export class NodeChangeSetReader implements ChangeSetReader {
     const base = head === null ? null : await this.#base(root, baseRef);
     const files = new Map<string, ChangedLines>();
     const deleted: string[] = [];
+    const renamed = new Map<string, string>();
     const untracked = staged ? [] : ["--others", "--exclude-standard"];
     if (base === null) {
       for (const path of await this.#list(root, ["ls-files", "-z", "--cached", ...untracked])) {
@@ -51,6 +53,20 @@ export class NodeChangeSetReader implements ChangeSetReader {
     const parsed = parseUnifiedDiff(diff);
     for (const [path, lines] of parsed.files) files.set(path, lines);
     deleted.push(...parsed.deleted);
+    // A moved file is a deletion and an addition for the tests it carries, but only the lines the
+    // move changed are new: a second pass with rename detection, over those paths alone.
+    const added = [...parsed.files.keys()];
+    if (added.length > 0 && parsed.deleted.length > 0 && added.length + parsed.deleted.length <= 2000) {
+      const moves = await diffHeaders(root, [
+        "-c", "core.quotePath=false", "--literal-pathspecs",
+        "diff", ...(staged ? ["--cached"] : []), "--no-ext-diff", "--no-color", "-M", "--patch", "--unified=0",
+        "--output-indicator-new=>", "--output-indicator-old=<", base.commit, "--", ...added, ...parsed.deleted,
+      ]);
+      for (const [path, move] of moves === null ? [] : parseRenamedLines(moves)) {
+        files.set(path, new Set(move.lines));
+        renamed.set(path, move.from);
+      }
+    }
     if (untracked.length > 0) {
       for (const path of await this.#list(root, ["ls-files", "-z", ...untracked])) files.set(path, "all");
     }
@@ -59,6 +75,7 @@ export class NodeChangeSetReader implements ChangeSetReader {
       baseRef: base.label,
       files,
       deleted: Object.freeze(deleted.sort()),
+      ...(renamed.size === 0 ? {} : { renamed }),
       staged,
     });
   }

@@ -95,6 +95,28 @@ describe("Stack adapter contract", () => {
     }
   });
 
+  it("leaves out a workspace root that only shares configuration with its TypeScript members", async () => {
+    const repository = await createTempRepository({
+      "package.json": '{"private":true,"workspaces":["packages/*"],"devDependencies":{"typescript":"6.0.3"}}\n',
+      "tsconfig.base.json": "{}\n",
+      "packages/a/package.json": '{"name":"a"}\n',
+      "packages/a/tsconfig.json": "{}\n",
+      "tools/package.json": '{"name":"tools","devDependencies":{"typescript":"6.0.3"}}\n',
+      "tools/pnpm-workspace.yaml": "packages: []\n",
+      "tools/tsconfig.json": "{}\n",
+    });
+    try {
+      const snapshot = await new NodeRepositoryInventory().snapshot(repository.root);
+      const adapter = registeredStackAdapters().find((candidate) => candidate.id === "typescript")!;
+
+      const result = await adapter.assess(snapshot);
+
+      expect(result.contributions.map((contribution) => contribution.root)).toEqual(["packages/a", "tools"]);
+    } finally {
+      await repository.cleanup();
+    }
+  });
+
   it("combines a mixed monorepo and reports lockfile ambiguity as non-blocking evidence", async () => {
     const repository = await createTempRepository({
       "services/api/go.mod": "module example.com/api\n",

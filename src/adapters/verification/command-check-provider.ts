@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
@@ -70,12 +71,16 @@ export class CommandCheckProvider implements CheckProvider {
     const command = commandOf(request);
     if (command === null) return outcome("skipped", "Disabled");
     const changed = changedFilesInUnit(request.changes, request.unitRoot);
-    if (changed.size === 0 && deletedFilesInUnit(request.changes, request.unitRoot).length === 0) {
+    if (changed.size === 0 && deletedFilesInUnit(request.changes, request.unitRoot).length === 0 && request.inheritedChange !== true) {
       return outcome("skipped", "Unit unchanged");
     }
     const sources = changedSources(changed, request.params.sources);
     if ((kind === "command-coverage" || kind === "command-mutation") && sources.size === 0) {
       return outcome("skipped", "No changed source file");
+    }
+    const unlistable = kind === "command-mutation" ? [...sources.keys()].filter((path) => path.includes(",")) : [];
+    if (unlistable.length > 0) {
+      return outcome("unavailable", "A changed source's path holds a comma, which the mutation tool's file list cannot express", unlistable);
     }
     const reports = await mkdtemp(join(tmpdir(), "railguard-reports-"));
     try {
@@ -179,7 +184,17 @@ async function coverage(
     throw error;
   }
   const unmeasured = [...sources.keys()].filter((file) => !lines.has(file)).sort();
-  const core = (request.inputs.core_paths ?? []).filter((value) => value !== "none");
+  // Core paths are the unit's; one written from the repository root is read the same way, and one
+  // that names nothing in the unit is an error rather than a silently weaker threshold.
+  const unitPrefix = request.unitRoot === "." ? "" : `${request.unitRoot}/`;
+  const core = (request.inputs.core_paths ?? []).filter((value) => value !== "none")
+    .map((value) => (unitPrefix !== "" && value.startsWith(unitPrefix) ? value.slice(unitPrefix.length) : value));
+  const missingCore = core.filter((prefix) => !existsSync(join(cwd, prefix)));
+  if (missingCore.length > 0) {
+    return outcome("failed", `core_paths names no path in the unit: ${missingCore.join(", ")}`, [
+      "Write core paths relative to the unit, or from the repository root, and keep them in step with the code.",
+    ]);
+  }
   const isCore = (file: string) => core.some((prefix) => file === prefix || file.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`));
   const coreTally = changedLineCoverage(lines, sources, isCore);
   const otherTally = changedLineCoverage(lines, sources, (file) => !isCore(file));
@@ -294,8 +309,14 @@ function changedSources(changed: ReadonlyMap<string, ChangedLines>, pattern: Che
   return new Map([...changed].filter(([file, lines]) => (lines === "all" || lines.size > 0) && (matcher?.test(file) ?? true)));
 }
 
+/**
+ * The changed lines as `path:start-end` items, comma separated. Tools such as StrykerJS read each
+ * path as a glob, so its glob characters are escaped (`app/[id]/page.tsx`); a path with a comma
+ * cannot be listed at all.
+ */
 function changedRanges(sources: ReadonlyMap<string, ChangedLines>): string {
-  return [...sources].sort(([left], [right]) => left.localeCompare(right)).flatMap(([file, lines]) => {
+  return [...sources].sort(([left], [right]) => left.localeCompare(right)).flatMap(([path, lines]) => {
+    const file = path.replace(/[[\]*?{}()!+@]/gu, (character) => `[${character}]`);
     if (lines === "all") return [file];
     return lineRanges([...lines].sort((left, right) => left - right)).split(", ")
       .map((range) => `${file}:${range.includes("-") ? range : `${range}-${range}`}`);
