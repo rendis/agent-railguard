@@ -90,6 +90,8 @@ describe.skipIf(process.platform === "win32")("default commands of the Java and 
 
     expect(await calls(build, "lib", "java-quality")).toEqual(["-q :app:test :lib:test"]);
     expect(await calls(build, "lib", "java-quality", "script")).toEqual(["-q test"]);
+    // A build root runs only its own tasks; its projects are units of their own.
+    expect(await calls({ ...build, "src/main/java/App.java": "" }, ".", "java-quality", "script")).toEqual(["-q :test"]);
   });
 
   it("tests a crate with the workspace crates that Cargo lists as depending on it", async () => {

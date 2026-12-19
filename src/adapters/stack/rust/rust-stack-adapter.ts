@@ -5,18 +5,27 @@ import type {
   StackAdapter,
   StackAssessment,
 } from "../../../domain/repository/model.js";
+import { parse } from "smol-toml";
 import { compareUtf8, languageId, relativePosixPath, type RelativePosixPath } from "../../../domain/shared/types.js";
 
 const rust = languageId("rust");
 const manifestNames = new Set(["Cargo.toml", "Cargo.lock"]);
+const decoder = new TextDecoder("utf-8", { fatal: true });
 
-/** Each directory with a Cargo.toml is a Rust root; its Cargo.lock is evidence too. */
+/**
+ * Each directory with a Cargo.toml is a Rust root; its Cargo.lock is evidence too. A virtual
+ * manifest, a workspace with no package of its own, compiles nothing: its members are the units,
+ * and a change to its shared files reaches them as an inherited change.
+ */
 export class RustStackAdapter implements StackAdapter {
   public readonly id = rust;
 
-  public assess(snapshot: RepositorySnapshot): Promise<StackAssessment> {
+  public async assess(snapshot: RepositorySnapshot): Promise<StackAssessment> {
     const files = snapshot.entries.filter((entry): entry is RepositoryFileEntry => entry.kind === "file");
-    const roots = new Set(files.filter((entry) => posix.basename(entry.path) === "Cargo.toml").map((entry) => rootOf(entry.path)));
+    const roots = new Set<RelativePosixPath>();
+    for (const manifest of files.filter((entry) => posix.basename(entry.path) === "Cargo.toml")) {
+      if (!(await isVirtual(snapshot, manifest.path))) roots.add(rootOf(manifest.path));
+    }
     const contributions = [...roots].sort(compareUtf8).map((root) => {
       const manifests = files
         .filter((entry) => rootOf(entry.path) === root && manifestNames.has(posix.basename(entry.path)))
@@ -34,7 +43,16 @@ export class RustStackAdapter implements StackAdapter {
         nativeTasks: Object.freeze([]),
       });
     });
-    return Promise.resolve(Object.freeze({ contributions: Object.freeze(contributions), diagnostics: Object.freeze([]) }));
+    return Object.freeze({ contributions: Object.freeze(contributions), diagnostics: Object.freeze([]) });
+  }
+}
+
+async function isVirtual(snapshot: RepositorySnapshot, path: RelativePosixPath): Promise<boolean> {
+  try {
+    const manifest = parse(decoder.decode((await snapshot.read(path, 1024 * 1024)).bytes.copy()));
+    return manifest.workspace !== undefined && manifest.package === undefined;
+  } catch {
+    return false;
   }
 }
 

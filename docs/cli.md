@@ -28,7 +28,7 @@ railguard catalog list --type skill --format json
 railguard catalog show mcp:context7 --format json
 ```
 
-`scan` detects all Go/Python/TypeScript/Java units, including monorepos and repositories without
+`scan` detects all Go/Python/TypeScript/Java/Rust units, including monorepos and repositories without
 a stack. Zero detections does not block. `status` compares desired, lock, and actual artifacts;
 it reports `partial` or drift if something was deleted or altered.
 

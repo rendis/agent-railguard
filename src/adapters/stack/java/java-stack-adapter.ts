@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { XMLParser } from "fast-xml-parser";
 import type {
   RepositoryFileEntry,
   RepositorySnapshot,
@@ -16,6 +17,7 @@ import {
 
 const java = languageId("java");
 const buildMarkers = new Set(["build.gradle", "build.gradle.kts", "pom.xml"]);
+const decoder = new TextDecoder("utf-8", { fatal: true });
 
 export class JavaStackAdapter implements StackAdapter {
   public readonly id = java;
@@ -37,6 +39,14 @@ export class JavaStackAdapter implements StackAdapter {
         .filter((entry) => buildMarkers.has(posix.basename(entry.path)))
         .map((entry) => entry.path)
         .sort(compareUtf8);
+      // A Maven aggregator (packaging pom), and a Gradle build without a src directory whose
+      // projects sit below it, compile nothing: their modules are the units, and a change to their
+      // files reaches them as an inherited change. Building one would build every module again.
+      const prefix = root === "." ? "" : `${root}/`;
+      const modules = [...roots].some((other) => other !== root && other.startsWith(prefix));
+      const compiles = await Promise.all(manifests.map(async (path) =>
+        posix.basename(path) === "pom.xml" ? !(await aggregates(snapshot, path)) : !modules || files.some((entry) => entry.path.startsWith(`${prefix}src/`))));
+      if (!compiles.some(Boolean)) continue;
       const systems = new Set(
         manifests.map((path) => (posix.basename(path) === "pom.xml" ? "maven" : "gradle")),
       );
@@ -74,6 +84,15 @@ export class JavaStackAdapter implements StackAdapter {
       contributions: Object.freeze(contributions),
       diagnostics: Object.freeze(diagnostics.sort(compareDiagnostics)),
     });
+  }
+}
+
+async function aggregates(snapshot: RepositorySnapshot, path: RelativePosixPath): Promise<boolean> {
+  try {
+    const pom = new XMLParser({ processEntities: false }).parse(decoder.decode((await snapshot.read(path, 2 * 1024 * 1024)).bytes.copy())) as { project?: { packaging?: unknown } };
+    return String(pom.project?.packaging ?? "").trim() === "pom";
+  } catch {
+    return false;
   }
 }
 

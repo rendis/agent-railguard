@@ -171,16 +171,20 @@ export function changesForUnit(changes: ChangeSet, unitRoot: string, unitRoots: 
 }
 
 /**
- * Whether the change touched a file directly in a directory above the unit, which the unit's tools
- * inherit: a lockfile, a root manifest or shared configuration. Documentation does not count.
+ * Whether the change touched a file the unit's tools inherit: one directly in a directory above
+ * the unit (a lockfile, a root manifest or shared configuration), or one no unit owns (a build's
+ * shared configuration such as `gradle/libs.versions.toml` or `.cargo/config.toml`, which an
+ * aggregator that is no unit holds). Documentation does not count.
  */
-export function inheritsChange(changes: ChangeSet, unitRoot: string): boolean {
+export function inheritsChange(changes: ChangeSet, unitRoot: string, unitRoots: readonly string[] = []): boolean {
   if (unitRoot === ".") return false;
   const parts = unitRoot.split("/");
   const above = new Set(parts.map((_, index) => parts.slice(0, index).join("/")));
+  const owned = (path: string) => unitRoots.some((root) => root === "." || path.startsWith(`${root}/`));
   return [...changes.files.keys(), ...changes.deleted].some((path) => {
     const slash = path.lastIndexOf("/");
-    return above.has(slash < 0 ? "" : path.slice(0, slash)) && !/(?:\.(?:md|mdx|txt|rst|adoc)|(?:^|\/)(?:LICENSE[^/]*|\.gitignore|\.gitattributes))$/u.test(path);
+    return (above.has(slash < 0 ? "" : path.slice(0, slash)) || (unitRoots.length > 0 && !owned(path)))
+      && !/(?:\.(?:md|mdx|txt|rst|adoc)|(?:^|\/)(?:LICENSE[^/]*|\.gitignore|\.gitattributes))$/u.test(path);
   });
 }
 

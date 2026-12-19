@@ -38,6 +38,8 @@ export class TypeScriptStackAdapter implements StackAdapter {
       .sort((left, right) => compareUtf8(left.path, right.path));
     const diagnostics: Diagnostic[] = [];
     const contributions: StackAssessment["contributions"][number][] = [];
+    const names = new Map<string, RelativePosixPath>();
+    const requires = new Map<RelativePosixPath, readonly string[]>();
 
     for (const packageFile of packages) {
       const root = rootOf(packageFile.path);
@@ -66,6 +68,8 @@ export class TypeScriptStackAdapter implements StackAdapter {
         .map((entry) => entry.path)
         .sort(compareUtf8);
       if (lockfiles.length > 1) diagnostics.push(ambiguousLockfiles(packageFile.path, lockfiles));
+      if (typeof packageValue?.name === "string") names.set(packageValue.name, root);
+      requires.set(root, dependencyNames(packageValue));
       const manifests = [packageFile.path, ...tsconfigs, ...lockfiles].sort(compareUtf8);
       contributions.push(
         Object.freeze({
@@ -93,8 +97,13 @@ export class TypeScriptStackAdapter implements StackAdapter {
       );
     }
 
+    // A workspace package depends on another by its name, whatever version range or protocol
+    // (`workspace:*`, `file:`) links it, as pnpm, npm, Yarn and Bun resolve workspace packages.
     return Object.freeze({
-      contributions: Object.freeze(contributions),
+      contributions: Object.freeze(contributions.map((contribution) => {
+        const dependsOn = (requires.get(contribution.root) ?? []).flatMap((name) => names.get(name) ?? []).filter((root) => root !== contribution.root);
+        return dependsOn.length === 0 ? contribution : Object.freeze({ ...contribution, dependsOn: Object.freeze([...new Set(dependsOn)].sort(compareUtf8)) });
+      })),
       diagnostics: Object.freeze(diagnostics.sort(compareDiagnostics)),
     });
   }
@@ -109,6 +118,13 @@ function declaresTypeScript(value: Readonly<Record<string, unknown>> | null): bo
       !Array.isArray(candidate) &&
       Object.hasOwn(candidate, "typescript"),
   );
+}
+
+function dependencyNames(manifest: Readonly<Record<string, unknown>> | null): readonly string[] {
+  return ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"].flatMap((field) => {
+    const value = manifest?.[field];
+    return value !== null && typeof value === "object" && !Array.isArray(value) ? Object.keys(value) : [];
+  });
 }
 
 function rootOf(path: RelativePosixPath): RelativePosixPath {

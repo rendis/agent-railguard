@@ -61,14 +61,25 @@ says so in the check's output; Railguard never edits the build.
 A change to one module of a workspace is tested with the modules that depend on it, by the build
 tool's own graph: Cargo tests the crate and the crates `cargo tree -i` lists for it, a Maven module
 runs from its reactor's root, the outermost pom.xml that lists it, with `-pl <module> -am -amd`
-(which also resolves its sibling modules), and Gradle runs the `test` of the projects its `buildDependents` plan names. The verify
-script runs every unit, so there each module tests itself.
+(which also resolves its sibling modules), and Gradle runs the `test` of the projects its
+`buildDependents` plan names. TypeScript and Python packages run on their own, so there a unit's
+checks run when a package it depends on changed, directly or through another: a workspace package
+named in its package.json, or a sibling project its pyproject.toml requires. The verify script runs
+every unit, so there each module tests itself.
+
+A workspace root that compiles nothing of its own is no unit: a Cargo virtual manifest, a Maven
+aggregator (packaging `pom`), a Gradle build without `src/` whose projects sit below it, a uv
+workspace root without a `[project]`, and a TypeScript workspace root without a tsconfig.json.
+Building one would build every member a second time. A change to its files (the lockfile, the
+root manifest, `gradle/libs.versions.toml`, `.cargo/config.toml`) reaches its members: a unit
+inherits a change to a file directly in a directory above it or to one no unit owns. A Gradle
+root with sources of its own runs only its own tasks (`:test`).
 
 Mutation of changed lines also runs for Rust and Java:
 
 | Profile | What it judges with `--changed` |
 | --- | --- |
-| `rust-mutation` | cargo-mutants with `--in-diff`, given the changed lines as a diff, running the whole workspace's tests on each mutant; it mutates a copy of the tree, and any missed mutant or timeout fails |
+| `rust-mutation` | cargo-mutants with `--in-diff`, given the changed lines as a diff, running the tests of the crate and of the crates that depend on it on each mutant; it mutates a copy of the tree, and any missed mutant or timeout fails |
 | `java-mutation` | PIT on the changed classes (`-DtargetClasses`), its XML report filtered to the changed lines; every mutant there must be killed, and a change with nothing to mutate (an interface) passes. The build declares pitest-maven with the plugin of its test library, or gradle-pitest-plugin with XML output |
 
 Python has no mutation profile: mutmut, its standard tool, cannot limit itself to a change and

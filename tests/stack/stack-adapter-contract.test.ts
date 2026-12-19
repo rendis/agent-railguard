@@ -117,6 +117,61 @@ describe("Stack adapter contract", () => {
     }
   });
 
+  it("leaves out workspace roots that compile nothing of their own", async () => {
+    const repository = await createTempRepository({
+      "rust/Cargo.toml": "[workspace]\nmembers = [\"crates/*\"]\n",
+      "rust/crates/foo/Cargo.toml": "[package]\nname = \"foo\"\nversion = \"0.1.0\"\n",
+      "rust-app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[workspace]\n",
+      "maven/pom.xml": "<project><packaging>pom</packaging><modules><module>a</module></modules></project>\n",
+      "maven/a/pom.xml": "<project><artifactId>a</artifactId></project>\n",
+      "gradle/settings.gradle": "include 'lib'\n",
+      "gradle/build.gradle": "",
+      "gradle/lib/build.gradle": "plugins { id 'java' }\n",
+      "gradle-app/build.gradle": "plugins { id 'java' }\n",
+      "gradle-app/src/main/java/App.java": "class App {}\n",
+      "gradle-app/plugin/build.gradle": "plugins { id 'java' }\n",
+      "python/pyproject.toml": "[tool.uv.workspace]\nmembers = [\"packages/*\"]\n",
+      "python/packages/core/pyproject.toml": "[project]\nname = \"core\"\n",
+    });
+    try {
+      const assessment = await new DefaultRepositoryAssessment(registeredStackAdapters()).assess(await new NodeRepositoryInventory().snapshot(repository.root));
+
+      expect(assessment.projectUnits.map((unit) => unit.root)).toEqual([
+        "gradle-app", "gradle-app/plugin", "gradle/lib", "maven/a", "python/packages/core", "rust-app", "rust/crates/foo",
+      ]);
+    } finally {
+      await repository.cleanup();
+    }
+  });
+
+  it("records which TypeScript and Python units depend on others", async () => {
+    const repository = await createTempRepository({
+      "package.json": '{"private":true,"workspaces":["packages/*"]}\n',
+      "packages/core/package.json": '{"name":"@acme/core","devDependencies":{"typescript":"6.0.3"}}\n',
+      "packages/core/tsconfig.json": "{}\n",
+      "packages/api/package.json": '{"name":"@acme/api","dependencies":{"@acme/core":"workspace:*","zod":"4.0.0"}}\n',
+      "packages/api/tsconfig.json": "{}\n",
+      "packages/web/package.json": '{"name":"web","devDependencies":{"@acme/api":"^1.0.0"}}\n',
+      "packages/web/tsconfig.json": "{}\n",
+      "py/shared/pyproject.toml": "[project]\nname = \"Shared_Lib\"\n",
+      "py/service/pyproject.toml": "[project]\nname = \"service\"\ndependencies = [\n  # the shared code\n  \"shared-lib>=1.0; python_version >= '3.12'\",\n  \"httpx\",\n]\n\n[dependency-groups]\ntest = [\"pytest\"]\n",
+    });
+    try {
+      const assessment = await new DefaultRepositoryAssessment(registeredStackAdapters()).assess(await new NodeRepositoryInventory().snapshot(repository.root));
+      const dependsOn = Object.fromEntries(assessment.projectUnits.map((unit) => [unit.root, unit.dependsOn ?? []]));
+
+      expect(dependsOn).toEqual({
+        "packages/api": ["packages/core"],
+        "packages/core": [],
+        "packages/web": ["packages/api"],
+        "py/service": ["py/shared"],
+        "py/shared": [],
+      });
+    } finally {
+      await repository.cleanup();
+    }
+  });
+
   it("combines a mixed monorepo and reports lockfile ambiguity as non-blocking evidence", async () => {
     const repository = await createTempRepository({
       "services/api/go.mod": "module example.com/api\n",
