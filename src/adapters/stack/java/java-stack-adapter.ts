@@ -33,20 +33,38 @@ export class JavaStackAdapter implements StackAdapter {
     );
     const diagnostics: Diagnostic[] = [];
     const contributions: StackAssessment["contributions"][number][] = [];
+    const workspaceRoots: RelativePosixPath[] = [];
+    // The build roots that hold a src directory of their own: each file under a src directory
+    // belongs to the nearest build root above it.
+    const sourceOwners = new Set<string>();
+    for (const entry of files) {
+      const parts = entry.path.split("/");
+      for (let depth = parts.length - 1; depth >= 0; depth -= 1) {
+        const directory = depth === 0 ? "." : parts.slice(0, depth).join("/");
+        if (!roots.has(directory as RelativePosixPath)) continue;
+        if (parts.slice(depth, -1).includes("src")) sourceOwners.add(directory);
+        break;
+      }
+    }
     for (const root of [...roots].sort(compareUtf8)) {
       const atRoot = files.filter((entry) => rootOf(entry.path) === root);
       const manifests = atRoot
         .filter((entry) => buildMarkers.has(posix.basename(entry.path)))
         .map((entry) => entry.path)
         .sort(compareUtf8);
-      // A Maven aggregator (packaging pom), and a Gradle build without a src directory whose
-      // projects sit below it, compile nothing: their modules are the units, and a change to their
-      // files reaches them as an inherited change. Building one would build every module again.
-      const prefix = root === "." ? "" : `${root}/`;
-      const modules = [...roots].some((other) => other !== root && other.startsWith(prefix));
+      // A Maven aggregator (packaging pom; every module has a pom.xml of its own), and a Gradle
+      // build whose sources all sit in projects with a build file of their own, compile nothing:
+      // their modules are the units, and a change to their shared files reaches them. Building one
+      // would build every module again. A Gradle build keeps a source directory no project below
+      // claims, its own or a project's that settings.gradle configures without a build file.
+      const holdsSources = sourceOwners.has(root);
+      const modulesBelow = [...roots].some((other) => other !== root && (root === "." || other.startsWith(`${root}/`)));
       const compiles = await Promise.all(manifests.map(async (path) =>
-        posix.basename(path) === "pom.xml" ? !(await aggregates(snapshot, path)) : !modules || files.some((entry) => entry.path.startsWith(`${prefix}src/`))));
-      if (!compiles.some(Boolean)) continue;
+        posix.basename(path) === "pom.xml" ? !(await aggregates(snapshot, path)) : holdsSources || !modulesBelow));
+      if (!compiles.some(Boolean)) {
+        workspaceRoots.push(root);
+        continue;
+      }
       const systems = new Set(
         manifests.map((path) => (posix.basename(path) === "pom.xml" ? "maven" : "gradle")),
       );
@@ -83,6 +101,7 @@ export class JavaStackAdapter implements StackAdapter {
     return Object.freeze({
       contributions: Object.freeze(contributions),
       diagnostics: Object.freeze(diagnostics.sort(compareDiagnostics)),
+      ...(workspaceRoots.length === 0 ? {} : { workspaceRoots: Object.freeze(workspaceRoots) }),
     });
   }
 }

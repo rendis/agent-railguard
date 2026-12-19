@@ -130,15 +130,26 @@ describe("Stack adapter contract", () => {
       "gradle-app/build.gradle": "plugins { id 'java' }\n",
       "gradle-app/src/main/java/App.java": "class App {}\n",
       "gradle-app/plugin/build.gradle": "plugins { id 'java' }\n",
+      "gradle-shared/settings.gradle": "include 'app', 'core'\n",
+      "gradle-shared/build.gradle": "subprojects { apply plugin: 'java' }\n",
+      "gradle-shared/app/build.gradle": "",
+      "gradle-shared/core/src/main/java/Core.java": "class Core {}\n",
+      "python-tests/pyproject.toml": "[tool.uv.workspace]\nmembers = [\"packages/*\"]\n",
+      "python-tests/tests/test_flow.py": "def test_flow():\n    pass\n",
+      "python-tests/packages/a/pyproject.toml": "[project]\nname = \"a\"\n",
       "python/pyproject.toml": "[tool.uv.workspace]\nmembers = [\"packages/*\"]\n",
       "python/packages/core/pyproject.toml": "[project]\nname = \"core\"\n",
     });
     try {
       const assessment = await new DefaultRepositoryAssessment(registeredStackAdapters()).assess(await new NodeRepositoryInventory().snapshot(repository.root));
 
+      // A root keeps its unit while it holds code no unit below claims: a Gradle project that
+      // settings.gradle configures without a build file of its own, or tests at a uv root.
       expect(assessment.projectUnits.map((unit) => unit.root)).toEqual([
-        "gradle-app", "gradle-app/plugin", "gradle/lib", "maven/a", "python/packages/core", "rust-app", "rust/crates/foo",
+        "gradle-app", "gradle-app/plugin", "gradle-shared", "gradle-shared/app", "gradle/lib", "maven/a",
+        "python-tests", "python-tests/packages/a", "python/packages/core", "rust-app", "rust/crates/foo",
       ]);
+      expect(assessment.workspaceRoots?.map(({ root, language }) => `${language}:${root}`)).toEqual(["java:gradle", "java:maven", "python:python", "rust:rust"]);
     } finally {
       await repository.cleanup();
     }
@@ -155,6 +166,8 @@ describe("Stack adapter contract", () => {
       "packages/web/tsconfig.json": "{}\n",
       "py/shared/pyproject.toml": "[project]\nname = \"Shared_Lib\"\n",
       "py/service/pyproject.toml": "[project]\nname = \"service\"\ndependencies = [\n  # the shared code\n  \"shared-lib>=1.0; python_version >= '3.12'\",\n  \"httpx\",\n]\n\n[dependency-groups]\ntest = [\"pytest\"]\n",
+      "py/poetry-app/pyproject.toml": "[tool.poetry]\nname = \"poetry-app\"\n\n[tool.poetry.group.dev.dependencies]\nshared_lib = { path = \"../shared\", develop = true }\n",
+      "py/legacy/requirements.txt": "-e ../poetry-app\nrequests==2.32.0\n",
     });
     try {
       const assessment = await new DefaultRepositoryAssessment(registeredStackAdapters()).assess(await new NodeRepositoryInventory().snapshot(repository.root));
@@ -164,6 +177,8 @@ describe("Stack adapter contract", () => {
         "packages/api": ["packages/core"],
         "packages/core": [],
         "packages/web": ["packages/api"],
+        "py/legacy": ["py/poetry-app"],
+        "py/poetry-app": ["py/shared"],
         "py/service": ["py/shared"],
         "py/shared": [],
       });

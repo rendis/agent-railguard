@@ -116,9 +116,19 @@ function testDeclarationsIn(path: string, content: string): readonly Declaration
  */
 function tableTests(content: string, code: string): { index: number; header: number; name: string }[] {
   const found: { index: number; header: number; name: string }[] = [];
-  for (const match of content.matchAll(/(?<![.\w$])(?:it|test)(?:\.(?:only|skip|concurrent|sequential|failing|fails))*\.(?:each|for)\s*(?=[(`])/gu)) {
+  for (const match of content.matchAll(/(?<![.\w$])(?:it|test)(?:\.(?:only|skip|concurrent|sequential|failing|fails))*\.(?:each|for)\s*(?=[(`<])/gu)) {
     if (!inCode(code, content, match)) continue;
-    const open = match.index + match[0].length;
+    let open = match.index + match[0].length;
+    // A typed table, `it.each<Case>(cases)`: skip its type arguments, an arrow's `=>` included.
+    if (code[open] === "<") {
+      let depth = 0;
+      for (; open < code.length; open += 1) {
+        if (code[open] === "<") depth += 1;
+        else if (code[open] === ">" && code[open - 1] !== "=" && (depth -= 1) === 0) break;
+      }
+      open = code.slice(open + 1).search(/\S/u) + open + 1;
+      if (!"(`".includes(code[open] ?? "")) continue;
+    }
     const close = closing(code, open);
     if (close === undefined) continue;
     const call = /^\s*\(\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|`((?:\\.|[^`\\])*)`)/u.exec(content.slice(close + 1));

@@ -172,19 +172,26 @@ export function changesForUnit(changes: ChangeSet, unitRoot: string, unitRoots: 
 
 /**
  * Whether the change touched a file the unit's tools inherit: one directly in a directory above
- * the unit (a lockfile, a root manifest or shared configuration), or one no unit owns (a build's
- * shared configuration such as `gradle/libs.versions.toml` or `.cargo/config.toml`, which an
- * aggregator that is no unit holds). Documentation does not count.
+ * the unit (a lockfile, a root manifest or shared configuration), or one anywhere in a workspace
+ * root above it that no unit of its language holds (`gradle/libs.versions.toml`,
+ * `.cargo/config.toml`). Documentation does not count.
  */
-export function inheritsChange(changes: ChangeSet, unitRoot: string, unitRoots: readonly string[] = []): boolean {
+export function inheritsChange(
+  changes: ChangeSet,
+  unitRoot: string,
+  unitRoots: readonly string[] = [],
+  workspaceRoots: readonly string[] = [],
+): boolean {
   if (unitRoot === ".") return false;
   const parts = unitRoot.split("/");
   const above = new Set(parts.map((_, index) => parts.slice(0, index).join("/")));
-  const owned = (path: string) => unitRoots.some((root) => root === "." || path.startsWith(`${root}/`));
+  const within = (path: string, root: string) => root === "." || path.startsWith(`${root}/`);
+  const workspaces = workspaceRoots.filter((root) => root !== unitRoot && within(unitRoot, root));
   return [...changes.files.keys(), ...changes.deleted].some((path) => {
     const slash = path.lastIndexOf("/");
-    return (above.has(slash < 0 ? "" : path.slice(0, slash)) || (unitRoots.length > 0 && !owned(path)))
-      && !/(?:\.(?:md|mdx|txt|rst|adoc)|(?:^|\/)(?:LICENSE[^/]*|\.gitignore|\.gitattributes))$/u.test(path);
+    const shared = above.has(slash < 0 ? "" : path.slice(0, slash))
+      || (workspaces.some((root) => within(path, root)) && !unitRoots.some((root) => within(path, root)));
+    return shared && !/(?:\.(?:md|mdx|txt|rst|adoc)|(?:^|\/)(?:LICENSE[^/]*|\.gitignore|\.gitattributes))$/u.test(path);
   });
 }
 

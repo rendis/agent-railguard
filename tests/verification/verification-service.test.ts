@@ -234,14 +234,21 @@ describe("VerificationService", () => {
     expect(ran("apps/docs")).toEqual([]);
   });
 
-  it("runs the units below a shared file that no unit owns", async () => {
-    const provider = recordingProvider(() => passed());
-    const changes: ChangeSet = { base: "a".repeat(40), baseRef: "main", files: new Map([["gradle/libs.versions.toml", "all"]]), deleted: [], staged: false };
-    const { service } = await serviceFor({ ...provider, kinds: ["command"] }, ["verification-profile:java-quality"], {}, [{ root: "lib", language: "java" }, { root: "app", language: "java" }], changes);
+  it("runs the units of a workspace root when its shared files change, whatever unit holds the repository", async () => {
+    const units = [
+      ".", { root: "java", language: "java", workspace: true as const },
+      { root: "java/lib", language: "java" }, { root: "java/app", language: "java" },
+    ];
+    const ran = async (path: string) => {
+      const provider = recordingProvider(() => passed());
+      const changes: ChangeSet = { base: "a".repeat(40), baseRef: "main", files: new Map([[path, "all"]]), deleted: [], staged: false };
+      const { service } = await serviceFor({ ...provider, kinds: ["command"] }, ["verification-profile:java-quality"], {}, units, changes);
+      await service.run({ root: "/repo", stage: "check", changed: true });
+      return new Set(provider.requests.map((request) => request.unitRoot));
+    };
 
-    await service.run({ root: "/repo", stage: "check", changed: true });
-
-    expect(new Set(provider.requests.map((request) => request.unitRoot))).toEqual(new Set(["lib", "app"]));
+    expect(await ran("java/gradle/libs.versions.toml")).toEqual(new Set(["java/lib", "java/app"]));
+    expect(await ran(".github/workflows/ci.yml")).toEqual(new Set());
   });
 
   it("does not run a unit for a documentation change above it", async () => {
@@ -396,21 +403,22 @@ async function serviceFor(
   provider: CheckProvider,
   selections: readonly string[] | null,
   inputs: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {},
-  units: readonly (string | { readonly root: string; readonly language: string; readonly dependsOn?: readonly string[] })[] = ["."],
+  units: readonly (string | { readonly root: string; readonly language: string; readonly dependsOn?: readonly string[]; readonly workspace?: true })[] = ["."],
   changes?: ChangeSet,
   script: ScriptFake = {},
   baseProject: string | null = null,
   concurrency?: number,
 ): Promise<{ service: VerificationService; steps: string[] }> {
   const catalog = await loadCatalog();
-  const projectUnits = units.map((unit) => typeof unit === "string"
+  const workspaceRoots = units.flatMap((unit) => typeof unit !== "string" && unit.workspace === true ? [{ root: unit.root, language: languageId(unit.language) }] : []);
+  const projectUnits = units.filter((unit) => typeof unit === "string" || unit.workspace !== true).map((unit) => typeof unit === "string"
     ? { id: unit, root: unit, languages: [languageId("go")] }
     : { id: unit.root, root: unit.root, languages: [languageId(unit.language)], ...(unit.dependsOn === undefined ? {} : { dependsOn: unit.dependsOn }) });
   const scan = {
     kind: "ready",
     snapshot: { realRoot: "/repo" },
     catalog,
-    assessment: { projectUnits },
+    assessment: { projectUnits, workspaceRoots },
     desired: selections === null
       ? null
       : {

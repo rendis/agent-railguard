@@ -36,6 +36,18 @@ export class PythonStackAdapter implements StackAdapter {
     const contributions: StackAssessment["contributions"][number][] = [];
     const names = new Map<string, RelativePosixPath>();
     const requires = new Map<RelativePosixPath, readonly string[]>();
+    const workspaceRoots: RelativePosixPath[] = [];
+    // The roots that hold Python code of their own: each .py file belongs to the nearest root above it.
+    const codeOwners = new Set<string>();
+    for (const entry of files.filter((file) => file.path.endsWith(".py"))) {
+      const parts = entry.path.split("/");
+      for (let depth = parts.length - 1; depth >= 0; depth -= 1) {
+        const directory = depth === 0 ? "." : parts.slice(0, depth).join("/");
+        if (!roots.has(directory as RelativePosixPath)) continue;
+        codeOwners.add(directory);
+        break;
+      }
+    }
     for (const root of [...roots].sort(compareUtf8)) {
       const pyproject = pyprojects.find((entry) => rootOf(entry.path) === root);
       if (pyproject !== undefined) {
@@ -48,9 +60,12 @@ export class PythonStackAdapter implements StackAdapter {
           continue;
         }
         const metadata = projectMetadata(source);
-        // A uv workspace root without a project of its own holds no package: its members are the
-        // units, and a change to its shared files reaches them as an inherited change.
-        if (metadata?.virtual === true && !requirementFiles.some((entry) => rootOf(entry.path) === root)) continue;
+        // A uv workspace root without a project or Python code of its own holds nothing to check:
+        // its members are the units, and a change to its shared files reaches them.
+        if (metadata?.virtual === true && !codeOwners.has(root) && !requirementFiles.some((entry) => rootOf(entry.path) === root)) {
+          workspaceRoots.push(root);
+          continue;
+        }
         if (metadata?.name !== undefined) names.set(metadata.name, root);
         requires.set(root, metadata?.requires ?? []);
       }
@@ -81,11 +96,27 @@ export class PythonStackAdapter implements StackAdapter {
         }),
       );
     }
-    // A project depends on a sibling by its normalized name (PEP 503), whatever source links it:
-    // a uv workspace member, a path dependency or an editable install.
+    // A project depends on a sibling by its normalized name (PEP 503), whatever source links it
+    // (a uv workspace member, a Poetry path dependency), or by the path of an editable install a
+    // requirements file names (`-e ../shared`).
+    const editable = new Map<RelativePosixPath, RelativePosixPath[]>();
+    for (const file of requirementFiles) {
+      let source: string;
+      try {
+        source = decoder.decode((await snapshot.read(file.path, 1024 * 1024)).bytes.copy());
+      } catch {
+        continue;
+      }
+      for (const match of source.matchAll(/^[ \t]*(?:-e|--editable)[ \t]+(?:file:)?(\.{1,2}\/[^\s#;\[]*)/gmu)) {
+        const target = posix.normalize(posix.join(posix.dirname(file.path), match[1]!)).replace(/\/$/u, "") || ".";
+        if (roots.has(target as RelativePosixPath)) editable.set(rootOf(file.path), [...(editable.get(rootOf(file.path)) ?? []), target as RelativePosixPath]);
+      }
+    }
     return Object.freeze({
+      ...(workspaceRoots.length === 0 ? {} : { workspaceRoots: Object.freeze(workspaceRoots) }),
       contributions: Object.freeze(contributions.map((contribution) => {
-        const dependsOn = (requires.get(contribution.root) ?? []).flatMap((name) => names.get(name) ?? []).filter((root) => root !== contribution.root);
+        const dependsOn = [...(requires.get(contribution.root) ?? []).flatMap((name) => names.get(name) ?? []), ...(editable.get(contribution.root) ?? [])]
+          .filter((root) => root !== contribution.root);
         return dependsOn.length === 0 ? contribution : Object.freeze({ ...contribution, dependsOn: Object.freeze([...new Set(dependsOn)].sort(compareUtf8)) });
       })),
       diagnostics: Object.freeze(diagnostics.sort(compareDiagnostics)),
@@ -107,19 +138,28 @@ function projectMetadata(source: string): { name?: string; requires: string[]; v
   const table = (value: unknown): Record<string, unknown> => (value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {});
   const project = table(document.project);
   const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
+  const tool = table(document.tool);
+  const poetry = table(tool.poetry);
   const requirements = [
     ...strings(project.dependencies),
     ...Object.values(table(project["optional-dependencies"])).flatMap(strings),
     ...Object.values(table(document["dependency-groups"])).flatMap(strings),
+    ...strings(table(tool.uv)["dev-dependencies"]),
   ];
-  const requires = requirements.flatMap((requirement) => {
-    const name = /^\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)/u.exec(requirement)?.[1];
-    return name === undefined ? [] : [normalized(name)];
-  });
+  const requires = [
+    ...requirements.flatMap((requirement) => {
+      const name = /^\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)/u.exec(requirement)?.[1];
+      return name === undefined ? [] : [name];
+    }),
+    // Poetry names a dependency by its key, in its main table and in each group's.
+    ...Object.keys(table(poetry.dependencies)),
+    ...Object.values(table(poetry.group)).flatMap((group) => Object.keys(table(table(group).dependencies))),
+  ].map(normalized);
+  const name = typeof project.name === "string" ? project.name : typeof poetry.name === "string" ? poetry.name : undefined;
   return {
-    ...(typeof project.name === "string" ? { name: normalized(project.name) } : {}),
+    ...(name === undefined ? {} : { name: normalized(name) }),
     requires,
-    virtual: document.project === undefined && table(table(document.tool).uv).workspace !== undefined,
+    virtual: document.project === undefined && table(tool.uv).workspace !== undefined,
   };
 }
 

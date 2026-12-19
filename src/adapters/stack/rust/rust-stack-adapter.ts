@@ -23,8 +23,10 @@ export class RustStackAdapter implements StackAdapter {
   public async assess(snapshot: RepositorySnapshot): Promise<StackAssessment> {
     const files = snapshot.entries.filter((entry): entry is RepositoryFileEntry => entry.kind === "file");
     const roots = new Set<RelativePosixPath>();
+    const workspaceRoots: RelativePosixPath[] = [];
     for (const manifest of files.filter((entry) => posix.basename(entry.path) === "Cargo.toml")) {
-      if (!(await isVirtual(snapshot, manifest.path))) roots.add(rootOf(manifest.path));
+      if (await isVirtual(snapshot, manifest.path)) workspaceRoots.push(rootOf(manifest.path));
+      else roots.add(rootOf(manifest.path));
     }
     const contributions = [...roots].sort(compareUtf8).map((root) => {
       const manifests = files
@@ -43,7 +45,7 @@ export class RustStackAdapter implements StackAdapter {
         nativeTasks: Object.freeze([]),
       });
     });
-    return Object.freeze({ contributions: Object.freeze(contributions), diagnostics: Object.freeze([]) });
+    return Object.freeze({ contributions: Object.freeze(contributions), diagnostics: Object.freeze([]), ...(workspaceRoots.length === 0 ? {} : { workspaceRoots: Object.freeze(workspaceRoots.sort(compareUtf8)) }) });
   }
 }
 

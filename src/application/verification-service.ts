@@ -170,6 +170,7 @@ export class VerificationService {
       )
       .sort((left, right) => compareUtf8(left.ref, right.ref));
     const projectUnits = scan.assessment.projectUnits;
+    const closures = new Map<string, readonly string[]>();
     if (!request.changed) {
       const steps = planFullSteps(profiles(), projectUnits, selectedInputs, this.#dependencies.providers);
       return await this.#runFull(request, scan.snapshot.realRoot, steps, progress);
@@ -226,6 +227,7 @@ export class VerificationService {
       const hook = request.gitHook === "commit-msg" ? "pre-commit" : request.gitHook;
       const leftOut = hook !== undefined && inputs.git_hooks !== undefined && !inputs.git_hooks.includes(hook);
       for (const unit of profileUnits(profile, projectUnits)) {
+        if (!closures.has(unit)) closures.set(unit, dependencies(projectUnits, unit));
         for (const check of checks) {
           const later = request.gitHook === "pre-commit" && messageKinds.includes(check.kind);
           if (leftOut || later) {
@@ -249,10 +251,11 @@ export class VerificationService {
           const scoped = (judged: ChangeSet) => changesForUnit(judged, unit, unitRoots);
           // A unit inherits a change above it, and one in a unit it depends on, directly or not:
           // its own tests may break on what it uses.
-          const allRoots = projectUnits.map((candidate) => candidate.root);
-          const reaches = (judged: ChangeSet, root: string) => !unitUnchanged(changesForUnit(judged, root, unitRoots), root) || inheritsChange(judged, root, allRoots);
+          const languages = profile.applies?.languages ?? [];
+          const workspaces = (scan.assessment.workspaceRoots ?? []).filter((workspace) => languages.includes(workspace.language)).map((workspace) => workspace.root);
+          const reaches = (judged: ChangeSet, root: string) => !unitUnchanged(changesForUnit(judged, root, unitRoots), root) || inheritsChange(judged, root, unitRoots, workspaces);
           const inherits = (judged: ChangeSet) => unitRoots.length > 0
-            && (inheritsChange(judged, unit, allRoots) || dependencies(projectUnits, unit).some((root) => reaches(judged, root)));
+            && (inheritsChange(judged, unit, unitRoots, workspaces) || (closures.get(unit) ?? []).some((root) => reaches(judged, root)));
           const untouched = (judged: ChangeSet) => unitUnchanged(scoped(judged), unit) && !inherits(judged);
           const checkRequest = (repositoryRoot: string, judged: ChangeSet): CheckRequest => ({
             repositoryRoot,

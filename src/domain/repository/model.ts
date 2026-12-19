@@ -80,6 +80,11 @@ export interface ProjectUnitContribution {
 export interface StackAssessment {
   readonly contributions: readonly ProjectUnitContribution[];
   readonly diagnostics: readonly Diagnostic[];
+  /**
+   * Roots of workspaces that compile nothing of their own and so are no unit (a Cargo virtual
+   * manifest, a Maven aggregator): a change to their shared files reaches the units below them.
+   */
+  readonly workspaceRoots?: readonly RelativePosixPath[];
 }
 
 export interface StackAdapter {
@@ -101,6 +106,12 @@ export interface RepositoryAssessmentResult {
   readonly snapshotFingerprint: Sha256Digest;
   readonly projectUnits: readonly ProjectUnit[];
   readonly diagnostics: readonly Diagnostic[];
+  readonly workspaceRoots?: readonly WorkspaceRoot[];
+}
+
+export interface WorkspaceRoot {
+  readonly root: RelativePosixPath;
+  readonly language: LanguageId;
 }
 
 export interface RepositoryAssessment {

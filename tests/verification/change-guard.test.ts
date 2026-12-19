@@ -192,11 +192,12 @@ describe("change guard rules", () => {
       "  a    | b",
       "  ${1} | ${2}",
       "`(\"adds $a and $b\", ({ a, b }) => expect(add(a, b)).toBe(a + b));",
+      "it.each<{ n: number; f: () => void }>([{ n: 1, f: () => {} }])(\"typed $n\", ({ n }) => expect(n).toBe(1));",
       "// it.each([1])(\"commented out\", () => {});",
       "",
     ].join("\n");
 
-    expect(testNames("src/math.test.ts", before)).toEqual(["squares %i", "keeps $a", "adds $a and $b"]);
+    expect(testNames("src/math.test.ts", before)).toEqual(["squares %i", "keeps $a", "adds $a and $b", "typed $n"]);
     const after = before.replace(/test\.concurrent\.for[^\n]*\n/u, "");
     expect(testChanges([{ path: "src/math.test.ts", before, after }]).removed).toEqual(["src/math.test.ts: test keeps $a removed"]);
   });

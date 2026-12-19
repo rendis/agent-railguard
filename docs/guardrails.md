@@ -64,16 +64,18 @@ runs from its reactor's root, the outermost pom.xml that lists it, with `-pl <mo
 (which also resolves its sibling modules), and Gradle runs the `test` of the projects its
 `buildDependents` plan names. TypeScript and Python packages run on their own, so there a unit's
 checks run when a package it depends on changed, directly or through another: a workspace package
-named in its package.json, or a sibling project its pyproject.toml requires. The verify script runs
+named in its package.json, or a sibling project its pyproject.toml requires (`[project]`
+dependencies, optional dependencies and dependency groups, uv dev dependencies, Poetry
+dependencies) or a requirements file installs as editable (`-e ../shared`). The verify script runs
 every unit, so there each module tests itself.
 
 A workspace root that compiles nothing of its own is no unit: a Cargo virtual manifest, a Maven
-aggregator (packaging `pom`), a Gradle build without `src/` whose projects sit below it, a uv
-workspace root without a `[project]`, and a TypeScript workspace root without a tsconfig.json.
-Building one would build every member a second time. A change to its files (the lockfile, the
-root manifest, `gradle/libs.versions.toml`, `.cargo/config.toml`) reaches its members: a unit
-inherits a change to a file directly in a directory above it or to one no unit owns. A Gradle
-root with sources of its own runs only its own tasks (`:test`).
+aggregator (packaging `pom`), a Gradle build whose sources all sit in projects with a build file
+of their own, a uv workspace root without a `[project]` or Python code of its own, and a
+TypeScript workspace root without a tsconfig.json. Building one would build every member a second
+time. A change to its shared files (the lockfile, the root manifest, `gradle/libs.versions.toml`,
+`.cargo/config.toml`) reaches the units below it: a unit inherits a change to a file directly in a
+directory above it, or anywhere in such a workspace root outside the units of its language.
 
 Mutation of changed lines also runs for Rust and Java:
 
