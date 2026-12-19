@@ -32,7 +32,72 @@ export function withoutGitRepository(environment: NodeJS.ProcessEnv): NodeJS.Pro
   return clean;
 }
 
-/** Runs a command without a shell, capturing bounded output. */
+/** Live process groups this runner started, so a signal that ends Railguard ends them too. */
+const groups = new Set<number>();
+let forwarding = false;
+
+function killGroup(pid: number): void {
+  try {
+    if (process.platform === "win32") spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    else process.kill(-pid, "SIGKILL");
+  } catch {
+    // The group already ended.
+  }
+}
+
+/**
+ * A command runs in a process group of its own, so a timeout or an abort ends every process it
+ * started (a shell's children included), not only the first one. The group no longer receives the
+ * terminal's signals, so Railguard passes an interrupt or termination on to the groups it started.
+ */
+function forwardSignals(): void {
+  if (forwarding || process.platform === "win32") return;
+  forwarding = true;
+  process.on("exit", () => {
+    for (const pid of groups) killGroup(pid);
+  });
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    process.once(signal, () => {
+      for (const pid of groups) killGroup(pid);
+      // The default action then ends Railguard as the signal would have.
+      if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
+    });
+  }
+}
+
+/** The last bytes of a stream, from the first whole line on, and how many were left out before them. */
+class Tail {
+  #chunks: Buffer[] = [];
+  #size = 0;
+  #dropped = 0;
+
+  public push(chunk: Buffer): void {
+    this.#chunks.push(chunk);
+    this.#size += chunk.byteLength;
+    while (this.#size > maximumOutputBytes && this.#chunks.length > 1) {
+      const first = this.#chunks.shift()!;
+      this.#size -= first.byteLength;
+      this.#dropped += first.byteLength;
+    }
+  }
+
+  public text(): { readonly text: string; readonly dropped: number } {
+    let buffer = Buffer.concat(this.#chunks);
+    let dropped = this.#dropped;
+    if (buffer.byteLength > maximumOutputBytes) {
+      dropped += buffer.byteLength - maximumOutputBytes;
+      buffer = buffer.subarray(buffer.byteLength - maximumOutputBytes);
+    }
+    if (dropped > 0) {
+      const newline = buffer.indexOf(10);
+      dropped += newline + 1;
+      buffer = buffer.subarray(newline + 1);
+    }
+    return { text: buffer.toString("utf8"), dropped };
+  }
+}
+
+/** Runs a command without a shell, capturing the end of its output. */
 export class NodeProcessRunner implements ProcessRunner {
   /** `environment` is read on every run; without it a command inherits this process's environment. */
   public constructor(private readonly environment?: () => NodeJS.ProcessEnv) {}
@@ -42,11 +107,12 @@ export class NodeProcessRunner implements ProcessRunner {
     args: readonly string[],
     options: ProcessOptions,
   ): Promise<ProcessResult> {
+    forwardSignals();
     return await new Promise((resolve) => {
-      const stdout: Buffer[] = [];
-      const stderr: Buffer[] = [];
-      let size = 0;
+      const stdout = new Tail();
+      const stderr = new Tail();
       let timedOut = false;
+      let settled = false;
       const child = spawn(command, [...args], {
         cwd: options.cwd,
         ...(this.environment === undefined && options.env === undefined
@@ -54,32 +120,46 @@ export class NodeProcessRunner implements ProcessRunner {
           : { env: { ...(this.environment?.() ?? process.env), ...options.env } }),
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
-        ...(options.signal === undefined ? {} : { signal: options.signal }),
+        detached: process.platform !== "win32",
       });
-      const collect = (target: Buffer[]) => (chunk: Buffer) => {
-        if (size >= maximumOutputBytes) return;
-        size += chunk.byteLength;
-        target.push(chunk);
+      if (child.pid !== undefined) groups.add(child.pid);
+      child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+      child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
+      let drain: NodeJS.Timeout | null = null;
+      const stop = () => {
+        if (child.pid !== undefined) killGroup(child.pid);
+        else child.kill("SIGKILL");
+        // A process that left the group can hold the pipes open; stop waiting for it.
+        drain ??= setTimeout(() => finish(null), 5_000);
       };
-      child.stdout.on("data", collect(stdout));
-      child.stderr.on("data", collect(stderr));
       const timer = options.timeoutMs === undefined
         ? null
         : setTimeout(() => {
             timedOut = true;
-            child.kill("SIGKILL");
+            stop();
           }, options.timeoutMs);
-      const finish = (exitCode: number | null, extra = "") => {
+      const abort = () => stop();
+      options.signal?.addEventListener("abort", abort, { once: true });
+      if (options.signal?.aborted === true) stop();
+      function finish(exitCode: number | null, extra = "") {
+        if (settled) return;
+        settled = true;
         if (timer !== null) clearTimeout(timer);
+        if (drain !== null) clearTimeout(drain);
+        options.signal?.removeEventListener("abort", abort);
+        if (child.pid !== undefined) groups.delete(child.pid);
+        const out = stdout.text();
+        const err = stderr.text();
+        const dropped = out.dropped + err.dropped;
         resolve(Object.freeze({
           exitCode,
-          stdout: Buffer.concat(stdout).toString("utf8"),
-          stderr: `${Buffer.concat(stderr).toString("utf8")}${extra}`,
+          stdout: out.text,
+          stderr: `${dropped > 0 ? `[${dropped} earlier bytes of output were left out]\n` : ""}${err.text}${extra}`,
           timedOut,
         }));
-      };
+      }
       child.on("error", (error) => finish(null, error.message));
-      child.on("close", (code) => finish(timedOut ? null : code));
+      child.on("close", (code) => finish(timedOut || options.signal?.aborted === true ? null : code));
     });
   }
 }

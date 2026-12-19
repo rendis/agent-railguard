@@ -125,7 +125,9 @@ installed) cannot run, anything else fails. `command-coverage`, `command-e2e` an
 one file or a directory of them; or a mutation-testing-elements JSON) and apply Railguard's common
 rule to it. `params.report` is that report's path in the unit; `{reports}`, there and in the
 command, is a fresh directory for reports, and `{changed_ranges}` lists the changed source lines
-as `path:start-end`. A rule the tools do not decide, such as coverage of
+as `path:start-end`. With `--changed` checks run concurrently; `params.exclusive: true` runs a
+check afterwards, alone, for tools that share a build directory without a lock (Maven's `target/`)
+or whose timing other load would skew (mutation timeouts). A rule the tools do not decide, such as coverage of
 changed lines, is a `CheckProvider` with its `kinds`, and profiles declare checks that use them;
 hooks only invoke those commands. Installing a skill does not enable hooks
 and selecting hooks does not install skills. A gate does not declare which profile it

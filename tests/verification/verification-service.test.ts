@@ -228,6 +228,36 @@ describe("VerificationService", () => {
     expect(report.results.map((result) => result.check)).toEqual(["format", "vet", "test"]);
   });
 
+  it("runs an exclusive check alone, after the others", async () => {
+    const changes: ChangeSet = { base: "a".repeat(40), baseRef: "main", files: new Map([["main.go", "all"]]), deleted: [], staged: false };
+    let running = 0;
+    const overlapped: string[] = [];
+    const order: string[] = [];
+    const base = recordingProvider(() => passed());
+    const provider: CheckProvider = {
+      ...base,
+      kinds: [...base.kinds, "go-mutation"],
+      async run(kind) {
+        running += 1;
+        if (running > 1 && kind === "go-mutation") overlapped.push(kind);
+        await new Promise((done) => setTimeout(done, 10));
+        if (kind === "go-mutation" && running > 1) overlapped.push(kind);
+        running -= 1;
+        order.push(kind);
+        return passed();
+      },
+    };
+    const { service } = await serviceFor(
+      provider, ["verification-profile:go-mutation", "verification-profile:go-quality"], {}, ["."], changes, {}, null, 4,
+    );
+
+    const report = await service.run({ root: "/repo", stage: "verify", changed: true });
+
+    expect(overlapped).toEqual([]);
+    expect(order.at(-1)).toBe("go-mutation");
+    expect(report.results.map((result) => result.kind).indexOf("go-mutation")).toBeLessThan(report.results.length - 1);
+  });
+
   it("reports a changed-mode check kind without provider as unavailable", async () => {
     const changes: ChangeSet = { base: "a".repeat(40), baseRef: "main", files: new Map([["main.go", "all"]]), deleted: [], staged: false };
     const { service } = await serviceFor(
