@@ -96,6 +96,17 @@ describe("change guard rules", () => {
       .toEqual(["a.test.ts: test adds removed"]);
   });
 
+  it("reads tests past what only a parser can tell from code", () => {
+    // A backtick in a regular expression or JSX text opens no template.
+    expect(testNames("a.test.ts", "const re = /`/;\nit(\"one\", () => {});\nit(\"two\", () => {});\nconst t = `x`;\n")).toEqual(["one", "two"]);
+    expect(testNames("a.test.tsx", "const view = <p>src/*.ts don't</p>;\nit(\"renders\", () => {});\n")).toEqual(["renders"]);
+    expect(testNames("a.test.ts", "const re = /[/*]/;\nit(\"one\", () => {});\n// it(\"gone\", () => {});\nconst s = `${it(\"x\")}`;\n")).toEqual(["one", "x"]);
+    // Rust nests block comments; a line comment may sit between the attribute and the function.
+    expect(testNames("tests/a.rs", "/* outer /* inner */ #[test] fn hidden() {} */\n#[test] // flaky\nfn shown() {}\n#[test]\n// note\nfn also() {}\n")).toEqual(["shown", "also"]);
+    // A Java text block is a string.
+    expect(testNames("ATest.java", "class ATest {\n  String s = \"\"\"\n    src/*.java @Test void fake() {}\n    \"\"\";\n  @Test void real() {}\n}\n")).toEqual(["real"]);
+  });
+
   it("reads Rust integration tests, symbols and suppressions without mistaking lifetimes or raw strings", () => {
     const tests = [
       "use orders::Total;",

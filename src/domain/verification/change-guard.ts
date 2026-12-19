@@ -1,3 +1,4 @@
+import { parse } from "@babel/parser";
 import type { ChangedLines } from "./checks.js";
 
 export const maxConfigBytes = 256 * 1024;
@@ -53,7 +54,7 @@ const testDeclarations: readonly { readonly file: RegExp; readonly declaration: 
   { file: /(?:(?:^|\/)test_[^/]*|_test)\.py$/u, declaration: /^[ \t]*(?:async[ \t]+)?def[ \t]+(test\w*)[ \t]*\(/gmu },
   { file: /(?:Test|Tests|IT)\.java$/u, declaration: /@(?:Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate)\b(?:\([^)]*\))?(?:\s*@[\w.]+(?:\([^)]*\))?)*\s+[^(;{@]*?\b(\w+)\s*\(/gmu },
   // Cargo's integration tests; a unit test inside a source file's `mod tests` is not read.
-  { file: /(?:^|\/)tests\/.*\.rs$/u, declaration: /#\[(?:(?:\w+::)*test|rstest|test_case)\b(?:[^[\]]|\[[^\]]*\])*\](?:\s*(?:\/\/\/[^\n]*|#\[(?:[^[\]]|\[[^\]]*\])*\]))*\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|unsafe)\s+)*fn\s+(\w+)[^{;]*\{/gmu },
+  { file: /(?:^|\/)tests\/.*\.rs$/u, declaration: /#\[(?:(?:\w+::)*test|rstest|test_case)\b(?:[^[\]]|\[[^\]]*\])*\](?:\s*#\[(?:[^[\]]|\[[^\]]*\])*\])*\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|unsafe)\s+)*fn\s+(\w+)[^{;]*\{/gmu },
   { file: /\.feature$/u, declaration: /^[ \t]*(?:Scenario(?: Outline| Template)?|Example):[ \t]*(.*?)[ \t]*$/gmu },
 ];
 
@@ -79,13 +80,17 @@ function testDeclarationsIn(path: string, content: string): readonly Declaration
   if (rule === undefined) return [];
   const syntax = syntaxOf(path);
   const code = syntax === undefined ? content : blankLiterals(content, syntax);
-  // Names are read from the content, where a test's name string survives; a match that starts
-  // inside a comment or a string is no declaration, or commenting a test out would hide its removal.
-  const matches = [...content.matchAll(rule.declaration)].filter((match) => inCode(code, content, match));
+  // A JavaScript test's name is a string, so its declarations are read from the content, and one
+  // that starts inside a comment or a string is no declaration (commenting a test out would hide
+  // its removal). Every other language names a test with an identifier, read from the code.
+  const named = syntax === "js" || syntax === undefined;
+  const matches = named
+    ? [...content.matchAll(rule.declaration)].filter((match) => inCode(code, content, match))
+    : [...code.matchAll(rule.declaration)];
   return matches.map((match, index) => {
     const next = matches[index + 1]?.index ?? content.length;
     // Every declaration pattern but Python's and Gherkin's ends inside the test's opening bracket.
-    const extent = syntax === "c" || syntax === "rust" ? statementEnd(code, match.index + match[0].length, 1, next)
+    const extent = syntax !== undefined && syntax !== "python" ? statementEnd(code, match.index + match[0].length, 1, next)
       : syntax === "python" ? indentedEnd(code, match.index, next) : undefined;
     const end = Math.min(next, extent ?? next);
     return { name: match.slice(1).find((name) => name !== undefined) ?? "", start: match.index, end, body: content.slice(match.index, end) };
@@ -101,37 +106,117 @@ function inCode(code: string, content: string, match: RegExpExecArray | RegExpMa
   return code[index] === content[index];
 }
 
-type Syntax = "c" | "rust" | "python";
+type Syntax = "js" | "go" | "java" | "rust" | "python";
 
 /**
- * How a file writes comments, strings and blocks: C-like brackets, Rust's (brackets, with raw
- * strings and lifetimes that are no quotes), or Python indentation.
+ * How a file writes comments, strings and blocks: JavaScript and TypeScript (read by a parser, since
+ * a regular expression or JSX text cannot be told from code by its characters), Go and Java with
+ * C-like brackets, Rust's (nested block comments, raw strings, lifetimes that are no quotes), or
+ * Python indentation.
  */
 function syntaxOf(path: string): Syntax | undefined {
-  if (/\.(?:go|[cm]?[jt]sx?|java)$/u.test(path)) return "c";
+  if (/\.[cm]?[jt]sx?$/u.test(path)) return "js";
+  if (/\.go$/u.test(path)) return "go";
+  if (/\.java$/u.test(path)) return "java";
   if (/\.rs$/u.test(path)) return "rust";
   if (/\.py$/u.test(path)) return "python";
   return undefined;
 }
 
+const literals: Readonly<Record<Exclude<Syntax, "js">, RegExp>> = {
+  go: /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|`[^`]*(?:`|$)|"(?:\\.|[^"\\\n])*(?:"|(?=\n)|$)|'(?:\\.|[^'\\\n])*(?:'|(?=\n)|$)/gu,
+  java: /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|"""[\s\S]*?(?:"""|$)|"(?:\\.|[^"\\\n])*(?:"|(?=\n)|$)|'(?:\\.|[^'\\\n])*(?:'|(?=\n)|$)/gu,
+  // A block comment's end is found by nesting depth below, as Rust nests them.
+  rust: /\/\/[^\n]*|\/\*|(?<!\w)[bc]?r(#*)"[\s\S]*?(?:"\1|$)|(?<!\w)[bc]?"(?:\\[\s\S]|[^"\\])*(?:"|$)|(?<!\w)b?'(?:\\(?:u\{[0-9A-Fa-f]{1,6}\}|x[0-9A-Fa-f]{2}|.)|[^'\\\n])'/gu,
+  python: /#[^\n]*|"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\.|[^"\\\n])*(?:"|(?=\n)|$)|'(?:\\.|[^'\\\n])*(?:'|(?=\n)|$)/gu,
+};
+
 /**
  * The file with the contents of its comments and string literals replaced by spaces, offsets and
  * line breaks kept, so brackets and names inside them read as nothing. A quote that does not
- * close on its line (a word such as "don't" in JSX text) ends at that line.
+ * close on its line ends at that line.
  */
 function blankLiterals(content: string, syntax: Syntax): string {
-  const blank = (text: string) => text.replace(/[^\n]/gu, " ");
-  const literal = syntax === "rust"
-    ? /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|(?<!\w)[bc]?r(#*)"[\s\S]*?(?:"\1|$)|(?<!\w)[bc]?"(?:\\[\s\S]|[^"\\])*(?:"|$)|(?<!\w)b?'(?:\\(?:u\{[0-9A-Fa-f]{1,6}\}|x[0-9A-Fa-f]{2}|.)|[^'\\\n])'/gu
-    : syntax === "c"
-    ? /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|`(?:\\[\s\S]|[^\\`])*(?:`|$)|"(?:\\.|[^"\\\n])*(?:"|(?=\n)|$)|'(?:\\.|[^'\\\n])*(?:'|(?=\n)|$)/gu
-    : /#[^\n]*|"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\.|[^"\\\n])*(?:"|(?=\n)|$)|'(?:\\.|[^'\\\n])*(?:'|(?=\n)|$)/gu;
-  return content.replace(literal, (text) => {
-    const quote = /^(?:"""|'''|["'`])/u.exec(text)?.[0];
-    if (quote === undefined) return blank(text);
-    const closed = text.length >= quote.length * 2 && text.endsWith(quote);
-    return quote + blank(text.slice(quote.length, closed ? -quote.length : undefined)) + (closed ? quote : "");
-  });
+  if (syntax === "js") return blankScriptLiterals(content) ?? blankWith(content, literals.go);
+  return blankWith(content, literals[syntax], syntax === "rust");
+}
+
+const blank = (text: string) => text.replace(/[^\n]/gu, " ");
+
+function blankWith(content: string, pattern: RegExp, nestedComments = false): string {
+  let out = "";
+  let cursor = 0;
+  const scan = new RegExp(pattern.source, pattern.flags);
+  for (let match = scan.exec(content); match !== null; match = scan.exec(content)) {
+    let text = match[0];
+    if (nestedComments && text === "/*") {
+      text = content.slice(match.index, nestedCommentEnd(content, match.index));
+      scan.lastIndex = match.index + text.length;
+    }
+    out += content.slice(cursor, match.index) + blankInside(text);
+    cursor = match.index + text.length;
+  }
+  return out + content.slice(cursor);
+}
+
+function blankInside(text: string): string {
+  const quote = /^(?:"""|'''|["'`])/u.exec(text)?.[0];
+  if (quote === undefined) return blank(text);
+  const closed = text.length >= quote.length * 2 && text.endsWith(quote);
+  return quote + blank(text.slice(quote.length, closed ? -quote.length : undefined)) + (closed ? quote : "");
+}
+
+/** Where a Rust block comment opened at `from` ends, counting the comments nested in it. */
+function nestedCommentEnd(content: string, from: number): number {
+  let depth = 0;
+  for (let index = from; index < content.length - 1; index += 1) {
+    const pair = content.slice(index, index + 2);
+    if (pair === "/*") {
+      depth += 1;
+      index += 1;
+    } else if (pair === "*/") {
+      depth -= 1;
+      index += 1;
+      if (depth === 0) return index + 1;
+    }
+  }
+  return content.length;
+}
+
+/**
+ * JavaScript or TypeScript with comments, string and template text, regular expressions and JSX
+ * text blanked, as Babel's tokens place them; null when Babel cannot read the text, such as a
+ * fragment of a file.
+ */
+function blankScriptLiterals(content: string): string | null {
+  let tokens: readonly { readonly type: string | { readonly label: string }; readonly start: number; readonly end: number }[];
+  let comments: readonly { readonly start: number; readonly end: number }[];
+  try {
+    const file = parse(content, {
+      sourceType: "unambiguous",
+      errorRecovery: true,
+      tokens: true,
+      allowReturnOutsideFunction: true,
+      allowAwaitOutsideFunction: true,
+      plugins: ["typescript", "jsx"],
+    });
+    tokens = (file.tokens ?? []) as typeof tokens;
+    comments = (file.comments ?? []).map((comment) => ({ start: comment.start ?? 0, end: comment.end ?? 0 }));
+  } catch {
+    return null;
+  }
+  const chars = [...content.split("")];
+  const clear = (from: number, to: number) => {
+    for (let index = from; index < to; index += 1) if (chars[index] !== "\n") chars[index] = " ";
+  };
+  for (const comment of comments) clear(comment.start, comment.end);
+  for (const token of tokens) {
+    const label = typeof token.type === "string" ? token.type : token.type.label;
+    if (label === "string") clear(token.start + 1, token.end - 1);
+    else if (label === "template" || label === "jsxText") clear(token.start, token.end);
+    else if (label === "regexp") clear(token.start + 1, token.end);
+  }
+  return chars.join("");
 }
 
 /**
@@ -255,7 +340,7 @@ function declarationsIn(path: string, content: string, rules: readonly Declarati
     // Names of one declaration share its start; the next declaration is the next start.
     while (following < starts.length && starts[following]!.start <= start) following += 1;
     const next = starts[following]?.start ?? content.length;
-    const extent = syntax === "c" || syntax === "rust" ? statementEnd(code, start, 0, next) : syntax === "python" ? indentedEnd(code, start, next) : undefined;
+    const extent = syntax !== undefined && syntax !== "python" ? statementEnd(code, start, 0, next) : syntax === "python" ? indentedEnd(code, start, next) : undefined;
     const end = Math.min(next, extent ?? next);
     return { name, start, end, body: content.slice(start, end), value };
   });
@@ -308,11 +393,13 @@ export function removedSymbols(
   // One line of a function says too little; one line of a constant holds its value.
   const addedTexts = new Set(after.filter(({ name }) => !beforeNames.has(name))
     .filter((symbol) => symbol.value ? symbolText(symbol).length > 0 : symbolText(symbol).includes("\n")).map(symbolText));
-  const removed = before.filter((symbol) => !afterNames.has(symbol.name));
   // A name is renamed only when every declaration it had reappears under another name.
-  const renamed = new Set(removed.map(({ name }) => name).filter((name) =>
-    removed.filter((symbol) => symbol.name === name).every((symbol) => addedTexts.has(symbolText(symbol)))));
-  return new Set(removed.map(({ name }) => name).filter((name) => !renamed.has(name)));
+  const removed = new Map<string, boolean>();
+  for (const symbol of before) {
+    if (afterNames.has(symbol.name)) continue;
+    removed.set(symbol.name, (removed.get(symbol.name) ?? true) && addedTexts.has(symbolText(symbol)));
+  }
+  return new Set([...removed].filter(([, renamed]) => !renamed).map(([name]) => name));
 }
 
 /** A declaration's text without its name, nor the comments and blank lines that lead into the next one. */
@@ -507,16 +594,29 @@ export function testChanges(
   }));
   // The same text under a new name, in its own file or another changed one, is a rename or a move;
   // a test moved to another file may name that file's subject instead of its old file's. A one-line test says too little.
+  // Each arriving test is indexed by its text, as is and without its file's subject, so a large
+  // rewrite looks each leaving test up once instead of comparing it with every arrival.
+  const arrivals = declared.map((target, other) => {
+    const byText = new Map<string, (typeof changed)[number]["added"]>();
+    const add = (key: string, candidate: (typeof changed)[number]["added"][number]) => byText.set(key, [...(byText.get(key) ?? []), candidate]);
+    for (const candidate of changed[other]!.added) {
+      const text = words(unnamed(target.afterTests[candidate.index]!));
+      add(`=${text}`, candidate);
+      add(`~${subjectless(text, target.path)}`, candidate);
+    }
+    return byText;
+  });
   declared.forEach((file, at) => {
     if (file.deleted === true) return;
     for (const entry of [...changed[at]!.gone]) {
       const text = unnamed(file.tests[entry.index]!);
       if (!text.includes("\n")) continue;
+      const keys = [`=${words(text)}`, `~${subjectless(words(text), file.path)}`];
       const order = [at, ...declared.keys()].filter((other, index) => index === 0 || other !== at);
       for (const other of order) {
         const target = declared[other]!;
-        const match = changed[other]!.added.find((candidate) =>
-          sameTest(text, file.path, unnamed(target.afterTests[candidate.index]!), target.path));
+        const open = new Set(keys.flatMap((key) => arrivals[other]!.get(key) ?? []));
+        const match = changed[other]!.added.find((candidate) => open.has(candidate));
         if (match === undefined) continue;
         findings.renamed.add(other === at
           ? `${file.path}: test ${entry.name} renamed to ${match.name}`
@@ -618,13 +718,15 @@ function testsTheSame(
  * Whether two test texts are the same test: equal up to whitespace, or once each file's subject (its
  * name before `_test`, `Test` or the first dot, such as `Shell` for `Shell.test.tsx`) reads as one word.
  */
-function sameTest(from: string, fromPath: string, to: string, toPath: string): boolean {
-  const words = (text: string) => text.replace(/\s+/gu, " ");
-  const subjectless = (text: string, path: string) => {
-    const subject = fileSubject(path);
-    return subject.length < 3 ? text : text.replace(new RegExp(subject.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "giu"), "\0");
-  };
-  return words(from) === words(to) || subjectless(words(from), fromPath) === subjectless(words(to), toPath);
+/** A test's text with runs of whitespace as one space, to compare tests up to formatting. */
+function words(text: string): string {
+  return text.replace(/\s+/gu, " ");
+}
+
+/** The text without its file's subject, so a test moved to another file may name that file's. */
+function subjectless(text: string, path: string): string {
+  const subject = fileSubject(path);
+  return subject.length < 3 ? text : text.replace(new RegExp(subject.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "giu"), "\0");
 }
 
 function fileSubject(path: string): string {
