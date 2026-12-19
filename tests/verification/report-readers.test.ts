@@ -256,7 +256,7 @@ describe("JaCoCo XML", () => {
 describe("PIT XML", () => {
   // Shaped like the mutations.xml PIT 1.31 writes: single-quoted attributes, one element per mutant.
   const mutant = (status: string, owner: string, file: string, line: number, mutator: string) =>
-    `<mutation detected='false' status='${status}' numberOfTestsRun='0'><sourceFile>${file}</sourceFile><mutatedClass>${owner}</mutatedClass><mutatedMethod>m</mutatedMethod><lineNumber>${line}</lineNumber><mutator>org.pitest.mutationtest.engine.gregor.mutators.${mutator}</mutator><killingTest/><description>${mutator} here</description></mutation>`;
+    `<mutation detected='${["KILLED", "TIMED_OUT", "RUN_ERROR"].includes(status)}' status='${status}' numberOfTestsRun='0'><sourceFile>${file}</sourceFile><mutatedClass>${owner}</mutatedClass><mutatedMethod>m</mutatedMethod><lineNumber>${line}</lineNumber><mutator>org.pitest.mutationtest.engine.gregor.mutators.${mutator}</mutator><killingTest/><description>${mutator} here</description></mutation>`;
 
   it("places surviving and uncovered mutants under the source root by their class's package", () => {
     const xml = [
@@ -266,10 +266,13 @@ describe("PIT XML", () => {
       mutant("SURVIVED", "demo.shop.Order$Line", "Order.java", 12, "NegateConditionalsMutator"),
       mutant("NO_COVERAGE", "Root", "Root.java", 3, "VoidMethodCallMutator"),
       mutant("TIMED_OUT", "demo.Library", "Library.java", 9, "IncrementsMutator"),
+      mutant("RUN_ERROR", "demo.Library", "Library.java", 10, "MathMutator"),
+      mutant("NOT_STARTED", "demo.Library", "Library.java", 11, "MathMutator"),
       "</mutations>",
     ].join("\n");
 
     expect(readPitReport(xml, "src/main/java")).toEqual([
+      { path: "src/main/java/demo/Library.java", line: 11, mutator: "MathMutator", status: "Survived", replacement: "MathMutator here" },
       { path: "src/main/java/demo/shop/Order.java", line: 12, mutator: "NegateConditionalsMutator", status: "Survived", replacement: "NegateConditionalsMutator here" },
       { path: "src/main/java/Root.java", line: 3, mutator: "VoidMethodCallMutator", status: "NoCoverage", replacement: "VoidMethodCallMutator here" },
     ]);

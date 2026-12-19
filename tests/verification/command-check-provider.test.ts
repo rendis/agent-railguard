@@ -288,6 +288,17 @@ describe("mutation of changed lines", () => {
     expect(await readFile(join(root, "packages/web/change.diff"), "utf8")).toMatch(/^@@ -0,0 \+1,3 @@$/mu);
   });
 
+  it("writes the diff's paths from the directory where the tool reads them, such as a Cargo workspace's root", async () => {
+    const mutation = (diffRoot: string) => provider.run("command-mutation", {
+      ...request({ input: "mutation_command", sources, diff_root: diffRoot }, { "packages/web/src/sum.ts": new Set([2]) }),
+      inputs: { mutation_command: ["cp {changed_diff} change.diff"] },
+    });
+
+    await expect(mutation("echo ../../package.json")).resolves.toMatchObject({ status: "passed" });
+    expect(await readFile(join(root, "packages/web/change.diff"), "utf8")).toMatch(/^\+\+\+ b\/packages\/web\/src\/sum\.ts$/mu);
+    await expect(mutation("exit 1")).resolves.toMatchObject({ status: "unavailable" });
+  });
+
   it("names the classes of changed JVM sources for tools that take classes", async () => {
     await expect(provider.run("command-mutation", {
       ...request({ input: "mutation_command", sources: "\\.java$", source_root: "src/main/java" }, {

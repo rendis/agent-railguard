@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { accessSync, constants, existsSync, statSync } from "node:fs";
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
@@ -63,7 +63,9 @@ type Kind = "command" | "command-coverage" | "command-e2e" | "command-mutation";
  * `params.report` is the report's path in the unit. `{reports}`, in the command and in that path,
  * is a fresh directory for reports; `{changed_ranges}` lists the changed lines of the unit's
  * sources as `path:start-end`, comma separated; `{changed_diff}` is a file holding them as a
- * unified diff of added lines, against the files as the working tree has them.
+ * unified diff of added lines, against the files as the working tree has them, with paths from the
+ * unit, or from the directory that the command in `params.diff_root` prints (or the directory of
+ * the file it prints), such as a Cargo workspace's root, where cargo-mutants reads them.
  * `{changed_classes}` names the classes of the changed sources under `params.source_root` as
  * comma-separated globs (`com.acme.Order*`, which takes in its nested classes), for JVM tools.
  * `{nearest:WRAPPER|TOOL}` is the nearest executable WRAPPER from the unit up to the repository
@@ -88,6 +90,9 @@ export class CommandCheckProvider implements CheckProvider {
     if ((kind === "command-coverage" || kind === "command-mutation") && sources.size === 0) {
       return outcome("skipped", "No changed source file");
     }
+    if (command.includes("{changed_classes}") && changedClasses(sources, String(request.params.source_root ?? ".")) === "") {
+      return outcome("unavailable", `No changed source sits under ${String(request.params.source_root ?? ".")}, so no class can be named`);
+    }
     const unlistable = kind === "command-mutation" ? [...sources.keys()].filter((path) => path.includes(",")) : [];
     if (unlistable.length > 0) {
       return outcome("unavailable", "A changed source's path holds a comma, which the mutation tool's file list cannot express", unlistable);
@@ -95,7 +100,11 @@ export class CommandCheckProvider implements CheckProvider {
     const reports = await mkdtemp(join(tmpdir(), "railguard-reports-"));
     try {
       const cwd = join(request.repositoryRoot, request.unitRoot);
-      if (command.includes("{changed_diff}")) await writeFile(join(reports, "changed.diff"), await changedDiff(cwd, sources));
+      if (command.includes("{changed_diff}")) {
+        const base = await this.#diffRoot(request, cwd);
+        if (base === null) return outcome("unavailable", `${String(request.params.diff_root)} could not tell where the tool reads the diff's paths from`);
+        await writeFile(join(reports, "changed.diff"), await changedDiff(cwd, sources, base));
+      }
       const expanded = nearestTools(guarded(command, request.params.requires), request.repositoryRoot, cwd)
         .replaceAll("{reports}", shellQuote(reports))
         .replaceAll("{changed_ranges}", shellQuote(changedRanges(sources)))
@@ -162,6 +171,17 @@ export class CommandCheckProvider implements CheckProvider {
       body.push(`[ "$status" -eq 0 ] && exit ${scriptExit.passed}`, `exit ${scriptExit.failed}`);
     }
     return { kind: "script", body: body.join("\n") };
+  }
+
+  /** Where a diff's paths start: the unit, or the directory `params.diff_root` prints. */
+  async #diffRoot(request: CheckRequest, cwd: string): Promise<string | null> {
+    const probe = request.params.diff_root;
+    if (typeof probe !== "string") return cwd;
+    const result = await this.#execute(request, cwd, probe);
+    const printed = result.stdout.trim().split("\n").at(-1)?.trim() ?? "";
+    if (result.exitCode !== 0 || printed === "") return null;
+    const path = resolve(cwd, printed);
+    return existsSync(path) && (await stat(path)).isFile() ? dirname(path) : path;
   }
 
   async #execute(request: CheckRequest, cwd: string, command: string): Promise<ProcessResult> {
@@ -361,10 +381,11 @@ function changedClasses(sources: ReadonlyMap<string, ChangedLines>, sourceRoot: 
  * The changed lines of each source as a unified diff that only adds them, read from the files as
  * the working tree has them, for tools that take a diff (`cargo mutants --in-diff`).
  */
-async function changedDiff(cwd: string, sources: ReadonlyMap<string, ChangedLines>): Promise<string> {
+async function changedDiff(cwd: string, sources: ReadonlyMap<string, ChangedLines>, base: string): Promise<string> {
   const parts: string[] = [];
-  for (const [path, changed] of [...sources].sort(([left], [right]) => left.localeCompare(right))) {
-    const lines = (await readFile(join(cwd, path), "utf8")).split("\n");
+  for (const [unitPath, changed] of [...sources].sort(([left], [right]) => left.localeCompare(right))) {
+    const lines = (await readFile(join(cwd, unitPath), "utf8")).split("\n");
+    const path = relative(base, join(cwd, unitPath)).split(sep).join("/");
     if (lines.at(-1) === "") lines.pop();
     const numbers = changed === "all" ? lines.map((_, index) => index + 1) : [...changed].filter((line) => line <= lines.length).sort((left, right) => left - right);
     if (numbers.length === 0) continue;
@@ -388,12 +409,21 @@ function numberParam(value: CheckRequest["params"][string] | undefined, fallback
   return typeof value === "number" ? value : fallback;
 }
 
+function isExecutable(path: string): boolean {
+  try {
+    accessSync(path, constants.X_OK);
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
 const nearestPattern = /\{nearest:([\w.-]+)\|([\w.-]+)\}/gu;
 
 /** Each `{nearest:WRAPPER|TOOL}` of a command, resolved from the unit up to the repository root. */
 function nearestTools(command: string, root: string, from: string): string {
   return command.replace(nearestPattern, (_, wrapper: string, tool: string) => {
-    const found = toolDirectories(root, from, ".").map((dir) => join(dir, wrapper)).find((path) => existsSync(path));
+    const found = toolDirectories(root, from, ".").map((dir) => join(dir, wrapper)).find(isExecutable);
     return shellQuote(found ?? tool);
   });
 }

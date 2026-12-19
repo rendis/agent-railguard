@@ -328,11 +328,15 @@ function symbolDeclarationsIn(path: string, content: string): readonly SymbolDec
   if (rule === undefined) return [];
   const declarations = declarationsIn(path, content, rule.declarations);
   if (syntaxOf(path) !== "rust") return declarations;
-  // A Rust source's tests and its `#[cfg(test)]` items are test code, not symbols of the program.
+  // A Rust source's tests and its test-only items (`#[cfg(test)]`, also inside `all`/`any`, with any
+  // attributes after it) are test code, not symbols of the program; `#![cfg(test)]` makes the whole
+  // file test code.
   const code = blankLiterals(content, "rust");
+  if (/#!\[cfg\((?:test|(?:all|any)\([^()]*\btest\b[^()]*\))\)\]/u.test(code)) return [];
   const testCode = [
     ...testDeclarationsIn(path, content),
-    ...[...code.matchAll(/#\[cfg\(test\)\]/gu)].map((match) => ({ start: match.index, end: statementEnd(code, match.index + match[0].length, 0) ?? content.length })),
+    ...[...code.matchAll(/#\[cfg\((?:test|(?:all|any)\([^()]*\btest\b[^()]*\))\)\](?:\s*#\[(?:[^[\]]|\[[^\]]*\])*\])*/gu)]
+      .map((match) => ({ start: match.index, end: statementEnd(code, match.index + match[0].length, 0) ?? content.length })),
   ];
   return declarations.filter(({ start }) => !testCode.some((span) => start >= span.start && start < span.end));
 }

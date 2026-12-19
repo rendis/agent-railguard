@@ -751,7 +751,7 @@ catalog:
     rust-mutation:
       version: 0.1.0
       description: Require every mutant on changed Rust lines to be killed.
-      details: "Verify runs cargo-mutants on the changed lines of changed sources only (`cargo mutants --in-diff {changed_diff} --output {reports} --no-shuffle`): {changed_diff} holds those lines as a diff, and cargo-mutants mutates a copy of the tree, so the project's files stay untouched. A missed mutant, a timeout or failing baseline tests fail the check, by cargo-mutants' exit status. Integration tests, benches, examples, build.rs and target/ are not sources; a change that only touches tests mutates nothing. Projects with cargo-nextest add `--test-tool=nextest`, which does not run doctests. The command can be replaced by the project's own or set to disabled. Mutation judges a change, so .railguard/verify.sh leaves it out."
+      details: "Verify runs cargo-mutants on the changed lines of changed sources only (`cargo mutants --in-diff {changed_diff} --output {reports} --no-shuffle`): {changed_diff} holds those lines as a diff with paths from the Cargo workspace's root, where cargo-mutants reads them, and cargo-mutants mutates a copy of the tree, so the project's files stay untouched. A missed mutant, a timeout or failing baseline tests fail the check, by cargo-mutants' exit status. Integration tests, benches, examples, build.rs and target/ are not sources; a change that only touches tests mutates nothing. Projects with cargo-nextest add `--test-tool=nextest`, which does not run doctests. The command can be replaced by the project's own or set to disabled. Mutation judges a change, so .railguard/verify.sh leaves it out."
       applies:
         languages: [rust]
       executables: [cargo]
@@ -768,6 +768,7 @@ catalog:
           params:
             input: mutation_command
             requires: "cargo mutants --version"
+            diff_root: "cargo locate-project --workspace --message-format plain"
             sources: "^(?!(?:.*/)?(?:target|tests|benches|examples)/)(?!(?:.*/)?build\\.rs$).*\\.rs$"
 
     change-guard:

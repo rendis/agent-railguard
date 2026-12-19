@@ -129,7 +129,8 @@ command dispatches to is probed first by the command in `params.requires`
 (`cargo mutants --version`). `params.report` is that report's path in the unit; `{reports}`, there
 and in the command, is a fresh directory for reports. The command can also name the change:
 `{changed_ranges}` lists the changed source lines as `path:start-end`, `{changed_diff}` is a file
-holding them as a unified diff, and `{changed_classes}` names the classes of changed JVM sources
+holding them as a unified diff (its paths from the directory `params.diff_root` prints, such as
+a Cargo workspace's root, else from the unit), and `{changed_classes}` names the classes of changed JVM sources
 under `params.source_root` as `com.acme.Order*` globs. `{nearest:WRAPPER|TOOL}` runs a build's
 wrapper (`gradlew`, `mvnw`) found from the unit up to the repository root, else the installed tool. With `--changed` checks run concurrently; `params.exclusive: true` runs a
 check afterwards, alone, for tools that share a build directory without a lock (Maven's `target/`)

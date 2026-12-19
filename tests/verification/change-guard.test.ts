@@ -190,6 +190,9 @@ describe("change guard rules", () => {
     expect(declaredSymbols("src/lib.rs", source)).toEqual(["total"]);
     expect(testChanges([{ path: "src/lib.rs", before: source, after: kept }], new Set(["zero"])).removed)
       .toEqual(["src/lib.rs: test zero removed"]);
+    expect(declaredSymbols("src/lib.rs", "pub fn total() {}\n#[cfg(all(test, unix))]\n#[allow(dead_code)]\nmod tests {\n    fn helper() {}\n}\n#[cfg(test)]\nfn fixture() {}\npub struct Order;\n"))
+      .toEqual(["total", "Order"]);
+    expect(declaredSymbols("src/fixtures.rs", "#![cfg(test)]\npub fn helper() {}\n")).toEqual([]);
   });
 
   it("reports tests the change removes but not tests it moves between changed files", () => {
