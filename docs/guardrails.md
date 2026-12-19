@@ -70,12 +70,13 @@ dependencies) or a requirements file installs as editable (`-e ../shared`). The 
 every unit, so there each module tests itself.
 
 A workspace root that compiles nothing of its own is no unit: a Cargo virtual manifest, a Maven
-aggregator (packaging `pom`), a Gradle build whose sources all sit in projects with a build file
-of their own, a uv workspace root without a `[project]` or Python code of its own, and a
-TypeScript workspace root without a tsconfig.json. Building one would build every member a second
-time. A change to its shared files (the lockfile, the root manifest, `gradle/libs.versions.toml`,
-`.cargo/config.toml`) reaches the units below it: a unit inherits a change to a file directly in a
-directory above it, or anywhere in such a workspace root outside the units of its language.
+aggregator (packaging `pom`), a Gradle build whose sources (`src/<set>/<language>/`) all sit in
+projects with a build file of their own, a uv workspace root without a `[project]`, a package or
+tests of its own, and a TypeScript workspace root without a tsconfig.json. Building one would
+build every member a second time. A unit inherits a change to a file directly in a directory
+above it (a lockfile, a root manifest, shared configuration) and to one in a directory its build
+shares with its modules: Gradle's `gradle/`, `buildSrc/` and `build-logic/`, Maven's `.mvn/`,
+Cargo's `.cargo/`.
 
 Mutation of changed lines also runs for Rust and Java:
 

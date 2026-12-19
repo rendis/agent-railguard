@@ -33,16 +33,16 @@ export class JavaStackAdapter implements StackAdapter {
     );
     const diagnostics: Diagnostic[] = [];
     const contributions: StackAssessment["contributions"][number][] = [];
-    const workspaceRoots: RelativePosixPath[] = [];
-    // The build roots that hold a src directory of their own: each file under a src directory
-    // belongs to the nearest build root above it.
+    const sharedDirectories: RelativePosixPath[] = [];
+    // The build roots that hold sources of their own, in the build tools' source set layout
+    // (`src/<set>/<language>/`): each source file belongs to the nearest build root above it.
     const sourceOwners = new Set<string>();
-    for (const entry of files) {
+    for (const entry of files.filter((file) => /(?:^|\/)src\/[^/]+\/(?:java|kotlin|groovy|scala|resources)\//u.test(file.path))) {
       const parts = entry.path.split("/");
       for (let depth = parts.length - 1; depth >= 0; depth -= 1) {
         const directory = depth === 0 ? "." : parts.slice(0, depth).join("/");
         if (!roots.has(directory as RelativePosixPath)) continue;
-        if (parts.slice(depth, -1).includes("src")) sourceOwners.add(directory);
+        sourceOwners.add(directory);
         break;
       }
     }
@@ -61,10 +61,12 @@ export class JavaStackAdapter implements StackAdapter {
       const modulesBelow = [...roots].some((other) => other !== root && (root === "." || other.startsWith(`${root}/`)));
       const compiles = await Promise.all(manifests.map(async (path) =>
         posix.basename(path) === "pom.xml" ? !(await aggregates(snapshot, path)) : holdsSources || !modulesBelow));
-      if (!compiles.some(Boolean)) {
-        workspaceRoots.push(root);
-        continue;
-      }
+      // The directories the build shares with its modules: Gradle's version catalog, wrapper and
+      // build logic, Maven's extensions and JVM settings.
+      const prefix = root === "." ? "" : `${root}/`;
+      if (modulesBelow) sharedDirectories.push(...(manifests.some((path) => posix.basename(path) === "pom.xml") ? [".mvn"] : ["gradle", "buildSrc", "build-logic"])
+        .map((name) => `${prefix}${name}` as RelativePosixPath));
+      if (!compiles.some(Boolean)) continue;
       const systems = new Set(
         manifests.map((path) => (posix.basename(path) === "pom.xml" ? "maven" : "gradle")),
       );
@@ -101,7 +103,7 @@ export class JavaStackAdapter implements StackAdapter {
     return Object.freeze({
       contributions: Object.freeze(contributions),
       diagnostics: Object.freeze(diagnostics.sort(compareDiagnostics)),
-      ...(workspaceRoots.length === 0 ? {} : { workspaceRoots: Object.freeze(workspaceRoots) }),
+      ...(sharedDirectories.length === 0 ? {} : { sharedDirectories: Object.freeze(sharedDirectories.sort(compareUtf8)) }),
     });
   }
 }

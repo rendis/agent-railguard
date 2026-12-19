@@ -234,9 +234,9 @@ describe("VerificationService", () => {
     expect(ran("apps/docs")).toEqual([]);
   });
 
-  it("runs the units of a workspace root when its shared files change, whatever unit holds the repository", async () => {
+  it("runs the units below a directory their build shares, whatever unit holds the repository", async () => {
     const units = [
-      ".", { root: "java", language: "java", workspace: true as const },
+      ".", { root: "java/gradle", language: "java", shared: true as const },
       { root: "java/lib", language: "java" }, { root: "java/app", language: "java" },
     ];
     const ran = async (path: string) => {
@@ -249,6 +249,8 @@ describe("VerificationService", () => {
 
     expect(await ran("java/gradle/libs.versions.toml")).toEqual(new Set(["java/lib", "java/app"]));
     expect(await ran(".github/workflows/ci.yml")).toEqual(new Set());
+    expect(await ran("java/tools/release.sh")).toEqual(new Set());
+    expect(await ran("java/settings.gradle")).toEqual(new Set(["java/lib", "java/app"]));
   });
 
   it("does not run a unit for a documentation change above it", async () => {
@@ -403,22 +405,22 @@ async function serviceFor(
   provider: CheckProvider,
   selections: readonly string[] | null,
   inputs: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {},
-  units: readonly (string | { readonly root: string; readonly language: string; readonly dependsOn?: readonly string[]; readonly workspace?: true })[] = ["."],
+  units: readonly (string | { readonly root: string; readonly language: string; readonly dependsOn?: readonly string[]; readonly shared?: true })[] = ["."],
   changes?: ChangeSet,
   script: ScriptFake = {},
   baseProject: string | null = null,
   concurrency?: number,
 ): Promise<{ service: VerificationService; steps: string[] }> {
   const catalog = await loadCatalog();
-  const workspaceRoots = units.flatMap((unit) => typeof unit !== "string" && unit.workspace === true ? [{ root: unit.root, language: languageId(unit.language) }] : []);
-  const projectUnits = units.filter((unit) => typeof unit === "string" || unit.workspace !== true).map((unit) => typeof unit === "string"
+  const sharedDirectories = units.flatMap((unit) => typeof unit !== "string" && unit.shared === true ? [{ path: unit.root, language: languageId(unit.language) }] : []);
+  const projectUnits = units.filter((unit) => typeof unit === "string" || unit.shared !== true).map((unit) => typeof unit === "string"
     ? { id: unit, root: unit, languages: [languageId("go")] }
     : { id: unit.root, root: unit.root, languages: [languageId(unit.language)], ...(unit.dependsOn === undefined ? {} : { dependsOn: unit.dependsOn }) });
   const scan = {
     kind: "ready",
     snapshot: { realRoot: "/repo" },
     catalog,
-    assessment: { projectUnits, workspaceRoots },
+    assessment: { projectUnits, sharedDirectories },
     desired: selections === null
       ? null
       : {

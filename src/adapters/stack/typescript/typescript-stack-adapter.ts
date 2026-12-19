@@ -40,7 +40,6 @@ export class TypeScriptStackAdapter implements StackAdapter {
     const contributions: StackAssessment["contributions"][number][] = [];
     const names = new Map<string, RelativePosixPath>();
     const requires = new Map<RelativePosixPath, readonly string[]>();
-    const workspaceRoots: RelativePosixPath[] = [];
 
     for (const packageFile of packages) {
       const root = rootOf(packageFile.path);
@@ -61,11 +60,8 @@ export class TypeScriptStackAdapter implements StackAdapter {
       // A workspace root without a tsconfig.json of its own compiles nothing: its members are the
       // units, and a change to its shared files reaches them as an inherited change.
       const workspaceRoot = packageValue?.workspaces !== undefined || atRoot.some((entry) => posix.basename(entry.path) === "pnpm-workspace.yaml");
-      if (workspaceRoot && !tsconfigs.some((path) => posix.basename(path) === "tsconfig.json")) {
-        workspaceRoots.push(root);
-        continue;
-      }
       if (tsconfigs.length === 0 && !declaresTypeScript(packageValue)) continue;
+      if (workspaceRoot && !tsconfigs.some((path) => posix.basename(path) === "tsconfig.json")) continue;
 
       const lockfiles = atRoot
         .filter((entry) => lockfileNames.has(posix.basename(entry.path)))
@@ -104,7 +100,6 @@ export class TypeScriptStackAdapter implements StackAdapter {
     // A workspace package depends on another by its name, whatever version range or protocol
     // (`workspace:*`, `file:`) links it, as pnpm, npm, Yarn and Bun resolve workspace packages.
     return Object.freeze({
-      ...(workspaceRoots.length === 0 ? {} : { workspaceRoots: Object.freeze(workspaceRoots) }),
       contributions: Object.freeze(contributions.map((contribution) => {
         const dependsOn = (requires.get(contribution.root) ?? []).flatMap((name) => names.get(name) ?? []).filter((root) => root !== contribution.root);
         return dependsOn.length === 0 ? contribution : Object.freeze({ ...contribution, dependsOn: Object.freeze([...new Set(dependsOn)].sort(compareUtf8)) });

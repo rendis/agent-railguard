@@ -36,18 +36,17 @@ export class PythonStackAdapter implements StackAdapter {
     const contributions: StackAssessment["contributions"][number][] = [];
     const names = new Map<string, RelativePosixPath>();
     const requires = new Map<RelativePosixPath, readonly string[]>();
-    const workspaceRoots: RelativePosixPath[] = [];
-    // The roots that hold Python code of their own: each .py file belongs to the nearest root above it.
-    const codeOwners = new Set<string>();
-    for (const entry of files.filter((file) => file.path.endsWith(".py"))) {
-      const parts = entry.path.split("/");
+    const nearestRoot = (path: string) => {
+      const parts = path.split("/");
       for (let depth = parts.length - 1; depth >= 0; depth -= 1) {
-        const directory = depth === 0 ? "." : parts.slice(0, depth).join("/");
-        if (!roots.has(directory as RelativePosixPath)) continue;
-        codeOwners.add(directory);
-        break;
+        const directory = (depth === 0 ? "." : parts.slice(0, depth).join("/")) as RelativePosixPath;
+        if (roots.has(directory)) return directory;
       }
-    }
+      return undefined;
+    };
+    // The roots that hold a package or tests of their own (a task file such as noxfile.py is not code to check).
+    const codeOwners = new Set(files.filter((file) => /(?:^|\/)(?:__init__|conftest|test_[^/]*|[^/]*_test)\.py$/u.test(file.path))
+      .flatMap((file) => nearestRoot(file.path) ?? []));
     for (const root of [...roots].sort(compareUtf8)) {
       const pyproject = pyprojects.find((entry) => rootOf(entry.path) === root);
       if (pyproject !== undefined) {
@@ -62,10 +61,7 @@ export class PythonStackAdapter implements StackAdapter {
         const metadata = projectMetadata(source);
         // A uv workspace root without a project or Python code of its own holds nothing to check:
         // its members are the units, and a change to its shared files reaches them.
-        if (metadata?.virtual === true && !codeOwners.has(root) && !requirementFiles.some((entry) => rootOf(entry.path) === root)) {
-          workspaceRoots.push(root);
-          continue;
-        }
+        if (metadata?.virtual === true && !codeOwners.has(root) && !requirementFiles.some((entry) => rootOf(entry.path) === root)) continue;
         if (metadata?.name !== undefined) names.set(metadata.name, root);
         requires.set(root, metadata?.requires ?? []);
       }
@@ -107,13 +103,15 @@ export class PythonStackAdapter implements StackAdapter {
       } catch {
         continue;
       }
-      for (const match of source.matchAll(/^[ \t]*(?:-e|--editable)[ \t]+(?:file:)?(\.{1,2}\/[^\s#;\[]*)/gmu)) {
+      const owner = nearestRoot(file.path);
+      if (owner === undefined) continue;
+      // A local path, relative to the requirements file; a URL or VCS source names no sibling.
+      for (const match of source.matchAll(/^[ \t]*(?:-e|--editable)[ \t]+(?:file:)?(?![\w+.-]+:\/\/)([^\s#;\[]+)/gmu)) {
         const target = posix.normalize(posix.join(posix.dirname(file.path), match[1]!)).replace(/\/$/u, "") || ".";
-        if (roots.has(target as RelativePosixPath)) editable.set(rootOf(file.path), [...(editable.get(rootOf(file.path)) ?? []), target as RelativePosixPath]);
+        if (roots.has(target as RelativePosixPath)) editable.set(owner, [...(editable.get(owner) ?? []), target as RelativePosixPath]);
       }
     }
     return Object.freeze({
-      ...(workspaceRoots.length === 0 ? {} : { workspaceRoots: Object.freeze(workspaceRoots) }),
       contributions: Object.freeze(contributions.map((contribution) => {
         const dependsOn = [...(requires.get(contribution.root) ?? []).flatMap((name) => names.get(name) ?? []), ...(editable.get(contribution.root) ?? [])]
           .filter((root) => root !== contribution.root);

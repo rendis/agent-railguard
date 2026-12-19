@@ -23,10 +23,11 @@ export class RustStackAdapter implements StackAdapter {
   public async assess(snapshot: RepositorySnapshot): Promise<StackAssessment> {
     const files = snapshot.entries.filter((entry): entry is RepositoryFileEntry => entry.kind === "file");
     const roots = new Set<RelativePosixPath>();
-    const workspaceRoots: RelativePosixPath[] = [];
+    const sharedDirectories: RelativePosixPath[] = [];
     for (const manifest of files.filter((entry) => posix.basename(entry.path) === "Cargo.toml")) {
-      if (await isVirtual(snapshot, manifest.path)) workspaceRoots.push(rootOf(manifest.path));
-      else roots.add(rootOf(manifest.path));
+      const root = rootOf(manifest.path);
+      if (await isVirtual(snapshot, manifest.path)) sharedDirectories.push(child(root, ".cargo"));
+      else roots.add(root);
     }
     const contributions = [...roots].sort(compareUtf8).map((root) => {
       const manifests = files
@@ -45,7 +46,7 @@ export class RustStackAdapter implements StackAdapter {
         nativeTasks: Object.freeze([]),
       });
     });
-    return Object.freeze({ contributions: Object.freeze(contributions), diagnostics: Object.freeze([]), ...(workspaceRoots.length === 0 ? {} : { workspaceRoots: Object.freeze(workspaceRoots.sort(compareUtf8)) }) });
+    return Object.freeze({ contributions: Object.freeze(contributions), diagnostics: Object.freeze([]), ...(sharedDirectories.length === 0 ? {} : { sharedDirectories: Object.freeze(sharedDirectories.sort(compareUtf8)) }) });
   }
 }
 
@@ -61,4 +62,8 @@ async function isVirtual(snapshot: RepositorySnapshot, path: RelativePosixPath):
 function rootOf(path: RelativePosixPath): RelativePosixPath {
   const root = posix.dirname(path);
   return relativePosixPath(root, { allowRoot: root === "." });
+}
+
+function child(root: RelativePosixPath, name: string): RelativePosixPath {
+  return (root === "." ? name : `${root}/${name}`) as RelativePosixPath;
 }

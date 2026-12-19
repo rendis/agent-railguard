@@ -81,10 +81,10 @@ export interface StackAssessment {
   readonly contributions: readonly ProjectUnitContribution[];
   readonly diagnostics: readonly Diagnostic[];
   /**
-   * Roots of workspaces that compile nothing of their own and so are no unit (a Cargo virtual
-   * manifest, a Maven aggregator): a change to their shared files reaches the units below them.
+   * Directories a build tool shares with every module below them (Gradle's `gradle/` and
+   * `buildSrc/`, Maven's `.mvn/`, Cargo's `.cargo/`): a change in one reaches those modules.
    */
-  readonly workspaceRoots?: readonly RelativePosixPath[];
+  readonly sharedDirectories?: readonly RelativePosixPath[];
 }
 
 export interface StackAdapter {
@@ -106,11 +106,11 @@ export interface RepositoryAssessmentResult {
   readonly snapshotFingerprint: Sha256Digest;
   readonly projectUnits: readonly ProjectUnit[];
   readonly diagnostics: readonly Diagnostic[];
-  readonly workspaceRoots?: readonly WorkspaceRoot[];
+  readonly sharedDirectories?: readonly SharedDirectory[];
 }
 
-export interface WorkspaceRoot {
-  readonly root: RelativePosixPath;
+export interface SharedDirectory {
+  readonly path: RelativePosixPath;
   readonly language: LanguageId;
 }
 

@@ -66,13 +66,13 @@ export class DefaultRepositoryAssessment implements RepositoryAssessment {
         });
       });
 
-    const workspaceRoots = this.#adapters.flatMap((adapter, index) =>
-      (assessments[index]!.workspaceRoots ?? []).map((root) => Object.freeze({ root, language: adapter.id })));
+    const sharedDirectories = this.#adapters.flatMap((adapter, index) =>
+      (assessments[index]!.sharedDirectories ?? []).map((path) => Object.freeze({ path, language: adapter.id })));
     return Object.freeze({
       snapshotFingerprint: snapshot.fingerprint,
       projectUnits: Object.freeze(projectUnits),
       diagnostics: Object.freeze(diagnostics),
-      ...(workspaceRoots.length === 0 ? {} : { workspaceRoots: Object.freeze(workspaceRoots) }),
+      ...(sharedDirectories.length === 0 ? {} : { sharedDirectories: Object.freeze(sharedDirectories) }),
     });
   }
 }

@@ -172,26 +172,22 @@ export function changesForUnit(changes: ChangeSet, unitRoot: string, unitRoots: 
 
 /**
  * Whether the change touched a file the unit's tools inherit: one directly in a directory above
- * the unit (a lockfile, a root manifest or shared configuration), or one anywhere in a workspace
- * root above it that no unit of its language holds (`gradle/libs.versions.toml`,
- * `.cargo/config.toml`). Documentation does not count.
+ * the unit (a lockfile, a root manifest or shared configuration), or one in a directory its build
+ * tool shares with the modules below it (`gradle/libs.versions.toml`, `.cargo/config.toml`).
+ * Documentation does not count.
  */
-export function inheritsChange(
-  changes: ChangeSet,
-  unitRoot: string,
-  unitRoots: readonly string[] = [],
-  workspaceRoots: readonly string[] = [],
-): boolean {
+export function inheritsChange(changes: ChangeSet, unitRoot: string, sharedDirectories: readonly string[] = []): boolean {
   if (unitRoot === ".") return false;
   const parts = unitRoot.split("/");
   const above = new Set(parts.map((_, index) => parts.slice(0, index).join("/")));
-  const within = (path: string, root: string) => root === "." || path.startsWith(`${root}/`);
-  const workspaces = workspaceRoots.filter((root) => root !== unitRoot && within(unitRoot, root));
+  const shared = sharedDirectories.filter((directory) => {
+    const owner = directory.includes("/") ? directory.slice(0, directory.lastIndexOf("/")) : "";
+    return above.has(owner) && !unitRoot.startsWith(`${directory}/`) && unitRoot !== directory;
+  });
   return [...changes.files.keys(), ...changes.deleted].some((path) => {
     const slash = path.lastIndexOf("/");
-    const shared = above.has(slash < 0 ? "" : path.slice(0, slash))
-      || (workspaces.some((root) => within(path, root)) && !unitRoots.some((root) => within(path, root)));
-    return shared && !/(?:\.(?:md|mdx|txt|rst|adoc)|(?:^|\/)(?:LICENSE[^/]*|\.gitignore|\.gitattributes))$/u.test(path);
+    return (above.has(slash < 0 ? "" : path.slice(0, slash)) || shared.some((directory) => path.startsWith(`${directory}/`)))
+      && !/(?:\.(?:md|mdx|txt|rst|adoc)|(?:^|\/)(?:LICENSE[^/]*|\.gitignore|\.gitattributes))$/u.test(path);
   });
 }
 

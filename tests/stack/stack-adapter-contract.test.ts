@@ -136,6 +136,8 @@ describe("Stack adapter contract", () => {
       "gradle-shared/core/src/main/java/Core.java": "class Core {}\n",
       "python-tests/pyproject.toml": "[tool.uv.workspace]\nmembers = [\"packages/*\"]\n",
       "python-tests/tests/test_flow.py": "def test_flow():\n    pass\n",
+      "python/noxfile.py": "import nox\n",
+      "gradle/web/src/index.js": "",
       "python-tests/packages/a/pyproject.toml": "[project]\nname = \"a\"\n",
       "python/pyproject.toml": "[tool.uv.workspace]\nmembers = [\"packages/*\"]\n",
       "python/packages/core/pyproject.toml": "[project]\nname = \"core\"\n",
@@ -149,7 +151,13 @@ describe("Stack adapter contract", () => {
         "gradle-app", "gradle-app/plugin", "gradle-shared", "gradle-shared/app", "gradle/lib", "maven/a",
         "python-tests", "python-tests/packages/a", "python/packages/core", "rust-app", "rust/crates/foo",
       ]);
-      expect(assessment.workspaceRoots?.map(({ root, language }) => `${language}:${root}`)).toEqual(["java:gradle", "java:maven", "python:python", "rust:rust"]);
+      // A build with modules below it shares its build directories with them.
+      expect(assessment.sharedDirectories?.map(({ path, language }) => `${language}:${path}`)).toEqual([
+        "java:gradle-app/build-logic", "java:gradle-app/buildSrc", "java:gradle-app/gradle",
+        "java:gradle-shared/build-logic", "java:gradle-shared/buildSrc", "java:gradle-shared/gradle",
+        "java:gradle/build-logic", "java:gradle/buildSrc", "java:gradle/gradle",
+        "java:maven/.mvn", "rust:rust/.cargo",
+      ]);
     } finally {
       await repository.cleanup();
     }
@@ -168,6 +176,8 @@ describe("Stack adapter contract", () => {
       "py/service/pyproject.toml": "[project]\nname = \"service\"\ndependencies = [\n  # the shared code\n  \"shared-lib>=1.0; python_version >= '3.12'\",\n  \"httpx\",\n]\n\n[dependency-groups]\ntest = [\"pytest\"]\n",
       "py/poetry-app/pyproject.toml": "[tool.poetry]\nname = \"poetry-app\"\n\n[tool.poetry.group.dev.dependencies]\nshared_lib = { path = \"../shared\", develop = true }\n",
       "py/legacy/requirements.txt": "-e ../poetry-app\nrequests==2.32.0\n",
+      "py/tools/pyproject.toml": "[project]\nname = \"tools\"\n",
+      "py/tools/requirements-dev.txt": "--editable legacy-copy\n-e ../legacy\n-e git+https://example.com/x.git#egg=x\n",
     });
     try {
       const assessment = await new DefaultRepositoryAssessment(registeredStackAdapters()).assess(await new NodeRepositoryInventory().snapshot(repository.root));
@@ -181,6 +191,7 @@ describe("Stack adapter contract", () => {
         "py/poetry-app": ["py/shared"],
         "py/service": ["py/shared"],
         "py/shared": [],
+        "py/tools": ["py/legacy"],
       });
     } finally {
       await repository.cleanup();
