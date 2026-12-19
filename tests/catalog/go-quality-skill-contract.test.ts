@@ -145,6 +145,9 @@ describe("configure-go-quality contract", () => {
       "go-mutation",
       "go-quality",
       "secret-guard",
+      "typescript-assurance",
+      "typescript-e2e",
+      "typescript-mutation",
       "typescript-quality",
     ]);
     for (const id of ["go-architecture", "go-assurance", "go-e2e", "go-fuzz", "go-mutation", "go-quality"]) {

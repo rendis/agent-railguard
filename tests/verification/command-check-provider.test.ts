@@ -1,4 +1,4 @@
-import { realpath, symlink, writeFile } from "node:fs/promises";
+import { readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NodeProcessRunner } from "../../src/adapters/platform/process/node-process-runner.js";
@@ -16,7 +16,12 @@ const commands = {
   format_command: ["prettier --check ."],
   typecheck_command: ["tsc --noEmit -p ."],
   test_command: ["vitest run --root . --dir src"],
+  coverage_command: [
+    "vitest run --root . --dir src --coverage.enabled --coverage.provider=v8 '--coverage.include=src/**' --coverage.reporter=lcov --coverage.reportsDirectory={reports}",
+  ],
+  e2e_command: ["vitest run --root . --dir src --reporter=junit --outputFile={reports}/junit.xml"],
 };
+const sources = "^src/.*(?<!\\.test)\\.ts$";
 
 const workspace = {
   "package.json": JSON.stringify({ private: true, workspaces: ["packages/*"] }),
@@ -110,3 +115,113 @@ describe("command checks against real tools", () => {
       .toEqual({ kind: "skipped", reason: "Disabled" });
   });
 });
+
+describe("changed-line coverage and end-to-end evidence from real reports", () => {
+  const coverage = (changed: Readonly<Record<string, ChangedLines>>, inputs: CheckRequest["inputs"] = {}) =>
+    provider.run("command-coverage", {
+      ...request({ input: "coverage_command", format: "lcov", report: "{reports}/lcov.info", sources, changed_min: 80 }, changed),
+      inputs: { ...commands, ...inputs },
+    });
+
+  it("measures only the changed source lines, with the core held to its own threshold", async () => {
+    await writeFile(join(root, "packages/web/src/sum.ts"), [
+      "export function sum(a: number, b: number): number {",
+      "  if (a < 0) {",
+      "    return -1;",
+      "  }",
+      "  return a + b;",
+      "}",
+      "",
+    ].join("\n"));
+
+    await expect(coverage({ "packages/web/src/sum.ts": new Set([5]), "packages/web/src/sum.test.ts": "all" }))
+      .resolves.toMatchObject({ status: "passed", summary: "Changed-line coverage: core n/a, other 100.0% (1/1)" });
+    const uncovered = await coverage({ "packages/web/src/sum.ts": new Set([2, 3]) }, { core_paths: ["src"] });
+    expect(uncovered).toMatchObject({ status: "failed", summary: "Changed-line coverage: core 50.0% (1/2), other n/a" });
+    expect(uncovered.details).toContain("src/sum.ts: uncovered lines 3");
+  });
+
+  it("fails a changed source that the report leaves out, and skips a change without sources", async () => {
+    await writeFile(join(root, "packages/web/src/unused.ts"), "export const unused = 1;\n");
+    const narrow = { coverage_command: [commands.coverage_command[0]!.replace("'--coverage.include=src/**'", "'--coverage.include=src/sum.ts'")] };
+
+    const outcome = await coverage({ "packages/web/src/unused.ts": "all" }, narrow);
+    expect(outcome.status).toBe("failed");
+    expect(outcome.details[0]).toContain("src/unused.ts: not in the coverage report");
+    await expect(coverage({ "packages/web/src/sum.test.ts": "all" })).resolves.toMatchObject({ status: "skipped", summary: "No changed source file" });
+  });
+
+  it("passes end-to-end suites only when a test passed, and never when every test skipped", async () => {
+    const e2e = () => provider.run("command-e2e", request({ input: "e2e_command", report: "{reports}/junit.xml" }));
+
+    await expect(e2e()).resolves.toMatchObject({ status: "passed", summary: "End-to-end suites passed for the unit: 1 test(s)" });
+    // A directory of JUnit files, as Maven's Surefire and Failsafe write them, counts as one run.
+    await expect(provider.run("command-e2e", {
+      ...request({ input: "e2e_command", report: "{reports}/junit" }),
+      inputs: { e2e_command: [`${commands.e2e_command[0]!.replace("{reports}/junit.xml", "{reports}/junit/TEST-a.xml")} && cp {reports}/junit/TEST-a.xml {reports}/junit/TEST-b.xml`] },
+    })).resolves.toMatchObject({ status: "passed", summary: "End-to-end suites passed for the unit: 2 test(s)" });
+    await writeFile(join(root, "packages/web/src/sum.test.ts"), 'import { it } from "vitest";\n\nit.skip("needs a browser", () => {});\n');
+    await expect(e2e()).resolves.toMatchObject({ status: "unavailable", summary: "Every end-to-end test in the unit was skipped" });
+
+    const unit = join(root, "packages/web");
+    // Vitest keeps its cache in the unit's node_modules; the verify script needs the tools there.
+    await rm(join(unit, "node_modules"), { recursive: true, force: true });
+    await symlink(installed, join(unit, "node_modules"), "junction");
+    const full = { params: { tool_dir: "node_modules/.bin", input: "e2e_command", report: "{reports}/junit.xml" }, inputs: commands };
+    await expect(runFullCheck(unit, provider, "command-e2e", full)).resolves.toMatchObject({ code: 4 });
+    await writeFile(join(unit, "src/sum.test.ts"), 'import { expect, it } from "vitest";\n\nit("adds", () => { expect(1 + 2).toBe(3); });\n');
+    const passed = await runFullCheck(unit, provider, "command-e2e", full);
+    expect(passed).toMatchObject({ code: 0 });
+    expect("output" in passed ? passed.output : "").toContain("End-to-end suites passed: 1 test(s), 0 skipped");
+  });
+});
+
+// What StrykerJS 10.2 with its Vitest runner reported for `--mutate src/sum.ts:2-3`, trimmed to the
+// fields the reader uses.
+const strykerReport = JSON.stringify({
+  schemaVersion: "1.0",
+  thresholds: { high: 80, low: 60 },
+  files: {
+    "src/sum.ts": {
+      language: "typescript",
+      source: "",
+      mutants: [
+        { id: "0", mutatorName: "ConditionalExpression", replacement: "true", status: "Survived", location: { start: { line: 2, column: 7 }, end: { line: 2, column: 13 } } },
+        { id: "1", mutatorName: "ConditionalExpression", replacement: "false", status: "Killed", location: { start: { line: 2, column: 7 }, end: { line: 2, column: 13 } } },
+        { id: "2", mutatorName: "EqualityOperator", replacement: "a <= 0", status: "NoCoverage", location: { start: { line: 3, column: 7 }, end: { line: 3, column: 13 } } },
+        { id: "3", mutatorName: "EqualityOperator", replacement: "a > 0", status: "Survived", location: { start: { line: 9, column: 7 }, end: { line: 9, column: 13 } } },
+      ],
+    },
+  },
+});
+
+describe("mutation of changed lines", () => {
+  it("mutates only the changed source lines and fails on the mutants that live there", async () => {
+    await writeFile(join(root, "stryker-report.json"), strykerReport);
+    const inputs = {
+      mutation_command: ["printf '%s' {changed_ranges} > ranges.txt && mkdir -p reports/mutation && cp ../../stryker-report.json reports/mutation/mutation.json"],
+    };
+    const mutation = (changed: Readonly<Record<string, ChangedLines>>) => provider.run("command-mutation", {
+      ...request({ input: "mutation_command", report: "reports/mutation/mutation.json", sources }, changed),
+      inputs,
+    });
+
+    const outcome = await mutation({ "packages/web/src/sum.ts": new Set([2, 3, 4]), "packages/web/src/sum.test.ts": "all" });
+
+    expect(await readFile(join(root, "packages/web/ranges.txt"), "utf8")).toBe("src/sum.ts:2-4");
+    expect(outcome).toMatchObject({
+      status: "failed",
+      summary: "2 mutant(s) on changed lines survived",
+      details: [
+        "src/sum.ts:2: ConditionalExpression (true) survived",
+        "src/sum.ts:3: EqualityOperator (a <= 0) no test runs it",
+      ],
+    });
+    await expect(mutation({ "packages/web/src/sum.ts": new Set([5]) }))
+      .resolves.toMatchObject({ status: "passed", summary: "Every mutant on changed lines was killed" });
+    await expect(mutation({ "packages/web/src/sum.test.ts": "all" }))
+      .resolves.toMatchObject({ status: "skipped", summary: "No changed source file" });
+    expect(provider.full("command-mutation", { params: { input: "mutation_command" }, inputs })).toMatchObject({ kind: "skipped" });
+  });
+});
+
