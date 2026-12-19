@@ -1,11 +1,13 @@
 import { lstat, realpath } from "node:fs/promises";
-import { join, relative, resolve, sep } from "node:path";
+import { join, resolve } from "node:path";
 import type {
   ContentSource,
   ContentSourceKind,
   ContentSourceProgressSink,
   ResolvedContentSource,
 } from "./content-source.js";
+import { errorMessage } from "../../shared/error-message.js";
+import { isWithin } from "./path-within.js";
 
 export interface LocalContentSourceOptions {
   readonly root: string;
@@ -71,17 +73,4 @@ export class LocalContentSource implements ContentSource {
 
 function label(kind: ContentSourceKind): string {
   return kind === "local" ? "Local" : "Embedded";
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function isWithin(root: string, candidate: string): boolean {
-  const difference = relative(root, candidate);
-  return difference === "" || (
-    difference !== ".." &&
-    !difference.startsWith(`..${sep}`) &&
-    !difference.startsWith(sep)
-  );
 }

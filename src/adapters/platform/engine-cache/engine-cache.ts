@@ -1,7 +1,7 @@
 import { readdir, rm, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { CachedEngine } from "../../../interaction/engine-versions.js";
+import type { CachedEngine } from "../../../domain/engine/model.js";
 
 const versionPattern = /^\d+\.\d+\.\d+$/u;
 

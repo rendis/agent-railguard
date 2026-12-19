@@ -1,8 +1,4 @@
-/** An engine release a launcher downloaded into the machine's cache. */
-export interface CachedEngine {
-  readonly version: string;
-  readonly bytes: number;
-}
+import type { CachedEngine } from "../domain/engine/model.js";
 
 export interface EngineVersionsView {
   readonly cacheRoot: string;
@@ -22,7 +18,7 @@ export interface EngineVersions {
 }
 
 /** What makes a cached version worth keeping, in the order a reader looks for it. */
-export function engineMarks(version: string, view: EngineVersionsView): string[] {
+function engineMarks(version: string, view: EngineVersionsView): string[] {
   return [
     ...(version === view.pinned ? ["this repository"] : []),
     ...(version === view.running ? ["running"] : []),

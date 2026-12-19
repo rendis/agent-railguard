@@ -1,4 +1,4 @@
-import type { CatalogSnapshot } from "../domain/catalog/model.js";
+import type { CatalogSnapshot } from "../catalog/model.js";
 import type {
   LockDecodeContext,
   LockStateResult,

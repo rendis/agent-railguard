@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
+import { compareUtf8 } from "../../shared/compare-utf8.js";
 
 declare const brand: unique symbol;
 
@@ -91,9 +92,7 @@ export function sha256(value: string | Uint8Array): Sha256Digest {
   return `sha256:${createHash("sha256").update(value).digest("hex")}` as Sha256Digest;
 }
 
-export function compareUtf8(left: string, right: string): number {
-  return Buffer.compare(Buffer.from(left, "utf8"), Buffer.from(right, "utf8"));
-}
+export { compareUtf8 };
 
 export function sortedUnique<T extends string>(values: Iterable<T>): readonly T[] {
   return Object.freeze([...new Set(values)].sort(compareUtf8));

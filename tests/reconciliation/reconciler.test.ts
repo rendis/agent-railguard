@@ -13,8 +13,8 @@ import {
   sha256,
 } from "../../src/domain/shared/types.js";
 import { DefaultReconciler } from "../../src/domain/reconciliation/reconciler.js";
-import type { DesiredState } from "../../src/project-state/desired-state.js";
-import type { LockState } from "../../src/project-state/lock-state.js";
+import type { DesiredState } from "../../src/domain/project-state/desired-state.js";
+import type { LockState } from "../../src/domain/project-state/lock-state.js";
 
 const ref = componentRef("skill:tdd");
 const target = harnessTargetId("codex");

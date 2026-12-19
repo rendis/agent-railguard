@@ -141,7 +141,3 @@ export function diagnostic(input: {
     action: "Correct the catalog authoring input and load the complete snapshot again.",
   });
 }
-
-export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}

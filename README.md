@@ -148,7 +148,7 @@ describes what Railguard did, without company, project or personal data. See
 
 | Path | What it is |
 | --- | --- |
-| `src/` | The TypeScript engine, in layers (`domain`, `application`, `adapters`, `catalog`, `cli`, `tui`); `.dependency-cruiser.cjs` enforces their boundaries. |
+| `src/` | The TypeScript engine, in layers from the inside out (`shared`, `domain`, `adapters`, `catalog`, `application`, `interaction`, `cli`, `tui`); `.dependency-cruiser.cjs` lets each layer import only the layers inside it. |
 | `railguard.yaml`, `skills/` | The catalog and the skill payloads, embedded in the binary. |
 | `schemas/` | The public contracts: catalog, project state, plan, event and result. |
 | `tests/` | Behavior tests on temporary repositories. |

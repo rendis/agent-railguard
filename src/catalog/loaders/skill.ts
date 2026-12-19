@@ -13,10 +13,10 @@ import {
   type Diagnostic,
   type RelativePosixPath,
 } from "../../domain/shared/types.js";
+import { errorMessage } from "../../shared/error-message.js";
 import { parseSafeYaml } from "../../shared/safe-yaml.js";
 import {
   diagnostic,
-  errorMessage,
   normalizeApplies,
   normalizeRelations,
   type AppliesDefinition,

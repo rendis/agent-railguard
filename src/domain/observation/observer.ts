@@ -28,6 +28,7 @@ import type {
   ObservedProjectState,
   ProjectObserver,
 } from "./model.js";
+import { errorMessage } from "../../shared/error-message.js";
 
 const maximumManagedContainerBytes = 4 * 1024 * 1024;
 
@@ -413,8 +414,4 @@ function sharedHooksPathDiagnostic(effect: ManagedGitConfigOwnership, value: str
     impact: `A relative value such as ${effect.expected_value} is resolved in each worktree, so each runs its own hooks; a worktree whose branch has no ${effect.expected_value} runs none.`,
     action: "Nothing to do. Run init or sync from any worktree: they all see the same setting.",
   });
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

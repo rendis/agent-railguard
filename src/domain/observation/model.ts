@@ -1,4 +1,3 @@
-import type { GitConfigPort } from "../planning/model.js";
 import type { PortableOwnershipState } from "../ownership/model.js";
 import type { RepositorySnapshot } from "../repository/model.js";
 import type { Diagnostic, Sha256Digest } from "../shared/types.js";
@@ -22,8 +21,4 @@ export interface ObservedProjectState {
 
 export interface ProjectObserver {
   observe(snapshot: RepositorySnapshot, ownership: PortableOwnershipState): Promise<ObservedProjectState>;
-}
-
-export interface ProjectObserverDependencies {
-  readonly gitConfig: GitConfigPort;
 }

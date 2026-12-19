@@ -1,10 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-
-export interface LatestRelease {
-  /** The newest published engine version, or null when it cannot be determined. */
-  latest(): Promise<string | null>;
-}
+import type { LatestRelease } from "../domain/engine/model.js";
 
 interface LatestCache {
   readonly checked_at: number;

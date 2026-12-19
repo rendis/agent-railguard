@@ -1,20 +1,20 @@
 import type { ErrorObject } from "ajv/dist/2020.js";
-import projectStateSchema from "../../schemas/project-state.v1.schema.json" with {
+import projectStateSchema from "../../../schemas/project-state.v1.schema.json" with {
   type: "json",
 };
-import type { CatalogSnapshot } from "../domain/catalog/model.js";
+import type { CatalogSnapshot } from "../catalog/model.js";
 import {
   managedSectionDigest,
   type ManagedMarkerStyle,
   type ManagedSectionPlacement,
-} from "../domain/managed-section/managed-section.js";
+} from "../managed-section/managed-section.js";
 import type {
   ManagedArtifactOwnership,
   ManagedDirectoryOwnership,
   ManagedGitConfigOwnership,
-} from "../domain/ownership/model.js";
-import type { ReadyResolution } from "../domain/resolution/model.js";
-import type { ManagedProjection } from "../domain/projection/model.js";
+} from "../ownership/model.js";
+import type { ReadyResolution } from "../resolution/model.js";
+import type { ManagedProjection } from "../projection/model.js";
 import {
   ReadonlyBytes,
   canonicalJson,
@@ -29,10 +29,10 @@ import {
   type RelativePosixPath,
   type SemVer,
   type Sha256Digest,
-} from "../domain/shared/types.js";
-import { jsonMemberDigest } from "../domain/managed-json/managed-json.js";
-import { parseSafeJson } from "../shared/safe-json.js";
-import { lazyValidator } from "../shared/schema-validator.js";
+} from "../shared/types.js";
+import { jsonMemberDigest } from "../managed-json/managed-json.js";
+import { parseSafeJson } from "../../shared/safe-json.js";
+import { lazyValidator } from "../../shared/schema-validator.js";
 
 export interface LockTargetDraft {
   readonly id: HarnessTargetId;

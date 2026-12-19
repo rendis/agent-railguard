@@ -4,7 +4,7 @@ Railguard (`railguard`) configures a Git repository so coding agents work with s
 
 ## This repository
 
-- `src/`: TypeScript engine in layers (`domain`, `application`, `adapters`, `catalog`, `cli`, `tui`); `.dependency-cruiser.cjs` enforces their boundaries.
+- `src/`: TypeScript engine in layers, from the inside out: `shared`, `domain`, `adapters` and `catalog`, `application`, `interaction`, then the `cli` and `tui` front ends; `.dependency-cruiser.cjs` lets each layer import only the layers inside it.
 - `railguard.yaml` and `skills/`: the catalog and skill payloads, embedded in the binary. `railguard --source <checkout>` tries them without rebuilding.
 - `schemas/`: the public contracts (catalog, project state, plan, event, result).
 - `tests/`: behavior tests on temporary repositories, never on a real checkout.

@@ -63,7 +63,7 @@ export async function runVersions(source: EngineVersions, request: VersionsReque
   return 0;
 }
 
-export function renderEngineVersions(view: EngineVersionsView): string {
+function renderEngineVersions(view: EngineVersionsView): string {
   if (view.engines.length === 0) return `No Railguard engines are cached in ${view.cacheRoot}.\n`;
   const total = formatBytes(totalBytes(view.engines, view.engines.map((engine) => engine.version)));
   return [

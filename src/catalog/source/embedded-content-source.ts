@@ -1,5 +1,5 @@
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type {
   ContentSource,
   ContentSourceProgressSink,
@@ -7,6 +7,7 @@ import type {
 } from "./content-source.js";
 import { LocalContentSource } from "./local-content-source.js";
 import { executableManifest } from "../source-modes.js";
+import { isWithin } from "./path-within.js";
 
 /** Project content compiled into a release build: `railguard.yaml` plus `skills/`. */
 export interface EmbeddedContent {
@@ -101,13 +102,4 @@ async function materialize(root: string, content: EmbeddedContent): Promise<void
     await rm(staging, { recursive: true, force: true });
     throw error;
   }
-}
-
-function isWithin(root: string, candidate: string): boolean {
-  const difference = relative(root, candidate);
-  return difference === "" || (
-    difference !== ".." &&
-    !difference.startsWith(`..${sep}`) &&
-    !difference.startsWith(sep)
-  );
 }

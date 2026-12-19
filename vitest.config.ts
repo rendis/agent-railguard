@@ -18,7 +18,9 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["src/**/*.ts"],
-      exclude: ["src/cli.ts", "src/**/model.ts"],
+      // The entrypoint and the command wiring split out of it run only through dist/cli.js
+      // subprocesses (tests/cli), which v8 coverage does not see.
+      exclude: ["src/cli.ts", "src/cli/program.ts", "src/cli/invocation.ts", "src/cli/options.ts", "src/cli/help.ts", "src/**/model.ts"],
       thresholds: {
         statements: 80,
         branches: 70,

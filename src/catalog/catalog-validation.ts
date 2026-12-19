@@ -6,7 +6,8 @@ import {
   type Diagnostic,
   type LanguageId,
 } from "../domain/shared/types.js";
-import { diagnostic, errorMessage, type LoadedComponent } from "./loaders/shared.js";
+import { diagnostic, type LoadedComponent } from "./loaders/shared.js";
+import { errorMessage } from "../shared/error-message.js";
 
 export function validateCatalog(
   loaded: readonly LoadedComponent[],
