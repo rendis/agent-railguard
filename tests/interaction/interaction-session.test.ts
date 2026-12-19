@@ -72,7 +72,7 @@ describe("production shared CLI/TUI interaction contract", () => {
       });
       expect(install.result.verdict).toBe("SUCCEEDED");
       expect(install.result.receipt?.materialization).toBe("committed");
-      expect(install.result.components).toHaveLength(8);
+      expect(install.result.components).toHaveLength(9);
 
       const removal = await runProductCommand(interaction, {
         command: "remove",

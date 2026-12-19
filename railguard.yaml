@@ -37,6 +37,21 @@ catalog:
       details: Use when tests must be created or materially redesigned. Turn expected behavior and risks into observable test contracts before implementation.
       source: skills/design-tests
 
+    develop-hexagonal-service:
+      version: 0.1.0
+      details: Use when a change crosses production behavior or hexagonal (ports-and-adapters) boundaries in any language, or when complete delivery is requested. Coordinate discovery, contracts, TDD, acceptance, verification, review and hardening, with per-stack layout and boundary-enforcement references for TypeScript, Python, Java, Rust and Go. Standalone test-only, E2E-only, configuration-only, and read-only review work use their focused skills.
+      source: skills/develop-hexagonal-service
+      relations:
+        - kind: requires
+          target: skill:build-e2e-test-suite
+          reason: The delivery workflow promises applicable public-journey acceptance.
+        - kind: requires
+          target: skill:design-tests
+          reason: The delivery workflow can create or materially redesign behavioral proofs.
+        - kind: requires
+          target: skill:tdd
+          reason: Features, fixes, and behavior-preserving refactors require the test-first workflow.
+
     develop-go-hexagonal-service:
       version: 0.1.0
       details: Use when a Go change crosses production behavior or architectural/runtime boundaries, or when complete delivery is requested. Coordinate design, implementation, tests, acceptance, quality configuration and review. Standalone test-only, E2E-only, configuration-only, and read-only review work use their focused skills.
@@ -45,20 +60,14 @@ catalog:
         languages: [go]
       relations:
         - kind: requires
-          target: skill:build-e2e-test-suite
-          reason: The delivery workflow promises applicable public-journey acceptance.
+          target: skill:develop-hexagonal-service
+          reason: The Go layer applies the generic hexagonal delivery workflow with Go specifics.
         - kind: requires
           target: skill:configure-go-quality
           reason: The delivery workflow promises quality readiness setup and repair.
         - kind: requires
-          target: skill:design-tests
-          reason: The delivery workflow can create or materially redesign behavioral proofs.
-        - kind: requires
           target: skill:review-go-quality
           reason: The delivery workflow requires a read-only challenge of each fixed candidate.
-        - kind: requires
-          target: skill:tdd
-          reason: Features, fixes, and behavior-preserving refactors require the test-first workflow.
         - kind: requires
           target: skill:test-go-service
           reason: Test-only work and selected hardening require Go-specific test evidence.
