@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { parse } from "smol-toml";
 import type {
   RepositoryFileEntry,
   RepositorySnapshot,
@@ -33,16 +34,30 @@ export class PythonStackAdapter implements StackAdapter {
 
     const diagnostics: Diagnostic[] = [];
     const contributions: StackAssessment["contributions"][number][] = [];
+    const names = new Map<string, RelativePosixPath>();
+    const requires = new Map<RelativePosixPath, readonly string[]>();
+    const nearestRoot = (path: string) => {
+      const parts = path.split("/");
+      for (let depth = parts.length - 1; depth >= 0; depth -= 1) {
+        const directory = (depth === 0 ? "." : parts.slice(0, depth).join("/")) as RelativePosixPath;
+        if (roots.has(directory)) return directory;
+      }
+      return undefined;
+    };
     for (const root of [...roots].sort(compareUtf8)) {
       const pyproject = pyprojects.find((entry) => rootOf(entry.path) === root);
       if (pyproject !== undefined) {
+        let source: string;
         try {
-          const source = decoder.decode((await snapshot.read(pyproject.path, 1024 * 1024)).bytes.copy());
+          source = decoder.decode((await snapshot.read(pyproject.path, 1024 * 1024)).bytes.copy());
           if (source.trim().length === 0) throw new Error("pyproject.toml is empty");
         } catch (error) {
           diagnostics.push(invalidMarker(pyproject.path, error));
           continue;
         }
+        const metadata = projectMetadata(source);
+        if (metadata?.name !== undefined) names.set(metadata.name, root);
+        requires.set(root, metadata?.requires ?? []);
       }
       const manifests = files
         .filter((entry) => {
@@ -71,11 +86,76 @@ export class PythonStackAdapter implements StackAdapter {
         }),
       );
     }
+    // A project depends on a sibling by its normalized name (PEP 503), whatever source links it
+    // (a uv workspace member, a Poetry path dependency), or by the path of an editable install a
+    // requirements file names (`-e ../shared`).
+    const editable = new Map<RelativePosixPath, RelativePosixPath[]>();
+    for (const file of requirementFiles) {
+      let source: string;
+      try {
+        source = decoder.decode((await snapshot.read(file.path, 1024 * 1024)).bytes.copy());
+      } catch {
+        continue;
+      }
+      const owner = nearestRoot(file.path);
+      if (owner === undefined) continue;
+      // A local path, relative to the requirements file; a URL or VCS source names no sibling.
+      for (const match of source.matchAll(/^[ \t]*(?:-e|--editable)[ \t]+(?:file:)?(?![\w+.-]+:\/\/)([^\s#;\[]+)/gmu)) {
+        const target = posix.normalize(posix.join(posix.dirname(file.path), match[1]!)).replace(/\/$/u, "") || ".";
+        if (roots.has(target as RelativePosixPath)) editable.set(owner, [...(editable.get(owner) ?? []), target as RelativePosixPath]);
+      }
+    }
     return Object.freeze({
-      contributions: Object.freeze(contributions),
+      contributions: Object.freeze(contributions.map((contribution) => {
+        const dependsOn = [...(requires.get(contribution.root) ?? []).flatMap((name) => names.get(name) ?? []), ...(editable.get(contribution.root) ?? [])]
+          .filter((root) => root !== contribution.root);
+        return dependsOn.length === 0 ? contribution : Object.freeze({ ...contribution, dependsOn: Object.freeze([...new Set(dependsOn)].sort(compareUtf8)) });
+      })),
       diagnostics: Object.freeze(diagnostics.sort(compareDiagnostics)),
     });
   }
+}
+
+/**
+ * A pyproject's normalized project name and the names of its requirements (dependencies, optional
+ * dependencies and PEP 735 dependency groups); null when it is not valid TOML.
+ */
+function projectMetadata(source: string): { name?: string; requires: string[] } | null {
+  let document: Record<string, unknown>;
+  try {
+    document = parse(source);
+  } catch {
+    return null;
+  }
+  const table = (value: unknown): Record<string, unknown> => (value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {});
+  const project = table(document.project);
+  const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
+  const tool = table(document.tool);
+  const poetry = table(tool.poetry);
+  const requirements = [
+    ...strings(project.dependencies),
+    ...Object.values(table(project["optional-dependencies"])).flatMap(strings),
+    ...Object.values(table(document["dependency-groups"])).flatMap(strings),
+    ...strings(table(tool.uv)["dev-dependencies"]),
+  ];
+  const requires = [
+    ...requirements.flatMap((requirement) => {
+      const name = /^\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)/u.exec(requirement)?.[1];
+      return name === undefined ? [] : [name];
+    }),
+    // Poetry names a dependency by its key, in its main table and in each group's.
+    ...Object.keys(table(poetry.dependencies)),
+    ...Object.values(table(poetry.group)).flatMap((group) => Object.keys(table(table(group).dependencies))),
+  ].map(normalized);
+  const name = typeof project.name === "string" ? project.name : typeof poetry.name === "string" ? poetry.name : undefined;
+  return {
+    ...(name === undefined ? {} : { name: normalized(name) }),
+    requires,
+  };
+}
+
+function normalized(name: string): string {
+  return name.toLowerCase().replace(/[-_.]+/gu, "-");
 }
 
 function rootOf(path: RelativePosixPath): RelativePosixPath {

@@ -48,8 +48,10 @@ export class DefaultRepositoryAssessment implements RepositoryAssessment {
 
     const projectUnits: ProjectUnit[] = [...byRoot.entries()]
       .sort(([left], [right]) => compareUtf8(left, right))
-      .map(([root, unitContributions]) =>
-        Object.freeze({
+      .map(([root, unitContributions]) => {
+        const dependsOn = sortedUnique(unitContributions.flatMap((entry) => entry.dependsOn ?? []))
+          .filter((dependency) => dependency !== root && byRoot.has(dependency));
+        return Object.freeze({
           id: projectUnitId(`unit:${root}`),
           root,
           languages: sortedUnique(unitContributions.map((entry) => entry.language)),
@@ -60,8 +62,9 @@ export class DefaultRepositoryAssessment implements RepositoryAssessment {
           nativeTasks: Object.freeze(
             deduplicateTasks(unitContributions.flatMap((entry) => entry.nativeTasks)),
           ),
-        }),
-      );
+          ...(dependsOn.length === 0 ? {} : { dependsOn: Object.freeze(dependsOn) }),
+        });
+      });
 
     return Object.freeze({
       snapshotFingerprint: snapshot.fingerprint,

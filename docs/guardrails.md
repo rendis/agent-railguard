@@ -61,8 +61,13 @@ says so in the check's output; Railguard never edits the build.
 A change to one module of a workspace is tested with the modules that depend on it, by the build
 tool's own graph: Cargo tests the crate and the crates `cargo tree -i` lists for it, a Maven module
 runs from its reactor's root, the outermost pom.xml that lists it, with `-pl <module> -am -amd`
-(which also resolves its sibling modules), and Gradle runs the `test` of the projects its `buildDependents` plan names. The verify
-script runs every unit, so there each module tests itself.
+(which also resolves its sibling modules), and Gradle runs the `test` of the projects its
+`buildDependents` plan names. TypeScript and Python packages run on their own, so there a unit's
+checks run when a package it depends on changed, directly or through another: a workspace package
+named in its package.json, or a sibling project its pyproject.toml requires (`[project]`
+dependencies, optional dependencies and dependency groups, uv dev dependencies, Poetry
+dependencies) or a requirements file installs as editable (`-e ../shared`). The verify script runs
+every unit, so there each module tests itself.
 
 Mutation of changed lines also runs for Rust and Java:
 

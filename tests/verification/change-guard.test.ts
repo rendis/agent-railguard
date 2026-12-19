@@ -182,6 +182,26 @@ describe("change guard rules", () => {
     expect(testChanges([a, moved])).toMatchObject({ removed: [], deleted: [], renamed: [] });
   });
 
+  it("reads the tests a table declares, and reports one removed", () => {
+    const before = [
+      "it.each([[1, 1], [2, 4]])(\"squares %i\", (input, output) => {",
+      "  expect(square(input)).toBe(output);",
+      "});",
+      "test.concurrent.for([{ a: \"(\" }])('keeps $a', ({ a }) => expect(keep(a)).toBe(a));",
+      "it.each`",
+      "  a    | b",
+      "  ${1} | ${2}",
+      "`(\"adds $a and $b\", ({ a, b }) => expect(add(a, b)).toBe(a + b));",
+      "it.each<{ n: number; f: () => void }>([{ n: 1, f: () => {} }])(\"typed $n\", ({ n }) => expect(n).toBe(1));",
+      "// it.each([1])(\"commented out\", () => {});",
+      "",
+    ].join("\n");
+
+    expect(testNames("src/math.test.ts", before)).toEqual(["squares %i", "keeps $a", "adds $a and $b", "typed $n"]);
+    const after = before.replace(/test\.concurrent\.for[^\n]*\n/u, "");
+    expect(testChanges([{ path: "src/math.test.ts", before, after }]).removed).toEqual(["src/math.test.ts: test keeps $a removed"]);
+  });
+
   it("pairs a moved test whose text changed a little, and crossing tests of one name each with its own", () => {
     const test = (body: string) => `#[test]\nfn it_works() {\n    ${body}\n}\n`;
     const gone = (path: string, body: string) => ({ path, before: test(body), after: "", deleted: true });

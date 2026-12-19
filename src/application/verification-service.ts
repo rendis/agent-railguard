@@ -1,4 +1,5 @@
 import type { CatalogSnapshot, CatalogVerificationProfileComponent } from "../domain/catalog/model.js";
+import type { ProjectUnit } from "../domain/repository/model.js";
 import { DefaultResolver } from "../domain/resolution/resolver.js";
 import { compareUtf8, componentRef, relativePosixPath, type ComponentRef, type Diagnostic } from "../domain/shared/types.js";
 import { DesiredStateModule, selectionRefs, type DesiredSelection } from "../domain/project-state/desired-state.js";
@@ -169,6 +170,7 @@ export class VerificationService {
       )
       .sort((left, right) => compareUtf8(left.ref, right.ref));
     const projectUnits = scan.assessment.projectUnits;
+    const closures = new Map<string, readonly string[]>();
     if (!request.changed) {
       const steps = planFullSteps(profiles(), projectUnits, selectedInputs, this.#dependencies.providers);
       return await this.#runFull(request, scan.snapshot.realRoot, steps, progress);
@@ -225,6 +227,7 @@ export class VerificationService {
       const hook = request.gitHook === "commit-msg" ? "pre-commit" : request.gitHook;
       const leftOut = hook !== undefined && inputs.git_hooks !== undefined && !inputs.git_hooks.includes(hook);
       for (const unit of profileUnits(profile, projectUnits)) {
+        if (!closures.has(unit)) closures.set(unit, dependencies(projectUnits, unit));
         for (const check of checks) {
           const later = request.gitHook === "pre-commit" && messageKinds.includes(check.kind);
           if (leftOut || later) {
@@ -246,14 +249,19 @@ export class VerificationService {
           // files of this language with this unit. One without languages judges the repository.
           const unitRoots = profile.applies?.languages === undefined ? [] : profileUnits(profile, projectUnits);
           const scoped = (judged: ChangeSet) => changesForUnit(judged, unit, unitRoots);
-          const untouched = (judged: ChangeSet) => unitUnchanged(scoped(judged), unit) && !(unitRoots.length > 0 && inheritsChange(judged, unit));
+          // A unit inherits a change above it, and one in a unit it depends on, directly or not:
+          // its own tests may break on what it uses.
+          const reaches = (judged: ChangeSet, root: string) => !unitUnchanged(changesForUnit(judged, root, unitRoots), root) || inheritsChange(judged, root);
+          const inherits = (judged: ChangeSet) => unitRoots.length > 0
+            && (inheritsChange(judged, unit) || (closures.get(unit) ?? []).some((root) => reaches(judged, root)));
+          const untouched = (judged: ChangeSet) => unitUnchanged(scoped(judged), unit) && !inherits(judged);
           const checkRequest = (repositoryRoot: string, judged: ChangeSet): CheckRequest => ({
             repositoryRoot,
             unitRoot: unit,
             params: check.params,
             inputs,
             changes: scoped(judged),
-            ...(unitUnchanged(scoped(judged), unit) && unitRoots.length > 0 && inheritsChange(judged, unit) ? { inheritedChange: true } : {}),
+            ...(unitUnchanged(scoped(judged), unit) && inherits(judged) ? { inheritedChange: true } : {}),
             ...(request.paths === undefined ? {} : { paths: request.paths }),
             ...(request.commitMessage === undefined ? {} : { commitMessage: request.commitMessage }),
             ...(request.signal === undefined ? {} : { signal: request.signal }),
@@ -672,4 +680,18 @@ async function runConcurrently(jobs: readonly (() => Promise<void>)[], limit: nu
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, jobs.length)) }, worker));
+}
+
+/** The roots of the units a unit depends on, directly or through others. */
+function dependencies(units: readonly ProjectUnit[], root: string): readonly string[] {
+  const byRoot = new Map(units.map((unit) => [unit.root as string, unit]));
+  const found = new Set<string>();
+  const pending = [...(byRoot.get(root)?.dependsOn ?? [])];
+  while (pending.length > 0) {
+    const next = pending.pop()!;
+    if (next === root || found.has(next)) continue;
+    found.add(next);
+    pending.push(...(byRoot.get(next)?.dependsOn ?? []));
+  }
+  return [...found];
 }

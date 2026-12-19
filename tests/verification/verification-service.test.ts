@@ -213,6 +213,27 @@ describe("VerificationService", () => {
     expect(provider.requests.every((request) => request.unitRoot === "." && request.changes.files.has("web/embed.go"))).toBe(true);
   });
 
+  it("runs a unit when a unit it depends on changed, directly or through another", async () => {
+    const provider = recordingProvider(() => passed());
+    const changes: ChangeSet = { base: "a".repeat(40), baseRef: "main", files: new Map([["packages/core/src/a.ts", "all"]]), deleted: [], staged: false };
+    const units = [
+      { root: "packages/core", language: "typescript" },
+      { root: "packages/api", language: "typescript", dependsOn: ["packages/core"] },
+      { root: "apps/web", language: "typescript", dependsOn: ["packages/api"] },
+      { root: "apps/docs", language: "typescript" },
+    ];
+    const { service } = await serviceFor({ ...provider, kinds: ["command"] }, ["verification-profile:typescript-quality"], {}, units, changes);
+
+    await service.run({ root: "/repo", stage: "check", changed: true });
+
+    const ran = (root: string) => provider.requests.filter((request) => request.unitRoot === root);
+    expect(ran("packages/core").every((request) => request.inheritedChange === undefined)).toBe(true);
+    expect(ran("packages/api").length).toBeGreaterThan(0);
+    expect([...ran("packages/api"), ...ran("apps/web")].every((request) => request.inheritedChange === true)).toBe(true);
+    expect(ran("apps/web").length).toBeGreaterThan(0);
+    expect(ran("apps/docs")).toEqual([]);
+  });
+
   it("does not run a unit for a documentation change above it", async () => {
     const provider = recordingProvider(() => passed());
     const changes: ChangeSet = { base: "a".repeat(40), baseRef: "main", files: new Map([["README.md", "all"], ["LICENSE", "all"]]), deleted: [], staged: false };
@@ -365,7 +386,7 @@ async function serviceFor(
   provider: CheckProvider,
   selections: readonly string[] | null,
   inputs: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {},
-  units: readonly (string | { readonly root: string; readonly language: string })[] = ["."],
+  units: readonly (string | { readonly root: string; readonly language: string; readonly dependsOn?: readonly string[] })[] = ["."],
   changes?: ChangeSet,
   script: ScriptFake = {},
   baseProject: string | null = null,
@@ -374,7 +395,7 @@ async function serviceFor(
   const catalog = await loadCatalog();
   const projectUnits = units.map((unit) => typeof unit === "string"
     ? { id: unit, root: unit, languages: [languageId("go")] }
-    : { id: unit.root, root: unit.root, languages: [languageId(unit.language)] });
+    : { id: unit.root, root: unit.root, languages: [languageId(unit.language)], ...(unit.dependsOn === undefined ? {} : { dependsOn: unit.dependsOn }) });
   const scan = {
     kind: "ready",
     snapshot: { realRoot: "/repo" },

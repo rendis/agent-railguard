@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { NodeChangeSetReader } from "../../src/adapters/platform/git/node-change-set-reader.js";
 import { NodeProcessRunner } from "../../src/adapters/platform/process/node-process-runner.js";
-import { changedFilesInUnit, parseAddedLines, parseUnifiedDiff } from "../../src/domain/verification/checks.js";
+import { changedFilesInUnit, inheritsChange, parseAddedLines, parseUnifiedDiff } from "../../src/domain/verification/checks.js";
 import { createTempRepository } from "../helpers/temp-repository.js";
 
 const execute = promisify(execFile);
@@ -265,5 +265,17 @@ describe("parseAddedLines", () => {
     expect(parseAddedLines(diff)).toEqual(new Map([
       ["counter.c", new Map([[3, "++ counter;"], [4, "+ total;"], [5, "token = \"value\";"]])],
     ]));
+  });
+});
+
+describe("inherited changes", () => {
+  const changed = (...paths: string[]) => ({ base: "a".repeat(40), baseRef: "main", files: new Map(paths.map((path) => [path, "all" as const])), deleted: [], staged: false });
+
+  it("inherits the files directly above a unit, and nothing else", () => {
+    // A workspace at the repository root: its root files reach every package; CI and other code do not.
+    expect(inheritsChange(changed("package.json"), "packages/a")).toBe(true);
+    expect(inheritsChange(changed(".github/workflows/ci.yml"), "packages/a")).toBe(false);
+    expect(inheritsChange(changed("services/api/main.go"), "packages/a")).toBe(false);
+    expect(inheritsChange(changed("README.md"), "packages/a")).toBe(false);
   });
 });

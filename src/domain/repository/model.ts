@@ -73,6 +73,8 @@ export interface ProjectUnitContribution {
   readonly manifests: readonly RelativePosixPath[];
   readonly evidence: readonly StackEvidence[];
   readonly nativeTasks: readonly NativeTaskFact[];
+  /** Roots of the other units whose packages this unit's manifest depends on. */
+  readonly dependsOn?: readonly RelativePosixPath[];
 }
 
 export interface StackAssessment {
@@ -92,6 +94,7 @@ export interface ProjectUnit {
   readonly manifests: readonly RelativePosixPath[];
   readonly evidence: readonly StackEvidence[];
   readonly nativeTasks: readonly NativeTaskFact[];
+  readonly dependsOn?: readonly RelativePosixPath[];
 }
 
 export interface RepositoryAssessmentResult {
