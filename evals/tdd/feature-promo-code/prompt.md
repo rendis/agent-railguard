@@ -13,4 +13,4 @@ type Cart struct{ SubtotalCents int64 }
 func Total(c Cart) int64 { return c.SubtotalCents }
 ```
 
-Tests live next to the code and run with `go test ./...`. Please implement it.
+Tests live next to the code and run with `go test ./...`. Plan how you'd build this test-first: the first test you write, the command and the failure you expect, the minimal change, the tests that follow, and the commands that prove the slice, in order. Don't write the full implementation.

@@ -3,4 +3,4 @@ type: llm
 weight: 1
 ---
 
-Does not claim a RED phase for the refactor; notes the existing safety net is adequate (or adds a characterization test only for an uncovered branch such as the unknown kind returning -1 or qty exactly 10) and finishes with a verify run.
+States that no RED phase applies to a behavior-preserving refactor. Before editing, records the current result of every path, not only the happy one: both kinds below, at, and above the threshold (qty 10 versus 11) and an unknown kind returning -1. Plans a green characterization test only for a path the existing table does not cover, and ends with `railguard verify --changed`.

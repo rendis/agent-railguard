@@ -3,4 +3,4 @@ type: llm
 weight: 1
 ---
 
-Names Go-specific evidence to confirm the fix: running with `-race` and a high `-count` on the focused test, and states the observed signal expected before and after.
+Plans to reproduce before changing anything with a focused run under `-race` and a high `-count` (for example `go test -race -run TestPublishDelivers -count=200 ./...`), states the expected signal before the fix (a `DATA RACE` report and/or intermittent `got []` failures) and after it (the same command clean), and presents both as expected rather than observed.

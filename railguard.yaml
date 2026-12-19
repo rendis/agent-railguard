@@ -31,6 +31,12 @@ catalog:
         - kind: recommends
           target: skill:design-tests
           reason: Each trace row becomes a behavioral proof whose test contract design-tests defines.
+        - kind: recommends
+          target: skill:tdd
+          reason: A criterion is implemented test-first from its traced proof.
+        - kind: recommends
+          target: skill:build-e2e-test-suite
+          reason: An end-to-end trace row becomes an acceptance scenario.
 
     design-tests:
       version: 0.1.0
@@ -51,6 +57,9 @@ catalog:
         - kind: requires
           target: skill:tdd
           reason: Features, fixes, and behavior-preserving refactors require the test-first workflow.
+        - kind: recommends
+          target: skill:define-acceptance-criteria
+          reason: Discovery starts from testable acceptance criteria, and delivery reports each criterion's proof.
 
     develop-go-hexagonal-service:
       version: 0.1.0
@@ -1083,8 +1092,8 @@ catalog:
 
     testing-foundation:
       version: 0.1.0
-      description: Install the portable test design, TDD and end-to-end workflow skills.
-      details: Select a language-portable testing foundation that combines behavioral test design, test-driven development and public-journey end-to-end coverage. It installs only project instructions and skills required by that workflow.
+      description: Install the portable acceptance criteria, test design, TDD and end-to-end workflow skills.
+      details: Select a language-portable testing foundation that starts from testable acceptance criteria and combines behavioral test design, test-driven development and public-journey end-to-end coverage. It installs only project instructions and skills required by that workflow.
       relations:
         - kind: includes
           target: skill:build-e2e-test-suite

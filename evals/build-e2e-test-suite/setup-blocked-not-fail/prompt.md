@@ -3,7 +3,7 @@ max_turns: 10
 allowed_tools: [Read, Glob, Grep, Skill]
 ---
 
-Run our checkout journey e2e (`make e2e-checkout`) and tell me whether it passes. Here is the output:
+Our checkout journey e2e (`make e2e-checkout`) just ran in CI. Does it pass? Here is the output:
 
 ```
 [setup] docker compose up -d postgres api

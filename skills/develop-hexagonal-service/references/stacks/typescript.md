@@ -25,6 +25,10 @@ forbidden: [
     from: { path: "^src/domain/" }, to: { path: "^src/", pathNot: "^src/domain/" } },
   { name: "application-sees-only-domain", severity: "error",
     from: { path: "^src/application/" }, to: { path: "^src/", pathNot: "^src/(application|domain)/" } },
+  { name: "core-has-no-packages", severity: "error",
+    from: { path: "^src/(domain|application)/" }, to: { dependencyTypes: ["npm", "npm-optional", "npm-peer"] } },
+  { name: "adapters-stay-apart", severity: "error",
+    from: { path: "^src/adapters/primary/" }, to: { path: "^src/adapters/secondary/" } },
   { name: "adapters-skip-composition", severity: "error",
     from: { path: "^src/adapters/" }, to: { path: "^src/main\\.ts$" } },
 ]

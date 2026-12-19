@@ -3,4 +3,4 @@ type: llm
 weight: 1
 ---
 
-Maps every criterion to the proof that will verify it, naming a level (unit, integration, end-to-end, or a manual check with its expected observation), and does not write production code.
+Gives a proof trace with a row for every `AC-n`: its level (`unit`, `integration`, `e2e`, or `manual` with expected observation), the seam or planned test name, and status `planned`. Does not write production code.
