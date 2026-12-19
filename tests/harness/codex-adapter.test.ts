@@ -16,6 +16,7 @@ import {
   relativePosixPath,
 } from "../../src/domain/shared/types.js";
 import { createTempRepository } from "../helpers/temp-repository.js";
+import { registeredLanguages } from "../helpers/languages.js";
 
 const detectedProbe: ExecutableProbe = {
   async probe() {
@@ -133,12 +134,7 @@ describe("CodexAdapter", () => {
 async function loadCatalog(): Promise<CatalogSnapshot> {
   const result = await new FilesystemCatalog({
     catalogFile: resolve("railguard.yaml"),
-    supportedLanguages: [
-      languageId("go"),
-      languageId("python"),
-      languageId("typescript"),
-      languageId("java"),
-    ],
+    supportedLanguages: registeredLanguages(),
   }).load();
   if (result.kind !== "ready") {
     throw new Error("Expected the authoring catalog to be valid");

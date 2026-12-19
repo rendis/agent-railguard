@@ -40,6 +40,21 @@ report, so the bar does not depend on the language:
 | `typescript-assurance` | changed source lines in Vitest's LCOV report: 100% in `core_paths`, 80% elsewhere; a changed source the report leaves out fails |
 | `typescript-e2e` | Playwright's JUnit report: at least one test must pass; when every test skips the check cannot run |
 | `typescript-mutation` | StrykerJS mutates only the changed lines (`--mutate path:start-end`); every mutant there must be killed |
+| `typescript-css` | Stylelint over CSS, SCSS and Less; React rules (hooks, `jsx-a11y`) run inside ESLint and an axe scan inside the end-to-end suite |
+
+Python, Java and Rust follow the same pattern with their ecosystem's standard tools, found in the
+project's `.venv/bin` for Python and on the `PATH` otherwise. A tool another command dispatches to,
+such as `cargo llvm-cov`, is checked first, so its absence reads as unable to run:
+
+| Language | Quality (`check`) | Coverage (`verify`) | End-to-end (`verify`) |
+| --- | --- | --- | --- |
+| Python | Ruff format and lint, mypy, pytest | pytest-cov's Cobertura report | `pytest tests/e2e` with a JUnit report |
+| Java | Spotless, `mvn test` | JaCoCo's XML report, lines under `src/main/java` | Failsafe's JUnit reports after `mvn verify` |
+| Rust | rustfmt, Clippy with `-D warnings`, `cargo test` | cargo-llvm-cov's LCOV report | — |
+
+The defaults are Maven's for Java; a Gradle project sets each command to its `./gradlew` task.
+Mutation of changed lines is declared for TypeScript only: mutmut and PIT have no line-range
+mode, and cargo-mutants needs the change as a diff file.
 
 This way a repository with prior debt (broken tests, unformatted code, architecture
 violations) does not block someone working well on their own part.
@@ -125,7 +140,9 @@ A removed test is a declaration that the file had on the base and the change no 
 has: `func Test…`, `Benchmark…`, `Fuzz…` and `Example…` in `_test.go` (also as a suite
 method); `it(…)` and `test(…)` with a literal name in `*.test.*` and `*.spec.*`; `def
 test…` in Python tests; methods with `@Test`, `@ParameterizedTest`, `@RepeatedTest`,
-`@TestFactory` or `@TestTemplate` in `*Test.java`, `*Tests.java` and `*IT.java`, and the
+`@TestFactory` or `@TestTemplate` in `*Test.java`, `*Tests.java` and `*IT.java`; functions
+marked `#[test]` (or an attribute ending in `::test`, such as `#[tokio::test]`) in Cargo's
+`tests/` directories, while a unit test inside a source file's `mod tests` is not read; and the
 `Scenario`, `Scenario Outline` and `Example` of `.feature` files. It is compared by name:
 moving a test to another test file in the same change does not count. A test whose name
 disappears while a new name takes its place in the same file (after the same surviving
@@ -136,7 +153,7 @@ naming the new file's subject instead of the old one's (`Shell` for `Shell.test.
 for `Header.test.tsx`). Both are `test-renamed` findings. A removed test is **obsolete** when it
 went with the code it tested: its text on the base mentions a function, type, class,
 constant or variable (Go `const` and `var`, grouped blocks included; JavaScript `export const`)
-that the change removed from a production file (Go, JavaScript/TypeScript, Python, Java) and that
+that the change removed from a production file (Go, JavaScript/TypeScript, Python, Java, Rust) and that
 no file left in the repository mentions anymore, tracked or untracked. Code that only took a new
 name, with the same text under it, was not removed, so its test still counts as removed; for a
 constant or variable one line with the same value is enough. The name in the test's own

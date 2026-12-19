@@ -434,6 +434,286 @@ catalog:
             report: reports/mutation/mutation.json
             sources: '^(?!(?:.*/)?(?:node_modules|dist|build|coverage)/).*(?<!\.test|\.spec|\.d)\.[cm]?[jt]sx?$'
 
+    typescript-css:
+      version: 0.1.0
+      description: "Lint the stylesheets of TypeScript and React projects with Stylelint."
+      details: "Run Stylelint over CSS, SCSS and Less (`stylelint \"**/*.{css,scss,sass,less}\" --allow-empty-input`), judged by its exit status; a unit without stylesheets passes. Stylelint is found in node_modules/.bin of the unit or of any directory above it, and the project's .stylelintrc decides the rules (stylelint-config-standard is the common start). React components need no profile of their own: eslint-plugin-react-hooks and eslint-plugin-jsx-a11y run inside `eslint .` in typescript-quality, and an accessibility scan (@axe-core/playwright) runs inside the end-to-end suite. The command can be replaced by the project's own or set to disabled."
+      applies:
+        languages: [typescript]
+      executables: [node]
+      inputs:
+        stylelint_command:
+          type: string-list
+          default: ["stylelint \"**/*.{css,scss,sass,less}\" --allow-empty-input"]
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+      checks:
+        - id: stylelint
+          kind: command
+          stage: check
+          params:
+            input: "stylelint_command"
+            tool_dir: "node_modules/.bin"
+
+    python-quality:
+      version: 0.1.0
+      description: "Run `railguard check --changed` while developing and `railguard verify --changed` before delivery for Python changes."
+      details: "Run the project's own formatter, linter, type checker and test runner, each judged by its exit status: Ruff (`ruff format --check .` and `ruff check .`), mypy (`mypy .`) and pytest (`pytest`, which fails when it collects no test). Tools are found in the .venv/bin of the unit or of any directory above it, as uv and venv create it, so the versions the lockfile pins run here and in CI; a tool that is not installed makes its check unavailable, never a pass. Each command can be replaced by the project's own (`uv run pytest`, or basedpyright or pyright instead of mypy) or set to disabled."
+      applies:
+        languages: [python]
+      executables: [python3]
+      inputs:
+        format_command:
+          type: string-list
+          default: ["ruff format --check ."]
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+        lint_command:
+          type: string-list
+          default: ["ruff check ."]
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+        typecheck_command:
+          type: string-list
+          default: ["mypy ."]
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+        test_command:
+          type: string-list
+          default: ["pytest"]
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+      checks:
+        - id: format
+          kind: command
+          stage: check
+          params:
+            input: "format_command"
+            tool_dir: ".venv/bin"
+        - id: lint
+          kind: command
+          stage: check
+          params:
+            input: "lint_command"
+            tool_dir: ".venv/bin"
+        - id: types
+          kind: command
+          stage: check
+          params:
+            input: "typecheck_command"
+            tool_dir: ".venv/bin"
+        - id: test
+          kind: command
+          stage: check
+          params:
+            input: "test_command"
+            tool_dir: ".venv/bin"
+
+    python-assurance:
+      version: 0.1.0
+      description: "Hold changed Python lines to coverage thresholds measured by coverage.py."
+      details: "Verify runs pytest with pytest-cov (`pytest --cov --cov-report=xml:{reports}/coverage.xml`) and reads its Cobertura report: changed source lines must be covered at core_min (100%) in core_paths and changed_min (80%) elsewhere. A changed source the report leaves out fails; set `[tool.coverage.run] source` so files no test imports are reported. Tests, conftest.py and virtual environments are not sources. The command can be replaced by the project's own if it writes Cobertura XML to {reports}/coverage.xml, or set to disabled."
+      applies:
+        languages: [python]
+      executables: [python3]
+      inputs:
+        coverage_command:
+          type: string-list
+          default: ["pytest --cov --cov-report=xml:{reports}/coverage.xml"]
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+        core_paths:
+          type: string-list
+          default: ["none"]
+          item_pattern: "^(?:none|[A-Za-z0-9_.@-][A-Za-z0-9_./@-]*)$"
+      checks:
+        - id: coverage
+          kind: command-coverage
+          stage: verify
+          params:
+            input: "coverage_command"
+            tool_dir: ".venv/bin"
+            format: "cobertura"
+            report: "{reports}/coverage.xml"
+            sources: "^(?!(?:.*/)?(?:\\.venv|venv|build|dist)/)(?!(?:.*/)?(?:tests?/|test_[^/]*\\.py$|[^/]*_test\\.py$|conftest\\.py$)).*\\.py$"
+            core_min: 100
+            changed_min: 80
+
+    python-e2e:
+      version: 0.1.0
+      description: "Require the project's end-to-end suite to pass at least one test for Python changes."
+      details: "Verify runs the end-to-end tests with pytest (`pytest tests/e2e --junitxml={reports}/junit.xml`) and reads the JUnit report: at least one test must pass, and a run whose every test skipped (a missing service, say) cannot count. pytest fails when it collects no test. The command can be replaced by the project's own if it writes JUnit XML to {reports}/junit.xml, or set to disabled."
+      applies:
+        languages: [python]
+      executables: [python3]
+      inputs:
+        e2e_command:
+          type: string-list
+          default: ["pytest tests/e2e --junitxml={reports}/junit.xml"]
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+      checks:
+        - id: e2e
+          kind: command-e2e
+          stage: verify
+          params:
+            input: "e2e_command"
+            tool_dir: ".venv/bin"
+            report: "{reports}/junit.xml"
+
+    java-quality:
+      version: 0.1.0
+      description: "Run `railguard check --changed` while developing and `railguard verify --changed` before delivery for Java changes."
+      details: "Run the project's own build tool, judged by its exit status: Spotless checks the formatting (`mvn -q spotless:check`) and Maven compiles and runs the unit tests (`mvn -q test`), with the compiler checks the build configures (Error Prone with NullAway is the common choice). Gradle projects set the commands to `./gradlew spotlessCheck` and `./gradlew test`; a project with a wrapper can call `./mvnw`. A build tool that is not installed makes its check unavailable, never a pass. Each command can be replaced or set to disabled."
+      applies:
+        languages: [java]
+      executables: [java]
+      inputs:
+        format_command:
+          type: string-list
+          default: ["mvn -q spotless:check"]
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+        test_command:
+          type: string-list
+          default: ["mvn -q test"]
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+      checks:
+        - id: format
+          kind: command
+          stage: check
+          params:
+            input: "format_command"
+        - id: test
+          kind: command
+          stage: check
+          params:
+            input: "test_command"
+
+    java-assurance:
+      version: 0.1.0
+      description: "Hold changed Java lines to coverage thresholds measured by JaCoCo."
+      details: "Verify runs the tests with the JaCoCo agent (`mvn -q org.jacoco:jacoco-maven-plugin:prepare-agent test org.jacoco:jacoco-maven-plugin:report`) and reads target/site/jacoco/jacoco.xml: changed lines under src/main/java must be covered at core_min (100%) in core_paths and changed_min (80%) elsewhere; a changed source the report leaves out fails. Gradle projects run `./gradlew test jacocoTestReport` and point the report at build/reports/jacoco/test/jacocoTestReport.xml by overriding the command to copy it into {reports}. The command can be replaced or set to disabled."
+      applies:
+        languages: [java]
+      executables: [java]
+      inputs:
+        coverage_command:
+          type: string-list
+          default: ["mvn -q org.jacoco:jacoco-maven-plugin:prepare-agent test org.jacoco:jacoco-maven-plugin:report && cp target/site/jacoco/jacoco.xml {reports}/jacoco.xml"]
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+        core_paths:
+          type: string-list
+          default: ["none"]
+          item_pattern: "^(?:none|[A-Za-z0-9_.@-][A-Za-z0-9_./@-]*)$"
+      checks:
+        - id: coverage
+          kind: command-coverage
+          stage: verify
+          params:
+            input: "coverage_command"
+            format: "jacoco"
+            source_root: "src/main/java"
+            report: "{reports}/jacoco.xml"
+            sources: "^src/main/java/.*\\.java$"
+            core_min: 100
+            changed_min: 80
+
+    java-e2e:
+      version: 0.1.0
+      description: "Require the project's integration suite to pass at least one test for Java changes."
+      details: "Verify runs the integration tests with Maven Failsafe (`mvn -q verify`, then reads target/failsafe-reports): at least one test must pass, and a run whose every test skipped (a missing container, say) cannot count. Failsafe's reports are copied into {reports} so a stale directory from an earlier run never counts. The command can be replaced by the project's own if it leaves JUnit XML in {reports}/failsafe, or set to disabled."
+      applies:
+        languages: [java]
+      executables: [java]
+      inputs:
+        e2e_command:
+          type: string-list
+          default: ["rm -rf target/failsafe-reports && mvn -q verify && cp -R target/failsafe-reports {reports}/failsafe"]
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+      checks:
+        - id: e2e
+          kind: command-e2e
+          stage: verify
+          params:
+            input: "e2e_command"
+            report: "{reports}/failsafe"
+
+    rust-quality:
+      version: 0.1.0
+      description: "Run `railguard check --changed` while developing and `railguard verify --changed` before delivery for Rust changes."
+      details: "Run Cargo's own tools, each judged by its exit status: rustfmt (`cargo fmt --check`), Clippy with warnings as errors (`cargo clippy --all-targets -- -D warnings`) and the tests (`cargo test`; projects with cargo-nextest set `cargo nextest run`, which fails when no test runs). The toolchain the project pins in rust-toolchain.toml runs here and in CI. Each command can be replaced or set to disabled."
+      applies:
+        languages: [rust]
+      executables: [cargo]
+      inputs:
+        format_command:
+          type: string-list
+          default: ["cargo fmt --check"]
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+        lint_command:
+          type: string-list
+          default: ["cargo clippy --all-targets -- -D warnings"]
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+        test_command:
+          type: string-list
+          default: ["cargo test"]
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+      checks:
+        - id: format
+          kind: command
+          stage: check
+          params:
+            input: "format_command"
+            requires: "cargo-fmt"
+        - id: lint
+          kind: command
+          stage: check
+          params:
+            input: "lint_command"
+            requires: "cargo-clippy"
+        - id: test
+          kind: command
+          stage: check
+          params:
+            input: "test_command"
+
+    rust-assurance:
+      version: 0.1.0
+      description: "Hold changed Rust lines to coverage thresholds measured by cargo-llvm-cov."
+      details: "Verify runs the tests under cargo-llvm-cov (`cargo llvm-cov --lcov --output-path {reports}/lcov.info`) and reads its LCOV report: changed lines must be covered at core_min (100%) in core_paths and changed_min (80%) elsewhere, and a changed source the report leaves out fails. Integration tests, benches, examples and target/ are not sources. The command can be replaced by the project's own (`cargo llvm-cov nextest \u2026`) if it writes LCOV to {reports}/lcov.info, or set to disabled."
+      applies:
+        languages: [rust]
+      executables: [cargo]
+      inputs:
+        coverage_command:
+          type: string-list
+          default: ["cargo llvm-cov --lcov --output-path {reports}/lcov.info"]
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+        core_paths:
+          type: string-list
+          default: ["none"]
+          item_pattern: "^(?:none|[A-Za-z0-9_.@-][A-Za-z0-9_./@-]*)$"
+      checks:
+        - id: coverage
+          kind: command-coverage
+          stage: verify
+          params:
+            input: "coverage_command"
+            requires: "cargo-llvm-cov"
+            format: "lcov"
+            report: "{reports}/lcov.info"
+            sources: "^(?!(?:.*/)?(?:target|tests|benches|examples)/).*\\.rs$"
+            core_min: 100
+            changed_min: 80
+
     change-guard:
       version: 0.1.0
       description: Block changes that silence checks, delete tests or grow past a reviewable size; the agent justifies a removed test with a reason, and only a person accepts the rest, with a Railguard-Allow trailer or by approving the pull request.

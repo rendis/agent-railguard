@@ -18,6 +18,7 @@ import {
   languageId,
 } from "../../src/domain/shared/types.js";
 import { createTempRepository } from "../helpers/temp-repository.js";
+import { registeredLanguages } from "../helpers/languages.js";
 
 const available: ExecutableProbe = {
   async probe(command) {
@@ -66,7 +67,7 @@ describe("QualityProjector", () => {
     try {
       const catalogResult = await new FilesystemCatalog({
         catalogFile: resolve("railguard.yaml"),
-        supportedLanguages: [languageId("go"), languageId("typescript")],
+        supportedLanguages: registeredLanguages(),
       }).load();
       if (catalogResult.kind !== "ready") throw new Error("Expected ready catalog");
       const profile = componentRef("verification-profile:go-quality");
@@ -99,7 +100,7 @@ describe("QualityProjector", () => {
     try {
       const catalogResult = await new FilesystemCatalog({
         catalogFile: resolve("railguard.yaml"),
-        supportedLanguages: [languageId("go"), languageId("typescript")],
+        supportedLanguages: registeredLanguages(),
       }).load();
       if (catalogResult.kind !== "ready") throw new Error("Expected ready catalog");
       const profile = componentRef("verification-profile:go-quality");
@@ -146,7 +147,7 @@ describe("QualityProjector", () => {
     try {
       const catalogResult = await new FilesystemCatalog({
         catalogFile: resolve("railguard.yaml"),
-        supportedLanguages: [languageId("go"), languageId("typescript")],
+        supportedLanguages: registeredLanguages(),
       }).load();
       if (catalogResult.kind !== "ready") throw new Error("Expected ready catalog");
       const resolution = new DefaultResolver().resolve({
@@ -201,7 +202,7 @@ describe("QualityProjector", () => {
     try {
       const catalogResult = await new FilesystemCatalog({
         catalogFile: resolve("railguard.yaml"),
-        supportedLanguages: [languageId("go"), languageId("typescript")],
+        supportedLanguages: registeredLanguages(),
       }).load();
       if (catalogResult.kind !== "ready") throw new Error("Expected ready catalog");
       const profiles = [
@@ -245,7 +246,7 @@ describe("QualityProjector", () => {
     try {
       const catalogResult = await new FilesystemCatalog({
         catalogFile: resolve("railguard.yaml"),
-        supportedLanguages: [languageId("go"), languageId("typescript")],
+        supportedLanguages: registeredLanguages(),
       }).load();
       if (catalogResult.kind !== "ready") throw new Error("Expected ready catalog");
       const profiles = [
@@ -295,7 +296,7 @@ describe("QualityProjector", () => {
     try {
       const catalogResult = await new FilesystemCatalog({
         catalogFile: resolve("railguard.yaml"),
-        supportedLanguages: [languageId("go"), languageId("typescript")],
+        supportedLanguages: registeredLanguages(),
       }).load();
       if (catalogResult.kind !== "ready") throw new Error("Expected ready catalog");
       const selections = [
@@ -345,7 +346,7 @@ describe("QualityProjector", () => {
     try {
       const catalogResult = await new FilesystemCatalog({
         catalogFile: resolve("railguard.yaml"),
-        supportedLanguages: [languageId("go"), languageId("typescript")],
+        supportedLanguages: registeredLanguages(),
       }).load();
       if (catalogResult.kind !== "ready") throw new Error("Expected ready catalog");
       const changeGuard = componentRef("verification-profile:change-guard");

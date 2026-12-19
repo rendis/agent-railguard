@@ -9,6 +9,7 @@ import {
   projectUnitId,
   relativePosixPath,
 } from "../../src/domain/shared/types.js";
+import { registeredLanguages } from "../helpers/languages.js";
 
 describe("recommend", () => {
   it("recommends each applicable Go skill once and retains matching units", async () => {
@@ -121,12 +122,7 @@ describe("recommend", () => {
 async function loadCatalog(): Promise<CatalogSnapshot> {
   const result = await new FilesystemCatalog({
     catalogFile: resolve("railguard.yaml"),
-    supportedLanguages: [
-      languageId("go"),
-      languageId("python"),
-      languageId("typescript"),
-      languageId("java"),
-    ],
+    supportedLanguages: registeredLanguages(),
   }).load();
   if (result.kind !== "ready") {
     throw new Error("Expected the authoring catalog to be valid");

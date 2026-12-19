@@ -91,6 +91,16 @@ describe("command checks against real tools", () => {
     expect(outcome.details[0]).toContain("set format_command to the project's own command");
   });
 
+  it("reads a missing tool that another command dispatches to, such as a Cargo plugin, the same way", async () => {
+    const plugin = { input: "test_command", requires: "railguard-missing-plugin" };
+
+    const outcome = await provider.run("command", request(plugin));
+    expect(outcome).toMatchObject({ status: "unavailable" });
+    expect(outcome.details).toContain("railguard-missing-plugin is not installed");
+    await expect(runFullCheck(join(root, "packages/web"), provider, "command", { params: plugin, inputs: commands }))
+      .resolves.toMatchObject({ code: 4 });
+  });
+
   it("skips a disabled command and a change that leaves the unit alone", async () => {
     await expect(provider.run("command", { ...request({ input: "test_command" }), inputs: { test_command: ["disabled"] } }))
       .resolves.toMatchObject({ status: "skipped", summary: "Disabled" });

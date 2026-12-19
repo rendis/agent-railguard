@@ -2,15 +2,11 @@ import { chmod, symlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { FilesystemCatalog } from "../../src/catalog/filesystem-catalog.js";
-import { componentRef, languageId } from "../../src/domain/shared/types.js";
+import { componentRef } from "../../src/domain/shared/types.js";
 import { createTempRepository } from "../helpers/temp-repository.js";
+import { registeredLanguages } from "../helpers/languages.js";
 
-const supportedLanguages = [
-  languageId("go"),
-  languageId("python"),
-  languageId("typescript"),
-  languageId("java"),
-];
+const supportedLanguages = registeredLanguages();
 
 describe("FilesystemCatalog", () => {
   it("loads the seven real skills as one immutable canonical snapshot", async () => {
@@ -84,8 +80,17 @@ describe("FilesystemCatalog", () => {
       "verification-profile:go-fuzz",
       "verification-profile:go-mutation",
       "verification-profile:go-quality",
+      "verification-profile:java-assurance",
+      "verification-profile:java-e2e",
+      "verification-profile:java-quality",
+      "verification-profile:python-assurance",
+      "verification-profile:python-e2e",
+      "verification-profile:python-quality",
+      "verification-profile:rust-assurance",
+      "verification-profile:rust-quality",
       "verification-profile:secret-guard",
       "verification-profile:typescript-assurance",
+      "verification-profile:typescript-css",
       "verification-profile:typescript-e2e",
       "verification-profile:typescript-mutation",
       "verification-profile:typescript-quality",
@@ -531,7 +536,7 @@ describe("FilesystemCatalog", () => {
         "railguard.yaml": authoring([
           ...skillDefinition("unknown", [
             "      applies:",
-            "        languages: [rust]",
+            "        languages: [cobol]",
           ]),
         ]),
         "skills/unknown/SKILL.md": skill("unknown"),

@@ -41,7 +41,9 @@ type Kind = "command" | "command-coverage" | "command-e2e" | "command-mutation";
  * (D-044). Every kind takes the command from the profile input that `params.input` names
  * (`disabled` turns the check off) and searches `params.tool_dir`, such as `node_modules/.bin`,
  * from the unit up to the repository root, nearest first. A command the shell cannot find means
- * the tool is not installed: the check could not run, which is never a pass.
+ * the tool is not installed: the check could not run, which is never a pass. A tool that another
+ * command dispatches to, such as a Cargo or Maven plugin, is named in `params.requires` so its
+ * absence reads the same way.
  *
  * - `command`: the tool's exit status decides.
  * - `command-coverage`: the command writes a coverage report (`params.format` `lcov`,
@@ -76,7 +78,7 @@ export class CommandCheckProvider implements CheckProvider {
     }
     const reports = await mkdtemp(join(tmpdir(), "railguard-reports-"));
     try {
-      const expanded = command
+      const expanded = guarded(command, request.params.requires)
         .replaceAll("{reports}", shellQuote(reports))
         .replaceAll("{changed_ranges}", shellQuote(changedRanges(sources)));
       const cwd = join(request.repositoryRoot, request.unitRoot);
@@ -114,7 +116,7 @@ export class CommandCheckProvider implements CheckProvider {
       ...(typeof toolDir === "string" ? toolPathScript(toolDir) : []),
       'reports=$(mktemp -d) || exit 4',
       'trap \'rm -rf "$reports"\' EXIT',
-      command.replaceAll("{reports}", '"$reports"'),
+      guarded(command, request.params.requires).replaceAll("{reports}", '"$reports"'),
       "status=$?",
       notInstalled,
     ];
@@ -263,6 +265,13 @@ async function readJunitFiles(path: string): Promise<string[]> {
 
 function mergeRuns(runs: readonly TestRun[]): TestRun {
   return { cases: runs.flatMap((run) => run.cases), silentSuites: runs.reduce((total, run) => total + run.silentSuites, 0) };
+}
+
+/** The command, first making sure the executable it dispatches to is installed. */
+function guarded(command: string, requires: CheckRequest["params"][string] | undefined): string {
+  return typeof requires === "string"
+    ? `(command -v ${shellQuote(requires)} >/dev/null 2>&1 || { echo ${shellQuote(`${requires} is not installed`)} >&2; exit ${commandNotFound}; }; ${command})`
+    : command;
 }
 
 function commandOf(request: { readonly params: CheckRequest["params"]; readonly inputs: CheckRequest["inputs"] }): string | null {

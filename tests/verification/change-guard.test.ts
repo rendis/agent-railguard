@@ -96,6 +96,37 @@ describe("change guard rules", () => {
       .toEqual(["a.test.ts: test adds removed"]);
   });
 
+  it("reads Rust integration tests, symbols and suppressions without mistaking lifetimes or raw strings", () => {
+    const tests = [
+      "use orders::Total;",
+      "",
+      "fn fixture<'a>(name: &'a str) -> &'a str { name }",
+      "",
+      "#[test]",
+      "fn totals_include_tax() {",
+      "    let raw = r#\"fn fake() { \"#;",
+      "    assert_eq!(fixture(\"x\"), \"x\");",
+      "}",
+      "",
+      "// #[test]",
+      "// fn commented_out() {}",
+      "",
+      "#[tokio::test]",
+      "#[ignore = \"needs a database\"]",
+      "async fn refunds<'a>() {",
+      "    let c = '{';",
+      "}",
+    ].join("\n");
+    expect(testNames("tests/orders.rs", tests)).toEqual(["totals_include_tax", "refunds"]);
+    expect(testNames("src/orders.rs", tests)).toEqual([]);
+    expect(testChanges([{ path: "tests/orders.rs", before: tests, after: tests.replace("#[tokio::test]", "// #[tokio::test]") }]).removed)
+      .toEqual(["tests/orders.rs: test refunds removed"]);
+    expect(declaredSymbols("src/orders.rs", "pub struct Order;\npub(crate) async fn total<'a>(o: &'a Order) {}\nconst LIMIT: u32 = 3;\n// fn gone() {}\nimpl Order {\n    pub fn refund(&self) {}\n}\n"))
+      .toEqual(["Order", "total", "LIMIT", "refund"]);
+    expect(suppressionFindings("src/orders.rs", "#[allow(dead_code)]\nfn a() {}\n#[ignore]\n#[coverage(off)]\n", "all").join("\n"))
+      .toMatch(/lint suppression[\s\S]*skipped test[\s\S]*coverage exclusion/u);
+  });
+
   it("reports tests the change removes but not tests it moves between changed files", () => {
     expect(testChanges([
       { path: "a_test.go", before: "func TestA(t *testing.T) {}\nfunc TestB(t *testing.T) {}", after: "func TestA(t *testing.T) {}" },

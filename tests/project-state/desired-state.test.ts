@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { FilesystemCatalog } from "../../src/catalog/filesystem-catalog.js";
 import { DesiredStateModule } from "../../src/project-state/desired-state.js";
-import { languageId } from "../../src/domain/shared/types.js";
+import { registeredLanguages } from "../helpers/languages.js";
 
 const catalogFile = fileURLToPath(new URL("../../railguard.yaml", import.meta.url));
 
@@ -10,7 +10,7 @@ describe("DesiredStateModule", () => {
   it("normalizes equivalent draft and YAML input to identical portable state", async () => {
     const loaded = await new FilesystemCatalog({
       catalogFile,
-      supportedLanguages: [languageId("go"), languageId("typescript")],
+      supportedLanguages: registeredLanguages(),
     }).load();
     expect(loaded.kind).toBe("ready");
     if (loaded.kind !== "ready") return;
@@ -225,7 +225,7 @@ installed: true
 async function readyCatalog() {
   const loaded = await new FilesystemCatalog({
     catalogFile,
-    supportedLanguages: [languageId("go"), languageId("typescript")],
+    supportedLanguages: registeredLanguages(),
   }).load();
   if (loaded.kind !== "ready") throw new Error("Expected real catalog to be ready");
   return loaded.catalog;

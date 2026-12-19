@@ -19,13 +19,13 @@ import {
   capabilityId,
   componentRef,
   harnessTargetId,
-  languageId,
   relativePosixPath,
 } from "../../src/domain/shared/types.js";
 import { DurableProjectPlanner } from "../../src/domain/transaction/project-planner.js";
 import { DesiredStateModule } from "../../src/project-state/desired-state.js";
 import { createTempRepository } from "../helpers/temp-repository.js";
 import { repositoryAssessment } from "../helpers/repository-assessment.js";
+import { registeredLanguages } from "../helpers/languages.js";
 
 const execute = promisify(execFile);
 const probe: ExecutableProbe = {
@@ -192,7 +192,7 @@ describe("NodeMutationEngine", () => {
 async function prepare(root: string, gitConfig: GitConfigPort, withGitEffect = false) {
   const catalogResult = await new FilesystemCatalog({
     catalogFile: resolve("railguard.yaml"),
-    supportedLanguages: [languageId("go"), languageId("typescript")],
+    supportedLanguages: registeredLanguages(),
   }).load();
   if (catalogResult.kind !== "ready") throw new Error("Expected catalog");
   const catalog = catalogResult.catalog;

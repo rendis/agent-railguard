@@ -7,7 +7,7 @@ import { createDefaultContentSource } from "../../src/catalog/source/content-sou
 import type { EmbeddedContent } from "../../src/catalog/source/embedded-content-source.js";
 import { LocalContentSource } from "../../src/catalog/source/local-content-source.js";
 import { SourcedCatalog } from "../../src/catalog/source/sourced-catalog.js";
-import { languageId } from "../../src/domain/shared/types.js";
+import { registeredLanguages } from "../helpers/languages.js";
 
 const temporaryRoots: string[] = [];
 
@@ -23,7 +23,7 @@ describe("content sources", () => {
     const realRoot = await realpath(root);
 
     const resolved = await source.resolve();
-    const loaded = await new SourcedCatalog({ source, supportedLanguages: [languageId("go"), languageId("typescript")] }).load();
+    const loaded = await new SourcedCatalog({ source, supportedLanguages: registeredLanguages() }).load();
 
     expect(resolved).toMatchObject({ kind: "local", root: realRoot, catalogFile: join(realRoot, "railguard.yaml") });
     expect(loaded.kind).toBe("ready");
@@ -37,14 +37,14 @@ describe("content sources", () => {
     const root = await temporaryRoot("railguard-invalid-local-");
     const absent = await new SourcedCatalog({
       source: new LocalContentSource({ root }),
-      supportedLanguages: [languageId("go"), languageId("typescript")],
+      supportedLanguages: registeredLanguages(),
     }).load();
     expect(absent.kind).toBe("invalid");
 
     await mkdir(join(root, "railguard.yaml"));
     const directory = await new SourcedCatalog({
       source: new LocalContentSource({ root }),
-      supportedLanguages: [languageId("go"), languageId("typescript")],
+      supportedLanguages: registeredLanguages(),
     }).load();
     expect(directory.kind).toBe("invalid");
   });
@@ -95,7 +95,7 @@ describe("content sources", () => {
     const second = await createDefaultContentSource(options).resolve();
     const catalog = await new SourcedCatalog({
       source: createDefaultContentSource(options),
-      supportedLanguages: [languageId("go"), languageId("typescript")],
+      supportedLanguages: registeredLanguages(),
     }).load();
 
     expect(first).toMatchObject({ kind: "embedded", identity: `embedded:${content.digest}` });
