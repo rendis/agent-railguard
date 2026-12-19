@@ -1,5 +1,5 @@
 import { tmpdir } from "node:os";
-import type { LatestRelease } from "../../../application/engine-update.js";
+import type { LatestRelease } from "../../../domain/engine/model.js";
 import type { ProcessRunner } from "../../../domain/verification/checks.js";
 
 const timeoutMs = 15_000;

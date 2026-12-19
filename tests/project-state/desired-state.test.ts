@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { FilesystemCatalog } from "../../src/catalog/filesystem-catalog.js";
-import { DesiredStateModule } from "../../src/project-state/desired-state.js";
+import { DesiredStateModule } from "../../src/domain/project-state/desired-state.js";
 import { registeredLanguages } from "../helpers/languages.js";
 
 const catalogFile = fileURLToPath(new URL("../../railguard.yaml", import.meta.url));

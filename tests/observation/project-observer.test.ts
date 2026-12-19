@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { NodeRepositoryInventory } from "../../src/adapters/platform/repository-inventory/node-repository-inventory.js";
 import type { GitConfigPort } from "../../src/domain/planning/model.js";
 import { DefaultProjectObserver } from "../../src/domain/observation/observer.js";
-import type { LockState } from "../../src/project-state/lock-state.js";
+import type { LockState } from "../../src/domain/project-state/lock-state.js";
 import {
   capabilityId,
   componentRef,

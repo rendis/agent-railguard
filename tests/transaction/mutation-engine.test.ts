@@ -22,7 +22,7 @@ import {
   relativePosixPath,
 } from "../../src/domain/shared/types.js";
 import { DurableProjectPlanner } from "../../src/domain/transaction/project-planner.js";
-import { DesiredStateModule } from "../../src/project-state/desired-state.js";
+import { DesiredStateModule } from "../../src/domain/project-state/desired-state.js";
 import { createTempRepository } from "../helpers/temp-repository.js";
 import { repositoryAssessment } from "../helpers/repository-assessment.js";
 import { registeredLanguages } from "../helpers/languages.js";

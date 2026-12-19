@@ -9,8 +9,8 @@ import type {
   RelativePosixPath,
   Sha256Digest,
 } from "../shared/types.js";
-import type { DesiredStateResult } from "../../project-state/desired-state.js";
-import type { LockStateResult } from "../../project-state/lock-state.js";
+import type { DesiredStateResult } from "../project-state/desired-state.js";
+import type { LockStateResult } from "../project-state/lock-state.js";
 
 export type ReadyDesiredState = Extract<DesiredStateResult, { readonly kind: "ready" }>;
 export type ReadyPortableLock = Extract<LockStateResult, { readonly kind: "ready" }>;

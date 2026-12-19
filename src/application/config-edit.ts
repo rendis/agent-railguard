@@ -1,19 +1,9 @@
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { lstatSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { matchesWorkingDirectory } from "../adapters/platform/vitest-config/working-directory.js";
 import { isLimitConfig, verifiedLimitEdit } from "../domain/verification/limit-config.js";
 import { maxConfigBytes } from "../domain/verification/change-guard.js";
-import { isVitestConfig, uniqueImports, vitestEdit } from "../domain/verification/vitest-config.js";
-
-export function matchesWorkingDirectory(root: string, path: string, targets: readonly string[]): boolean {
-  const file = join(root, path);
-  try {
-    if (!lstatSync(file).isFile()) return false;
-    const entries = readdirSync(dirname(file), { withFileTypes: true });
-    return uniqueImports(targets, new Map(entries.map((entry) => [entry.name, entry.isFile()])));
-  } catch {
-    return false;
-  }
-}
+import { isVitestConfig, vitestEdit } from "../domain/verification/vitest-config.js";
 
 /** Only preview a single, exact edit. Unsupported tools, moves and partial patches stay protected. */
 export function safeConfigEdit(root: string, path: string, source: string, goComplexityRanges: readonly string[]): boolean {

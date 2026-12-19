@@ -5,8 +5,8 @@ import { NodeProjectStateStore } from "../../src/adapters/platform/state/project
 import { FilesystemCatalog } from "../../src/catalog/filesystem-catalog.js";
 import type { ReadyResolution } from "../../src/domain/resolution/model.js";
 import { componentRef, sha256 } from "../../src/domain/shared/types.js";
-import { LockStateModule } from "../../src/project-state/lock-state.js";
-import { DesiredStateModule } from "../../src/project-state/desired-state.js";
+import { LockStateModule } from "../../src/domain/project-state/lock-state.js";
+import { DesiredStateModule } from "../../src/domain/project-state/desired-state.js";
 import { createTempRepository } from "../helpers/temp-repository.js";
 import { registeredLanguages } from "../helpers/languages.js";
 
