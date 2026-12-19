@@ -23,6 +23,15 @@ catalog:
           target: verification-profile:go-quality
           reason: The skill configures and operates the canonical Go verification contract.
 
+    define-acceptance-criteria:
+      version: 0.1.0
+      details: Use before implementation when a request's expected behavior is not yet written as testable criteria. Turn a feature, bug or change into numbered, observable acceptance criteria with open questions and assumptions, each traced to the unit, integration, end-to-end or manual proof that will verify it.
+      source: skills/define-acceptance-criteria
+      relations:
+        - kind: recommends
+          target: skill:design-tests
+          reason: Each trace row becomes a behavioral proof whose test contract design-tests defines.
+
     design-tests:
       version: 0.1.0
       details: Use when tests must be created or materially redesigned. Turn expected behavior and risks into observable test contracts before implementation.
@@ -76,6 +85,9 @@ catalog:
         - kind: requires
           target: skill:design-tests
           reason: Creating or materially redesigning a test requires an explicit behavioral proof contract.
+        - kind: recommends
+          target: skill:define-acceptance-criteria
+          reason: A behavior change without written, testable criteria starts from an explicit criteria set.
 
     test-go-service:
       version: 0.1.0
@@ -1071,6 +1083,9 @@ catalog:
         - kind: includes
           target: skill:tdd
           reason: The foundation covers behavior changes through a test-first workflow.
+        - kind: includes
+          target: skill:define-acceptance-criteria
+          reason: The foundation starts each behavior change from testable acceptance criteria.
 
   agents:
     go-reviewer:
