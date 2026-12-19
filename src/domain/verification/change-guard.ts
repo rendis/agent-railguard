@@ -93,17 +93,55 @@ function testDeclarationsIn(path: string, content: string): readonly Declaration
   // that starts inside a comment or a string is no declaration (commenting a test out would hide
   // its removal). Every other language names a test with an identifier, read from the code.
   const named = syntax === "js" || syntax === undefined;
-  const matches = named
+  const matches: { readonly index: number; readonly header: number; readonly name: string }[] = (named
     ? [...content.matchAll(rule.declaration)].filter((match) => inCode(code, content, match))
-    : [...code.matchAll(rule.declaration)];
+    : [...code.matchAll(rule.declaration)])
+    .map((match) => ({ index: match.index, header: match.index + match[0].length, name: match.slice(1).find((name) => name !== undefined) ?? "" }));
+  if (syntax === "js") matches.push(...tableTests(content, code));
+  matches.sort((left, right) => left.index - right.index);
   return matches.map((match, index) => {
     const next = matches[index + 1]?.index ?? content.length;
     // Every declaration pattern but Python's and Gherkin's ends inside the test's opening bracket.
-    const extent = syntax !== undefined && syntax !== "python" ? statementEnd(code, match.index + match[0].length, 1, next)
+    const extent = syntax !== undefined && syntax !== "python" ? statementEnd(code, match.header, 1, next)
       : syntax === "python" ? indentedEnd(code, match.index, next) : undefined;
     const end = Math.min(next, extent ?? next);
-    return { name: match.slice(1).find((name) => name !== undefined) ?? "", start: match.index, end, body: content.slice(match.index, end) };
+    return { name: match.name, start: match.index, end, body: content.slice(match.index, end) };
   });
+}
+
+/**
+ * Tests a table declares, `it.each(cases)("name %s", ...)`, `test.for(cases)(...)` or the tagged
+ * `it.each\`table\`(...)`: the table is skipped in blanked code, where only real brackets and
+ * backquotes remain, and the name is the string the returned function is called with.
+ */
+function tableTests(content: string, code: string): { index: number; header: number; name: string }[] {
+  const found: { index: number; header: number; name: string }[] = [];
+  for (const match of content.matchAll(/(?<![.\w$])(?:it|test)(?:\.(?:only|skip|concurrent|sequential|failing|fails))*\.(?:each|for)\s*(?=[(`])/gu)) {
+    if (!inCode(code, content, match)) continue;
+    const open = match.index + match[0].length;
+    const close = closing(code, open);
+    if (close === undefined) continue;
+    const call = /^\s*\(\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|`((?:\\.|[^`\\])*)`)/u.exec(content.slice(close + 1));
+    if (call === null) continue;
+    found.push({ index: match.index, header: close + 1 + call[0].length, name: call.slice(1).find((name) => name !== undefined) ?? "" });
+  }
+  return found;
+}
+
+/** Where the bracket or template opened at `open` closes in blanked code, if it does. */
+function closing(code: string, open: number): number | undefined {
+  const template = code[open] === "`";
+  let depth = 0;
+  for (let index = open + 1; index < code.length; index += 1) {
+    const character = code[index]!;
+    if (template) {
+      if (character === "{") depth += 1;
+      else if (character === "}") depth -= 1;
+      else if (character === "`" && depth === 0) return index;
+    } else if ("([{".includes(character)) depth += 1;
+    else if (")]}".includes(character) && (depth -= 1) < 0) return index;
+  }
+  return undefined;
 }
 
 /**
