@@ -10,7 +10,7 @@ describe("DesiredStateModule", () => {
   it("normalizes equivalent draft and YAML input to identical portable state", async () => {
     const loaded = await new FilesystemCatalog({
       catalogFile,
-      supportedLanguages: [languageId("go")],
+      supportedLanguages: [languageId("go"), languageId("typescript")],
     }).load();
     expect(loaded.kind).toBe("ready");
     if (loaded.kind !== "ready") return;
@@ -225,7 +225,7 @@ installed: true
 async function readyCatalog() {
   const loaded = await new FilesystemCatalog({
     catalogFile,
-    supportedLanguages: [languageId("go")],
+    supportedLanguages: [languageId("go"), languageId("typescript")],
   }).load();
   if (loaded.kind !== "ready") throw new Error("Expected real catalog to be ready");
   return loaded.catalog;

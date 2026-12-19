@@ -249,7 +249,7 @@ describe("DurableProjectPlanner", () => {
 async function loadCatalog() {
   const result = await new FilesystemCatalog({
     catalogFile: resolve("railguard.yaml"),
-    supportedLanguages: [languageId("go")],
+    supportedLanguages: [languageId("go"), languageId("typescript")],
   }).load();
   if (result.kind !== "ready") throw new Error("Expected ready catalog");
   return result.catalog;

@@ -351,7 +351,7 @@ async function serviceFor(
 async function loadCatalog(): Promise<CatalogSnapshot> {
   const result = await new FilesystemCatalog({
     catalogFile: resolve("railguard.yaml"),
-    supportedLanguages: [languageId("go")],
+    supportedLanguages: [languageId("go"), languageId("typescript")],
   }).load();
   if (result.kind !== "ready") throw new Error(result.diagnostics[0]?.message);
   return result.catalog;

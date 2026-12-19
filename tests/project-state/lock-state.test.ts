@@ -311,7 +311,7 @@ describe("LockStateModule", () => {
 async function readyCatalog(): Promise<CatalogSnapshot> {
   const loaded = await new FilesystemCatalog({
     catalogFile: resolve("railguard.yaml"),
-    supportedLanguages: [languageId("go")],
+    supportedLanguages: [languageId("go"), languageId("typescript")],
   }).load();
   if (loaded.kind !== "ready") throw new Error("Expected catalog to load");
   return loaded.catalog;
