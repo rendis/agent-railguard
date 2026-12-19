@@ -182,6 +182,28 @@ describe("change guard rules", () => {
     expect(testChanges([a, moved])).toMatchObject({ removed: [], deleted: [], renamed: [] });
   });
 
+  it("pairs a moved test whose text changed a little, and crossing tests of one name each with its own", () => {
+    const test = (body: string) => `#[test]\nfn it_works() {\n    ${body}\n}\n`;
+    const gone = (path: string, body: string) => ({ path, before: test(body), after: "", deleted: true });
+    const arrived = (path: string, body: string) => ({ path, before: "", after: test(body) });
+
+    expect(testChanges([gone("tests/a.rs", "let old_input = seed();\n    assert_eq!(compute(old_input), expected());"),
+      arrived("tests/b.rs", "let new_input = seed();\n    assert_eq!(compute(new_input), expected());")]))
+      .toMatchObject({ removed: [], deleted: [] });
+    expect(testChanges([
+      gone("tests/a.rs", "check(alpha(), common());"), gone("tests/b.rs", "check(beta());"),
+      arrived("tests/c.rs", "check(beta(), common());"), arrived("tests/d.rs", "check(alpha());"),
+    ])).toMatchObject({ removed: [], deleted: [] });
+  });
+
+  it("pairs moved tests across many rewritten files in linear time", () => {
+    const file = (at: number, prefix: string) => Array.from({ length: 100 }, (_, index) => `#[test]\nfn ${prefix}_${at}_${index}() {\n    assert!(check_${at}_${index}());\n}\n`).join("");
+    const files = Array.from({ length: 40 }, (_, at) => ({ path: `tests/f${at}.rs`, before: file(at, "old"), after: file(at, "new") }));
+    const started = performance.now();
+    testChanges(files);
+    expect(performance.now() - started).toBeLessThan(3_000);
+  });
+
   it("does not count a deleted Rust module without tests as a deleted test file", () => {
     expect(testChanges([{ path: "src/legacy.rs", before: "pub fn old() {}\n", after: "", deleted: true }]).deleted).toEqual([]);
     expect(testChanges([{ path: "tests/helpers_test.go", before: "package x\n", after: "", deleted: true }]).deleted)

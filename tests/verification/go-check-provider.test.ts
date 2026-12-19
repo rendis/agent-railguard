@@ -385,6 +385,10 @@ describe.skipIf(!hasGo)("end-to-end suites against a real module", () => {
       // A unit test of the same name in another package is not an end-to-end pass either.
       "h/h.go": "package h\n",
       "h/h_test.go": "package h\n\nimport \"testing\"\n\nfunc TestFlow(t *testing.T) {}\n",
+      // Nor is one in a package whose own suite declares another test.
+      "i/i.go": "package i\n",
+      "i/unit_test.go": "package i\n\nimport \"testing\"\n\nfunc TestFlow(t *testing.T) {}\n",
+      "i/flow_test.go": "//go:build e2e\n\npackage i\n\nimport \"testing\"\n\nfunc TestOther(t *testing.T) { t.Skip(\"no database\") }\n",
     });
     cleanup = created.cleanup;
     root = await realpath(created.root);
@@ -410,6 +414,7 @@ describe.skipIf(!hasGo)("end-to-end suites against a real module", () => {
     expect(await provider.run("go-e2e", request({ packages: ["./f"] }))).toMatchObject({ status: "unavailable" });
     expect(await provider.run("go-e2e", request({ packages: ["./g"] }))).toMatchObject({ status: "unavailable", summary: "Every end-to-end test in ./g was skipped" });
     expect(await provider.run("go-e2e", request({ packages: ["./g", "./h"] }))).toMatchObject({ status: "unavailable" });
+    expect(await provider.run("go-e2e", request({ packages: ["./g", "./i"] }))).toMatchObject({ status: "unavailable" });
   }, 120_000);
 
   it("judges the same way in the verify script", async () => {
@@ -420,6 +425,7 @@ describe.skipIf(!hasGo)("end-to-end suites against a real module", () => {
     expect(await run(["./c"])).toMatchObject({ code: 1, output: expect.stringContaining("no end-to-end test ran") });
     expect(await run(["./g"])).toMatchObject({ code: 4, output: expect.stringContaining("every test was skipped") });
     expect(await run(["./g", "./h"])).toMatchObject({ code: 4 });
+    expect(await run(["./g", "./i"])).toMatchObject({ code: 4 });
     for (const packages of [["./d"], ["./e"], ["./f"]]) {
       expect(await run(packages)).toMatchObject({ code: 4, output: expect.stringContaining("no end-to-end test passed") });
     }

@@ -534,32 +534,37 @@ class GoUnit {
     // pass for it.
     const suite = await this.#endToEndTests(packages);
     if (suite === null) return unavailable("go list could not resolve the end-to-end packages");
-    const { names, packages: tagged } = suite;
-    if (names.length === 0) {
+    if (suite.size === 0) {
       return failed(`No end-to-end test ran in ${describePackages(packages)}`, [
         "No test file in these packages builds with the e2e tag. Add the suite, or set packages to disabled.",
       ]);
     }
-    const result = await this.#run("go", ["test", "-json", "-count=1", "-tags=e2e", "-timeout=5m", `-run=^(?:${names.join("|")})$`, ...tagged], 10 * minute);
-    const run = endToEndRun(result.stdout);
+    // Each package runs the tests its own tagged files declare.
+    let result: ProcessResult | undefined;
+    let stdout = "";
+    for (const [path, names] of suite) {
+      const ran = await this.#run("go", ["test", "-json", "-count=1", "-tags=e2e", "-timeout=5m", `-run=^(?:${names.join("|")})$`, path], 10 * minute);
+      stdout += `${ran.stdout}\n`;
+      if (result === undefined || result.exitCode === 0) result = ran;
+    }
+    const run = endToEndRun(stdout);
     return endToEndOutcome({
-      succeeded: result.exitCode === 0,
+      succeeded: result!.exitCode === 0,
       run,
       where: describePackages(packages),
       hints: {
         noTest: "No test file in these packages builds with the e2e tag. Add the suite, or set packages to disabled.",
         silent: "The suite started and ran no test: its TestMain may have skipped it, for example for a missing environment.",
       },
-      output: run.output.length > 0 ? run.output : output(result),
+      output: run.output.length > 0 ? run.output : output(result!),
     });
   }
 
-  /** Top-level tests declared in test files whose //go:build line names e2e, and their packages. */
-  async #endToEndTests(packages: readonly string[]): Promise<{ names: string[]; packages: string[] } | null> {
+  /** Top-level tests declared in test files whose //go:build line names e2e, by package. */
+  async #endToEndTests(packages: readonly string[]): Promise<ReadonlyMap<string, string[]> | null> {
     const listed = await this.#run("go", ["list", "-tags=e2e", "-f", "{{.ImportPath}}|{{.Dir}}", ...packages], 5 * minute);
     if (listed.exitCode !== 0) return null;
-    const names = new Set<string>();
-    const tagged = new Set<string>();
+    const suite = new Map<string, Set<string>>();
     for (const line of lines(listed.stdout)) {
       const split = line.indexOf("|");
       const [path, dir] = [line.slice(0, split), line.slice(split + 1)];
@@ -567,13 +572,12 @@ class GoUnit {
         if (!name.endsWith("_test.go")) continue;
         const source = await readFile(join(dir, name), "utf8").catch(() => "");
         if (!/^\/\/go:build\b.*(?<![\w.])e2e(?![\w.])/mu.test(source)) continue;
-        tagged.add(path);
         for (const match of source.matchAll(/^func[ \t]+(Test\w*)[ \t]*\(/gmu)) {
-          if (match[1] !== "TestMain") names.add(match[1]!);
+          if (match[1] !== "TestMain") suite.set(path, (suite.get(path) ?? new Set()).add(match[1]!));
         }
       }
     }
-    return { names: [...names].sort(), packages: [...tagged].sort() };
+    return new Map([...suite].sort(([left], [right]) => left.localeCompare(right)).map(([path, names]) => [path, [...names].sort()]));
   }
 
   /**

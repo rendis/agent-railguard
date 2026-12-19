@@ -607,22 +607,38 @@ export function testChanges(
     gone: slotted(file.tests.map(({ name }) => name), file.after),
     added: slotted(file.after, file.tests.map(({ name }) => name)),
   }));
-  // A test that left one changed file and arrived under its name in another moved, when the arrival
-  // still tests what set it apart: names such as `it_works` or `TestNew` repeat across files.
-  declared.forEach((file, at) => {
-    changed[at]!.gone = changed[at]!.gone.filter((entry) => {
-      for (const [other, target] of declared.entries()) {
-        if (other === at) continue;
-        const shared = sharedIdentifiers([...file.tests, ...target.afterTests]);
-        const match = changed[other]!.added.find((candidate) =>
-          candidate.name === entry.name && testsTheSame(file.tests[entry.index]!, target.afterTests[candidate.index]!, shared));
-        if (match === undefined) continue;
-        changed[other]!.added = changed[other]!.added.filter((candidate) => candidate !== match);
-        return false;
-      }
-      return true;
-    });
+  // A test that left one changed file and arrived under its name in another moved, when the two
+  // mostly use the same identifiers: names such as `it_works` or `TestNew` repeat across files.
+  // Identifiers every test of the change uses (its framework's) tell none apart; the closest
+  // pairs are taken first, so two same-named tests crossing files each find their own.
+  const everyTest = declared.flatMap((file) => [...file.tests, ...file.afterTests]);
+  const noise = everyTest.length >= 3 ? sharedIdentifiers(everyTest) : new Set<string>();
+  const distinct = new Map<Declaration, readonly string[]>();
+  const own = (test: Declaration) => {
+    if (!distinct.has(test)) distinct.set(test, [...identifiers(test)].filter((identifier) => !noise.has(identifier)));
+    return distinct.get(test)!;
+  };
+  const arrivingByName = new Map<string, { other: number; candidate: (typeof changed)[number]["added"][number] }[]>();
+  changed.forEach(({ added }, other) => {
+    for (const candidate of added) arrivingByName.set(candidate.name, [...(arrivingByName.get(candidate.name) ?? []), { other, candidate }]);
   });
+  const moves = declared.flatMap((file, at) => changed[at]!.gone.flatMap((entry) =>
+    (arrivingByName.get(entry.name) ?? []).filter(({ other }) => other !== at).map(({ other, candidate }) => {
+      const from = own(file.tests[entry.index]!);
+      const to = new Set(own(declared[other]!.afterTests[candidate.index]!));
+      const common = from.filter((identifier) => to.has(identifier)).length;
+      const union = from.length + to.size - common;
+      return { at, entry, other, candidate, likeness: union === 0 ? 1 : common / union };
+    })))
+    .filter(({ likeness }) => likeness >= 0.5)
+    .sort((left, right) => right.likeness - left.likeness);
+  const paired = new Set<object>();
+  for (const { at, entry, other, candidate } of moves) {
+    if (paired.has(entry) || paired.has(candidate)) continue;
+    paired.add(entry).add(candidate);
+    changed[at]!.gone = changed[at]!.gone.filter((gone) => gone !== entry);
+    changed[other]!.added = changed[other]!.added.filter((added) => added !== candidate);
+  }
   // The same text under a new name, in its own file or another changed one, is a rename or a move;
   // a test moved to another file may name that file's subject instead of its old file's. A one-line test says too little.
   // Each arriving test is indexed by its text, as is and without its file's subject, so a large

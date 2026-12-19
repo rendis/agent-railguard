@@ -60,8 +60,8 @@ says so in the check's output; Railguard never edits the build.
 
 A change to one module of a workspace is tested with the modules that depend on it, by the build
 tool's own graph: Cargo tests the crate and the crates `cargo tree -i` lists for it, a Maven module
-runs from its reactor's root with `-pl <module> -am -amd` (which also resolves its sibling
-modules), and Gradle runs the `test` of the projects its `buildDependents` plan names. The verify
+runs from its reactor's root, the outermost pom.xml that lists it, with `-pl <module> -am -amd`
+(which also resolves its sibling modules), and Gradle runs the `test` of the projects its `buildDependents` plan names. The verify
 script runs every unit, so there each module tests itself.
 
 Mutation of changed lines also runs for Rust and Java:
@@ -164,8 +164,8 @@ marked `#[test]`, `#[rstest]`, `#[test_case]`, `#[wasm_bindgen_test]` or an attr
 `::test` (such as `#[tokio::test]`) in Cargo's `tests/` directories and in source files, where
 unit tests sit beside the code (a `#[cfg(test)]` item is test code, not program symbols); and the
 `Scenario`, `Scenario Outline` and `Example` of `.feature` files. It is compared by name:
-moving a test to another changed file in the same change does not count when the arrival keeps
-using what set the test apart (names such as `it_works` repeat across files, so a same-named but
+moving a test to another changed file in the same change does not count when the arrival still
+mostly uses the same identifiers (names such as `it_works` repeat across files, so a same-named but
 unrelated test elsewhere does not hide a removal), and deleting a Rust source that declared no
 test deletes none. A test whose name
 disappears while a new name takes its place in the same file (after the same surviving

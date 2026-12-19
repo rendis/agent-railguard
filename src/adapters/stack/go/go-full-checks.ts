@@ -144,8 +144,14 @@ export function goFullCheck(kind: string, request: FullCheckRequest): FullCheck 
         "  exit 1",
         "fi",
         "run=$(mktemp) || exit 4",
-        `go test -v -count=1 -tags=e2e -timeout=5m "-run=^(?:$names)$" $tagged >"$run" 2>&1`,
-        "status=$?",
+        // Each package runs the tests its own tagged files declare: a unit test there that shares
+        // its name with another package's end-to-end test is not one.
+        "status=0",
+        "for pkg in $tagged; do",
+        "  own=$(printf '%s\\n' \"$found\" | awk -v p=\"$pkg\" '$1 == \"P\" { on = ($2 == p) } $1 == \"N\" && on && $2 != \"TestMain\" { print $2 }' | sort -u | paste -sd '|' -)",
+        '  [ -n "$own" ] || continue',
+        '  go test -v -count=1 -tags=e2e -timeout=5m "-run=^(?:$own)$" "$pkg" >>"$run" 2>&1 || status=1',
+        "done",
         'cat "$run"',
         'if [ "$status" -ne 0 ]; then rm -f "$run"; exit 1; fi',
         "awk '",
