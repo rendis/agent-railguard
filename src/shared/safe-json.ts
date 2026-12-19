@@ -1,5 +1,5 @@
 import { parseDocument } from "yaml";
-import { compareUtf8 } from "../domain/shared/types.js";
+import { compareUtf8 } from "./compare-utf8.js";
 
 export type SafeJsonResult =
   | { readonly kind: "ready"; readonly value: Readonly<Record<string, unknown>> }

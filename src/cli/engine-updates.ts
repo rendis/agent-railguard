@@ -8,8 +8,8 @@ import {
   compareVersions,
   refreshLatest,
   updateNotice,
-  type LatestRelease,
 } from "../application/engine-update.js";
+import type { LatestRelease } from "../domain/engine/model.js";
 import { engineCacheRoot } from "../adapters/platform/engine-cache/engine-cache.js";
 import { GitHubLatestRelease } from "../adapters/platform/release/github-latest-release.js";
 import { NodeProcessRunner } from "../adapters/platform/process/node-process-runner.js";

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { lstat } from "node:fs/promises";
 import { join, posix } from "node:path";
 import { isLimitConfig, projectLineLimit, projectPath, verifiedLimitEdit } from "../../domain/verification/limit-config.js";
-import { matchesWorkingDirectory } from "../../application/config-edit.js";
+import { matchesWorkingDirectory } from "../platform/vitest-config/working-directory.js";
 import { importCandidates, isVitestConfig, uniqueImports, vitestEdit } from "../../domain/verification/vitest-config.js";
 import {
   changedLineCount,

@@ -1,8 +1,4 @@
-/** An engine release a launcher downloaded into the machine's cache. */
-export interface CachedEngine {
-  readonly version: string;
-  readonly bytes: number;
-}
+import type { CachedEngine } from "../domain/engine/model.js";
 
 export interface EngineVersionsView {
   readonly cacheRoot: string;

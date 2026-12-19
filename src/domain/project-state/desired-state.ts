@@ -1,11 +1,11 @@
 import type { ErrorObject } from "ajv/dist/2020.js";
-import projectStateSchema from "../../schemas/project-state.v1.schema.json" with {
+import projectStateSchema from "../../../schemas/project-state.v1.schema.json" with {
   type: "json",
 };
 import type {
   CatalogInputDefinition,
   CatalogSnapshot,
-} from "../domain/catalog/model.js";
+} from "../catalog/model.js";
 import {
   ReadonlyBytes,
   canonicalJson,
@@ -19,9 +19,9 @@ import {
   type Diagnostic,
   type HarnessTargetId,
   type Sha256Digest,
-} from "../domain/shared/types.js";
-import { parseSafeYaml } from "../shared/safe-yaml.js";
-import { lazyValidator } from "../shared/schema-validator.js";
+} from "../shared/types.js";
+import { parseSafeYaml } from "../../shared/safe-yaml.js";
+import { lazyValidator } from "../../shared/schema-validator.js";
 
 export interface DesiredSelectionDraft {
   readonly ref: string;

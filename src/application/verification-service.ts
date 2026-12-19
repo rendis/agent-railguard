@@ -1,7 +1,7 @@
 import type { CatalogSnapshot, CatalogVerificationProfileComponent } from "../domain/catalog/model.js";
 import { DefaultResolver } from "../domain/resolution/resolver.js";
 import { compareUtf8, componentRef, relativePosixPath, type ComponentRef, type Diagnostic } from "../domain/shared/types.js";
-import { DesiredStateModule, selectionRefs, type DesiredSelection } from "../project-state/desired-state.js";
+import { DesiredStateModule, selectionRefs, type DesiredSelection } from "../domain/project-state/desired-state.js";
 import {
   acceptableKinds,
   assessApproval,

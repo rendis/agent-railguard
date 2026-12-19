@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { createDefaultApplication } from "../../src/application/composition-root.js";
 import type { ExecutableProbe } from "../../src/domain/harness/model.js";
 import { componentRef, harnessTargetId, relativePosixPath, sha256 } from "../../src/domain/shared/types.js";
-import type { LockState, LockedArtifact } from "../../src/project-state/lock-state.js";
+import type { LockState, LockedArtifact } from "../../src/domain/project-state/lock-state.js";
 import { createTempRepository } from "../helpers/temp-repository.js";
 
 const execute = promisify(execFile);

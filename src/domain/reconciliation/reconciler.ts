@@ -11,8 +11,8 @@ import {
   type Diagnostic,
   type Sha256Digest,
 } from "../shared/types.js";
-import type { DesiredState } from "../../project-state/desired-state.js";
-import type { LockState } from "../../project-state/lock-state.js";
+import type { DesiredState } from "../project-state/desired-state.js";
+import type { LockState } from "../project-state/lock-state.js";
 
 export type ManagementState = "uninitialized" | "managed" | "partial";
 export type IntegrityState = "clean" | "drifted" | "unknown";

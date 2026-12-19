@@ -13,7 +13,7 @@ import {
   semVer,
   sha256,
 } from "../../src/domain/shared/types.js";
-import { LockStateModule } from "../../src/project-state/lock-state.js";
+import { LockStateModule } from "../../src/domain/project-state/lock-state.js";
 import { registeredLanguages } from "../helpers/languages.js";
 
 describe("LockStateModule", () => {

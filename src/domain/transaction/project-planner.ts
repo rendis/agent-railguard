@@ -33,7 +33,7 @@ import {
 import {
   LockStateModule,
   type LockDirectoryDraft,
-} from "../../project-state/lock-state.js";
+} from "../project-state/lock-state.js";
 import type {
   DurableProjectPlan,
   DurableProjectPlanRequest,

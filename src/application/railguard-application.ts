@@ -30,8 +30,8 @@ import {
   selectionRefs,
   type DesiredSelection,
   type DesiredSelectionDraft,
-} from "../project-state/desired-state.js";
-import type { ProjectStateReader } from "../project-state/store.js";
+} from "../domain/project-state/desired-state.js";
+import type { ProjectStateReader } from "../domain/project-state/store.js";
 import type {
   RailguardCases,
   ApplicationEvent,
