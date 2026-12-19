@@ -278,4 +278,25 @@ describe("inherited changes", () => {
     expect(inheritsChange(changed("services/api/main.go"), "packages/a")).toBe(false);
     expect(inheritsChange(changed("README.md"), "packages/a")).toBe(false);
   });
+
+  it("inherits what a build shares from above: its tool directories and the build files of the unit that holds it", () => {
+    const java = { above: ["g", "g/app", "g/lib"], units: ["g", "g/app", "g/lib", "web"], languages: ["java"] };
+    const rust = { above: [".", "crates/a"], units: [".", "crates/a"], languages: ["rust"] };
+
+    // Directories the tool reads from above a module, with or without a unit there.
+    expect(inheritsChange(changed("g/buildSrc/src/main/kotlin/Conventions.kt"), "g/app", java)).toBe(true);
+    expect(inheritsChange(changed("g/.mvn/jvm.config"), "g/app", java)).toBe(true);
+    expect(inheritsChange(changed(".cargo/config.toml"), "crates/a", rust)).toBe(true);
+    // Build files of the build that holds the unit, however deep: a version catalog, a shared script.
+    expect(inheritsChange(changed("g/gradle/libs.versions.toml"), "g/app", java)).toBe(true);
+    expect(inheritsChange(changed("g/config/checkstyle.xml"), "g/app", java)).toBe(true);
+    // Never its sources, another unit's files, hidden tooling or documentation.
+    expect(inheritsChange(changed("g/src/main/java/Root.java"), "g/app", java)).toBe(false);
+    expect(inheritsChange(changed("g/lib/extra/versions.toml"), "g/app", java)).toBe(false);
+    expect(inheritsChange(changed("g/.idea/workspace.xml"), "g/app", java)).toBe(false);
+    expect(inheritsChange(changed("g/docs/guide.md"), "g/app", java)).toBe(false);
+    // Nor from a directory that holds no unit of the unit's language.
+    expect(inheritsChange(changed("web/vite.config.json"), "g/app", java)).toBe(false);
+    expect(inheritsChange(changed("scripts/release.sh"), "g/app", java)).toBe(false);
+  });
 });

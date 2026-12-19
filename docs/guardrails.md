@@ -60,20 +60,37 @@ says so in the check's output; Railguard never edits the build.
 
 A change to one module of a workspace is tested with the modules that depend on it, by the build
 tool's own graph: Cargo tests the crate and the crates `cargo tree -i` lists for it, a Maven module
-runs from its reactor's root, the outermost pom.xml that lists it, with `-pl <module> -am -amd`
-(which also resolves its sibling modules), and Gradle runs the `test` of the projects its
-`buildDependents` plan names. TypeScript and Python packages run on their own, so there a unit's
-checks run when a package it depends on changed, directly or through another: a workspace package
-named in its package.json, or a sibling project its pyproject.toml requires (`[project]`
-dependencies, optional dependencies and dependency groups, uv dev dependencies, Poetry
-dependencies) or a requirements file installs as editable (`-e ../shared`). The verify script runs
-every unit, so there each module tests itself.
+runs from its reactor's root with `-pl <module> -am -amd` (which also resolves its sibling
+modules), and Gradle runs the `test` of the projects its `buildDependents` plan names. The reactor
+is the outermost pom.xml that lists the module, above it or, for a parent kept in a sibling
+directory, the `<relativePath>` parent that lists it. TypeScript and Python packages run on their
+own, so there a unit's checks run when a package it depends on changed, directly or through
+another: a workspace package named in its package.json, or a sibling project its pyproject.toml
+requires (`[project]` dependencies, optional dependencies and dependency groups, uv dev
+dependencies, Poetry dependencies) or a requirements file installs as editable (`-e ../shared`).
+A Java unit likewise follows the builds it is made from: its parent POM, and the builds a Gradle
+settings file brings in with `includeBuild`, such as a `build-logic` directory or a library kept
+beside the build.
+
+A unit also runs when the change touches what its build shares from above, since no build tool
+lists those files: a file directly in a directory above it (a lockfile, `rust-toolchain.toml`, a
+root `pom.xml`), the directories its tool reads there (`.cargo/`, `.mvn/`, `buildSrc/`), and any
+file that is not source code, such as a version catalog, in the unit of its language that holds
+it. Such a unit runs alone, without its dependents, as every unit that shares the file runs too.
+
+The verify script runs every unit, so there each module is tested once, by itself: a crate runs
+with `-p <crate>`, and a Cargo workspace root that holds no crate of its own skips with that
+reason; a Maven module is left to its reactor's root, which runs it, once Maven confirms the module
+sits in that reactor, and the root runs alone (`-N`) when judging a change; Gradle skips the tests
+that its build already ran, as up to date. Maven builds a module's reactor dependencies with it
+(`-am`), so when two modules of a reactor run for one change, the tests of a module both depend on
+run twice; Maven offers no way around that short of installing the modules.
 
 Mutation of changed lines also runs for Rust and Java:
 
 | Profile | What it judges with `--changed` |
 | --- | --- |
-| `rust-mutation` | cargo-mutants with `--in-diff`, given the changed lines as a diff, running the whole workspace's tests on each mutant; it mutates a copy of the tree, and any missed mutant or timeout fails |
+| `rust-mutation` | cargo-mutants with `--in-diff`, given the changed lines as a diff, running the tests of the crate and of the workspace crates that depend on it on each mutant; it mutates a copy of the tree, and any missed mutant or timeout fails |
 | `java-mutation` | PIT on the changed classes (`-DtargetClasses`), its XML report filtered to the changed lines; every mutant there must be killed, and a change with nothing to mutate (an interface) passes. The build declares pitest-maven with the plugin of its test library, or gradle-pitest-plugin with XML output |
 
 Python has no mutation profile: mutmut, its standard tool, cannot limit itself to a change and

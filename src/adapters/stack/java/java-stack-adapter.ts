@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { XMLParser } from "fast-xml-parser";
 import type {
   RepositoryFileEntry,
   RepositorySnapshot,
@@ -15,7 +16,10 @@ import {
 } from "../../../domain/shared/types.js";
 
 const java = languageId("java");
-const buildMarkers = new Set(["build.gradle", "build.gradle.kts", "pom.xml"]);
+// A settings file marks the root of a Gradle build, which may hold no build file of its own.
+const settingsFiles = new Set(["settings.gradle", "settings.gradle.kts"]);
+const buildMarkers = new Set(["build.gradle", "build.gradle.kts", "pom.xml", ...settingsFiles]);
+const decoder = new TextDecoder("utf-8", { fatal: true });
 
 export class JavaStackAdapter implements StackAdapter {
   public readonly id = java;
@@ -31,6 +35,28 @@ export class JavaStackAdapter implements StackAdapter {
     );
     const diagnostics: Diagnostic[] = [];
     const contributions: StackAssessment["contributions"][number][] = [];
+    const read = async (path: RelativePosixPath) => {
+      try {
+        return decoder.decode((await snapshot.read(path, 1024 * 1024)).bytes.copy());
+      } catch {
+        return null;
+      }
+    };
+    // The builds a unit's own build reads from outside its directory: a Maven parent POM, which may
+    // sit beside the module rather than above it, and the builds a Gradle settings file includes.
+    const dependsOn = new Map<RelativePosixPath, RelativePosixPath[]>();
+    for (const entry of files) {
+      const name = posix.basename(entry.path);
+      if (name !== "pom.xml" && !settingsFiles.has(name)) continue;
+      const source = await read(entry.path);
+      if (source === null) continue;
+      const root = rootOf(entry.path);
+      const targets = (name === "pom.xml" ? parentPoms(source) : includedBuilds(source))
+        .map((path) => posix.normalize(posix.join(root, path)).replace(/\/$/u, "") || ".")
+        .map((path) => (roots.has(path as RelativePosixPath) ? path : posix.dirname(path)) as RelativePosixPath)
+        .filter((target) => target !== root && roots.has(target));
+      if (targets.length > 0) dependsOn.set(root, [...(dependsOn.get(root) ?? []), ...targets]);
+    }
     for (const root of [...roots].sort(compareUtf8)) {
       const atRoot = files.filter((entry) => rootOf(entry.path) === root);
       const manifests = atRoot
@@ -55,7 +81,7 @@ export class JavaStackAdapter implements StackAdapter {
               Object.freeze({
                 kind: "manifest" as const,
                 path,
-                detail: posix.basename(path) === "pom.xml" ? "Maven build" : "Gradle build",
+                detail: posix.basename(path) === "pom.xml" ? "Maven build" : settingsFiles.has(posix.basename(path)) ? "Gradle settings" : "Gradle build",
               }),
             ),
             ...wrappers.map((path) =>
@@ -67,6 +93,7 @@ export class JavaStackAdapter implements StackAdapter {
             ),
           ]),
           nativeTasks: Object.freeze([]),
+          ...(dependsOn.has(root) ? { dependsOn: Object.freeze([...new Set(dependsOn.get(root))].sort(compareUtf8)) } : {}),
         }),
       );
     }
@@ -75,6 +102,25 @@ export class JavaStackAdapter implements StackAdapter {
       diagnostics: Object.freeze(diagnostics.sort(compareDiagnostics)),
     });
   }
+}
+
+/** Where a POM's parent sits: its `relativePath`, a POM or its directory, `../pom.xml` when it names none. */
+function parentPoms(source: string): string[] {
+  let parent: unknown;
+  try {
+    parent = (new XMLParser({ parseTagValue: false }).parse(source) as { project?: { parent?: unknown } }).project?.parent;
+  } catch {
+    return [];
+  }
+  if (parent === null || typeof parent !== "object") return [];
+  const path = (parent as { relativePath?: unknown }).relativePath;
+  if (path === undefined) return ["../pom.xml"];
+  return typeof path === "string" && path.trim() !== "" ? [path.trim()] : [];
+}
+
+/** The builds a settings file includes by a literal path: `includeBuild("../lib")`, `includeBuild 'build-logic'`. */
+function includedBuilds(source: string): string[] {
+  return [...source.matchAll(/\bincludeBuild\s*\(?\s*["']([^"'$\n]+)["']/gu)].map((match) => match[1]!);
 }
 
 function rootOf(path: RelativePosixPath): RelativePosixPath {

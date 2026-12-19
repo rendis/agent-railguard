@@ -70,6 +70,11 @@ type Kind = "command" | "command-coverage" | "command-e2e" | "command-mutation";
  * comma-separated globs (`com.acme.Order*`, which takes in its nested classes), for JVM tools.
  * `{nearest:WRAPPER|TOOL}` is the nearest executable WRAPPER from the unit up to the repository
  * root, else TOOL: a build's wrapper (`gradlew`, `mvnw`) sits at the root of a multi-project build.
+ *
+ * `params.prelude` is shell that runs before the command, in the same shell: it asks the build tool
+ * where the unit sits in its build and leaves the answer in variables, for the catalog's command
+ * and for one a project writes in its place. A command or prelude that finds nothing of the unit's
+ * own to check (a workspace root that holds no package) says so with `skip <reason>`.
  */
 export class CommandCheckProvider implements CheckProvider {
   public readonly kinds = ["command", "command-coverage", "command-e2e", "command-mutation"] as const;
@@ -105,7 +110,7 @@ export class CommandCheckProvider implements CheckProvider {
         if (base === null) return outcome("unavailable", `${String(request.params.diff_root)} could not tell where the tool reads the diff's paths from`);
         await writeFile(join(reports, "changed.diff"), await changedDiff(cwd, sources, base));
       }
-      const expanded = nearestTools(guarded(command, request.params.requires), request.repositoryRoot, cwd)
+      const expanded = nearestTools(guarded(scripted(command, request.params.prelude), request.params.requires), request.repositoryRoot, cwd)
         .replaceAll("{reports}", shellQuote(reports))
         .replaceAll("{changed_ranges}", shellQuote(changedRanges(sources)))
         .replaceAll("{changed_diff}", shellQuote(join(reports, "changed.diff")))
@@ -117,6 +122,8 @@ export class CommandCheckProvider implements CheckProvider {
           missingHint(String(request.params.input)), ...tail(result),
         ]);
       }
+      const skipped = result.exitCode === 0 ? await readFile(join(reports, skipFile), "utf8").catch(() => null) : null;
+      if (skipped !== null) return outcome("skipped", skipped.trim() || "Nothing of this unit's own to check");
       const report = resolve(cwd, String(request.params.report ?? "").replaceAll("{reports}", reports));
       switch (kind as Kind) {
         case "command-coverage":
@@ -142,16 +149,17 @@ export class CommandCheckProvider implements CheckProvider {
       return { kind: "skipped", reason: "Mutation judges the lines a change touches: railguard verify --changed runs it" };
     }
     const toolDir = request.params.tool_dir;
-    const notInstalled = `[ "$status" -eq ${commandNotFound} ] && unavailable ${shellQuote(`${command}: the tool is not installed. ${missingHint(String(request.params.input))}`)}`;
+    const notInstalled = `[ "$status" -eq ${commandNotFound} ] && unavailable ${shellQuote(`${commandLabel(command, String(request.params.input))}: the tool is not installed. ${missingHint(String(request.params.input))}`)}`;
     const body = [
       ...(typeof toolDir === "string" ? toolPathScript(toolDir) : []),
       'reports=$(mktemp -d) || exit 4',
       'trap \'rm -rf "$reports"\' EXIT',
-      ...(command.includes("{nearest:") ? nearestScript : []),
-      guarded(command, request.params.requires).replace(nearestPattern, (_, wrapper: string, tool: string) => `"$(nearest ${shellQuote(wrapper)} ${shellQuote(tool)})"`)
+      ...(scripted(command, request.params.prelude).includes("{nearest:") ? nearestScript : []),
+      guarded(scripted(command, request.params.prelude), request.params.requires).replace(nearestPattern, (_, wrapper: string, tool: string) => `"$(nearest ${shellQuote(wrapper)} ${shellQuote(tool)})"`)
         .replaceAll("{reports}", '"$reports"'),
       "status=$?",
       notInstalled,
+      ...(skips(command, request.params.prelude) ? [`[ "$status" -eq 0 ] && [ -f "$reports/${skipFile}" ] && exit ${scriptExit.passed}`] : []),
     ];
     if (kind === "command-e2e") {
       const report = String(request.params.report).split("{reports}").map(shellQuote).join('"$reports"');
@@ -188,8 +196,11 @@ export class CommandCheckProvider implements CheckProvider {
     const toolDir = request.params.tool_dir;
     // RAILGUARD_CHANGED tells a command it judges a change, where only the touched units run: it
     // then takes in the modules that depend on its own. The verify script runs every unit.
+    // RAILGUARD_INHERITED adds that the unit's own files are untouched: it runs for a file it
+    // inherits or a unit it depends on, as every unit that shares them does, so it runs alone.
     const env = {
       RAILGUARD_CHANGED: "1",
+      ...(request.inheritedChange === true ? { RAILGUARD_INHERITED: "1" } : {}),
       ...(typeof toolDir === "string"
         ? { PATH: [...toolDirectories(request.repositoryRoot, cwd, toolDir), process.env.PATH ?? ""].join(delimiter) }
         : {}),
@@ -331,6 +342,21 @@ function mergeRuns(runs: readonly TestRun[]): TestRun {
   return { cases: runs.flatMap((run) => run.cases), silentSuites: runs.reduce((total, run) => total + run.silentSuites, 0) };
 }
 
+const skipFile = "skipped";
+
+function skips(command: string, prelude: CheckRequest["params"][string] | undefined): boolean {
+  return /(?:^|[\s;({&|])skip\s/u.test(`${typeof prelude === "string" ? prelude : ""} ${command}`);
+}
+
+/**
+ * The command after its prelude, with `skip <reason>` defined when either uses it: it records the
+ * reason and ends the run, which then reads as skipped rather than as passed.
+ */
+function scripted(command: string, prelude: CheckRequest["params"][string] | undefined): string {
+  const body = typeof prelude === "string" ? `${prelude}; ${command}` : command;
+  return skips(command, prelude) ? `skip() { echo "$*" | tee {reports}/${skipFile}; exit 0; }; ${body}` : body;
+}
+
 /** The command, first probing that the tool it dispatches to is installed. */
 function guarded(command: string, requires: CheckRequest["params"][string] | undefined): string {
   return typeof requires === "string"
@@ -343,7 +369,7 @@ function guarded(command: string, requires: CheckRequest["params"][string] | und
  * list or a conditional of several, which would not read as a name.
  */
 function commandLabel(command: string, input: string): string {
-  return /[;&|\n]|^\s*(?:if|case|for|while|until|\{|\()\b/u.test(command) ? input : command;
+  return /[;&|\n$]|^\s*(?:if|case|for|while|until|\{|\()\b/u.test(command) ? input : command;
 }
 
 function commandOf(request: { readonly params: CheckRequest["params"]; readonly inputs: CheckRequest["inputs"] }): string | null {
