@@ -69,20 +69,11 @@ dependencies, optional dependencies and dependency groups, uv dev dependencies, 
 dependencies) or a requirements file installs as editable (`-e ../shared`). The verify script runs
 every unit, so there each module tests itself.
 
-A workspace root that compiles nothing of its own is no unit: a Cargo virtual manifest, a Maven
-aggregator (packaging `pom`), a Gradle build whose sources (`src/<set>/<language>/`) all sit in
-projects with a build file of their own, a uv workspace root without a `[project]`, a package or
-tests of its own, and a TypeScript workspace root without a tsconfig.json. Building one would
-build every member a second time. A unit inherits a change to a file directly in a directory
-above it (a lockfile, a root manifest, shared configuration) and to one in a directory its build
-shares with its modules: Gradle's `gradle/`, `buildSrc/` and `build-logic/`, Maven's `.mvn/`,
-Cargo's `.cargo/`.
-
 Mutation of changed lines also runs for Rust and Java:
 
 | Profile | What it judges with `--changed` |
 | --- | --- |
-| `rust-mutation` | cargo-mutants with `--in-diff`, given the changed lines as a diff, running the tests of the crate and of the crates that depend on it on each mutant; it mutates a copy of the tree, and any missed mutant or timeout fails |
+| `rust-mutation` | cargo-mutants with `--in-diff`, given the changed lines as a diff, running the whole workspace's tests on each mutant; it mutates a copy of the tree, and any missed mutant or timeout fails |
 | `java-mutation` | PIT on the changed classes (`-DtargetClasses`), its XML report filtered to the changed lines; every mutant there must be killed, and a change with nothing to mutate (an interface) passes. The build declares pitest-maven with the plugin of its test library, or gradle-pitest-plugin with XML output |
 
 Python has no mutation profile: mutmut, its standard tool, cannot limit itself to a change and

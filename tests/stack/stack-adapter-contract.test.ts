@@ -117,52 +117,6 @@ describe("Stack adapter contract", () => {
     }
   });
 
-  it("leaves out workspace roots that compile nothing of their own", async () => {
-    const repository = await createTempRepository({
-      "rust/Cargo.toml": "[workspace]\nmembers = [\"crates/*\"]\n",
-      "rust/crates/foo/Cargo.toml": "[package]\nname = \"foo\"\nversion = \"0.1.0\"\n",
-      "rust-app/Cargo.toml": "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[workspace]\n",
-      "maven/pom.xml": "<project><packaging>pom</packaging><modules><module>a</module></modules></project>\n",
-      "maven/a/pom.xml": "<project><artifactId>a</artifactId></project>\n",
-      "gradle/settings.gradle": "include 'lib'\n",
-      "gradle/build.gradle": "",
-      "gradle/lib/build.gradle": "plugins { id 'java' }\n",
-      "gradle-app/build.gradle": "plugins { id 'java' }\n",
-      "gradle-app/src/main/java/App.java": "class App {}\n",
-      "gradle-app/plugin/build.gradle": "plugins { id 'java' }\n",
-      "gradle-shared/settings.gradle": "include 'app', 'core'\n",
-      "gradle-shared/build.gradle": "subprojects { apply plugin: 'java' }\n",
-      "gradle-shared/app/build.gradle": "",
-      "gradle-shared/core/src/main/java/Core.java": "class Core {}\n",
-      "python-tests/pyproject.toml": "[tool.uv.workspace]\nmembers = [\"packages/*\"]\n",
-      "python-tests/tests/test_flow.py": "def test_flow():\n    pass\n",
-      "python/noxfile.py": "import nox\n",
-      "gradle/web/src/index.js": "",
-      "python-tests/packages/a/pyproject.toml": "[project]\nname = \"a\"\n",
-      "python/pyproject.toml": "[tool.uv.workspace]\nmembers = [\"packages/*\"]\n",
-      "python/packages/core/pyproject.toml": "[project]\nname = \"core\"\n",
-    });
-    try {
-      const assessment = await new DefaultRepositoryAssessment(registeredStackAdapters()).assess(await new NodeRepositoryInventory().snapshot(repository.root));
-
-      // A root keeps its unit while it holds code no unit below claims: a Gradle project that
-      // settings.gradle configures without a build file of its own, or tests at a uv root.
-      expect(assessment.projectUnits.map((unit) => unit.root)).toEqual([
-        "gradle-app", "gradle-app/plugin", "gradle-shared", "gradle-shared/app", "gradle/lib", "maven/a",
-        "python-tests", "python-tests/packages/a", "python/packages/core", "rust-app", "rust/crates/foo",
-      ]);
-      // A build with modules below it shares its build directories with them.
-      expect(assessment.sharedDirectories?.map(({ path, language }) => `${language}:${path}`)).toEqual([
-        "java:gradle-app/build-logic", "java:gradle-app/buildSrc", "java:gradle-app/gradle",
-        "java:gradle-shared/build-logic", "java:gradle-shared/buildSrc", "java:gradle-shared/gradle",
-        "java:gradle/build-logic", "java:gradle/buildSrc", "java:gradle/gradle",
-        "java:maven/.mvn", "rust:rust/.cargo",
-      ]);
-    } finally {
-      await repository.cleanup();
-    }
-  });
-
   it("records which TypeScript and Python units depend on others", async () => {
     const repository = await createTempRepository({
       "package.json": '{"private":true,"workspaces":["packages/*"]}\n',

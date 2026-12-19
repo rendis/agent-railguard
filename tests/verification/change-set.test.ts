@@ -271,15 +271,11 @@ describe("parseAddedLines", () => {
 describe("inherited changes", () => {
   const changed = (...paths: string[]) => ({ base: "a".repeat(40), baseRef: "main", files: new Map(paths.map((path) => [path, "all" as const])), deleted: [], staged: false });
 
-  it("inherits the files directly above a unit and the directories its build shares, and nothing else", () => {
+  it("inherits the files directly above a unit, and nothing else", () => {
     // A workspace at the repository root: its root files reach every package; CI and other code do not.
     expect(inheritsChange(changed("package.json"), "packages/a")).toBe(true);
     expect(inheritsChange(changed(".github/workflows/ci.yml"), "packages/a")).toBe(false);
     expect(inheritsChange(changed("services/api/main.go"), "packages/a")).toBe(false);
     expect(inheritsChange(changed("README.md"), "packages/a")).toBe(false);
-    // A nested Gradle build under a unit at the root: its version catalog reaches its modules only.
-    expect(inheritsChange(changed("tools/gradle/libs.versions.toml"), "tools/x", ["tools/gradle"])).toBe(true);
-    expect(inheritsChange(changed("tools/gradle/libs.versions.toml"), "other/y", ["tools/gradle"])).toBe(false);
-    expect(inheritsChange(changed("tools/scripts/release.sh"), "tools/x", ["tools/gradle"])).toBe(false);
   });
 });

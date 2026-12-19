@@ -44,9 +44,6 @@ export class PythonStackAdapter implements StackAdapter {
       }
       return undefined;
     };
-    // The roots that hold a package or tests of their own (a task file such as noxfile.py is not code to check).
-    const codeOwners = new Set(files.filter((file) => /(?:^|\/)(?:__init__|conftest|test_[^/]*|[^/]*_test)\.py$/u.test(file.path))
-      .flatMap((file) => nearestRoot(file.path) ?? []));
     for (const root of [...roots].sort(compareUtf8)) {
       const pyproject = pyprojects.find((entry) => rootOf(entry.path) === root);
       if (pyproject !== undefined) {
@@ -59,9 +56,6 @@ export class PythonStackAdapter implements StackAdapter {
           continue;
         }
         const metadata = projectMetadata(source);
-        // A uv workspace root without a project or Python code of its own holds nothing to check:
-        // its members are the units, and a change to its shared files reaches them.
-        if (metadata?.virtual === true && !codeOwners.has(root) && !requirementFiles.some((entry) => rootOf(entry.path) === root)) continue;
         if (metadata?.name !== undefined) names.set(metadata.name, root);
         requires.set(root, metadata?.requires ?? []);
       }
@@ -126,7 +120,7 @@ export class PythonStackAdapter implements StackAdapter {
  * A pyproject's normalized project name and the names of its requirements (dependencies, optional
  * dependencies and PEP 735 dependency groups); null when it is not valid TOML.
  */
-function projectMetadata(source: string): { name?: string; requires: string[]; virtual: boolean } | null {
+function projectMetadata(source: string): { name?: string; requires: string[] } | null {
   let document: Record<string, unknown>;
   try {
     document = parse(source);
@@ -157,7 +151,6 @@ function projectMetadata(source: string): { name?: string; requires: string[]; v
   return {
     ...(name === undefined ? {} : { name: normalized(name) }),
     requires,
-    virtual: document.project === undefined && table(tool.uv).workspace !== undefined,
   };
 }
 

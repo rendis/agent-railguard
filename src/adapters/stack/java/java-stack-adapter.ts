@@ -1,5 +1,4 @@
 import { posix } from "node:path";
-import { XMLParser } from "fast-xml-parser";
 import type {
   RepositoryFileEntry,
   RepositorySnapshot,
@@ -17,7 +16,6 @@ import {
 
 const java = languageId("java");
 const buildMarkers = new Set(["build.gradle", "build.gradle.kts", "pom.xml"]);
-const decoder = new TextDecoder("utf-8", { fatal: true });
 
 export class JavaStackAdapter implements StackAdapter {
   public readonly id = java;
@@ -33,40 +31,12 @@ export class JavaStackAdapter implements StackAdapter {
     );
     const diagnostics: Diagnostic[] = [];
     const contributions: StackAssessment["contributions"][number][] = [];
-    const sharedDirectories: RelativePosixPath[] = [];
-    // The build roots that hold sources of their own, in the build tools' source set layout
-    // (`src/<set>/<language>/`): each source file belongs to the nearest build root above it.
-    const sourceOwners = new Set<string>();
-    for (const entry of files.filter((file) => /(?:^|\/)src\/[^/]+\/(?:java|kotlin|groovy|scala|resources)\//u.test(file.path))) {
-      const parts = entry.path.split("/");
-      for (let depth = parts.length - 1; depth >= 0; depth -= 1) {
-        const directory = depth === 0 ? "." : parts.slice(0, depth).join("/");
-        if (!roots.has(directory as RelativePosixPath)) continue;
-        sourceOwners.add(directory);
-        break;
-      }
-    }
     for (const root of [...roots].sort(compareUtf8)) {
       const atRoot = files.filter((entry) => rootOf(entry.path) === root);
       const manifests = atRoot
         .filter((entry) => buildMarkers.has(posix.basename(entry.path)))
         .map((entry) => entry.path)
         .sort(compareUtf8);
-      // A Maven aggregator (packaging pom; every module has a pom.xml of its own), and a Gradle
-      // build whose sources all sit in projects with a build file of their own, compile nothing:
-      // their modules are the units, and a change to their shared files reaches them. Building one
-      // would build every module again. A Gradle build keeps a source directory no project below
-      // claims, its own or a project's that settings.gradle configures without a build file.
-      const holdsSources = sourceOwners.has(root);
-      const modulesBelow = [...roots].some((other) => other !== root && (root === "." || other.startsWith(`${root}/`)));
-      const compiles = await Promise.all(manifests.map(async (path) =>
-        posix.basename(path) === "pom.xml" ? !(await aggregates(snapshot, path)) : holdsSources || !modulesBelow));
-      // The directories the build shares with its modules: Gradle's version catalog, wrapper and
-      // build logic, Maven's extensions and JVM settings.
-      const prefix = root === "." ? "" : `${root}/`;
-      if (modulesBelow) sharedDirectories.push(...(manifests.some((path) => posix.basename(path) === "pom.xml") ? [".mvn"] : ["gradle", "buildSrc", "build-logic"])
-        .map((name) => `${prefix}${name}` as RelativePosixPath));
-      if (!compiles.some(Boolean)) continue;
       const systems = new Set(
         manifests.map((path) => (posix.basename(path) === "pom.xml" ? "maven" : "gradle")),
       );
@@ -103,17 +73,7 @@ export class JavaStackAdapter implements StackAdapter {
     return Object.freeze({
       contributions: Object.freeze(contributions),
       diagnostics: Object.freeze(diagnostics.sort(compareDiagnostics)),
-      ...(sharedDirectories.length === 0 ? {} : { sharedDirectories: Object.freeze(sharedDirectories.sort(compareUtf8)) }),
     });
-  }
-}
-
-async function aggregates(snapshot: RepositorySnapshot, path: RelativePosixPath): Promise<boolean> {
-  try {
-    const pom = new XMLParser({ processEntities: false }).parse(decoder.decode((await snapshot.read(path, 2 * 1024 * 1024)).bytes.copy())) as { project?: { packaging?: unknown } };
-    return String(pom.project?.packaging ?? "").trim() === "pom";
-  } catch {
-    return false;
   }
 }
 

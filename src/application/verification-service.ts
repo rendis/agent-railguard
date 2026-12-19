@@ -251,11 +251,9 @@ export class VerificationService {
           const scoped = (judged: ChangeSet) => changesForUnit(judged, unit, unitRoots);
           // A unit inherits a change above it, and one in a unit it depends on, directly or not:
           // its own tests may break on what it uses.
-          const languages = profile.applies?.languages ?? [];
-          const shared = (scan.assessment.sharedDirectories ?? []).filter((directory) => languages.includes(directory.language)).map((directory) => directory.path);
-          const reaches = (judged: ChangeSet, root: string) => !unitUnchanged(changesForUnit(judged, root, unitRoots), root) || inheritsChange(judged, root, shared);
+          const reaches = (judged: ChangeSet, root: string) => !unitUnchanged(changesForUnit(judged, root, unitRoots), root) || inheritsChange(judged, root);
           const inherits = (judged: ChangeSet) => unitRoots.length > 0
-            && (inheritsChange(judged, unit, shared) || (closures.get(unit) ?? []).some((root) => reaches(judged, root)));
+            && (inheritsChange(judged, unit) || (closures.get(unit) ?? []).some((root) => reaches(judged, root)));
           const untouched = (judged: ChangeSet) => unitUnchanged(scoped(judged), unit) && !inherits(judged);
           const checkRequest = (repositoryRoot: string, judged: ChangeSet): CheckRequest => ({
             repositoryRoot,

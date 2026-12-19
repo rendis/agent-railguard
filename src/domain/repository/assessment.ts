@@ -66,13 +66,10 @@ export class DefaultRepositoryAssessment implements RepositoryAssessment {
         });
       });
 
-    const sharedDirectories = this.#adapters.flatMap((adapter, index) =>
-      (assessments[index]!.sharedDirectories ?? []).map((path) => Object.freeze({ path, language: adapter.id })));
     return Object.freeze({
       snapshotFingerprint: snapshot.fingerprint,
       projectUnits: Object.freeze(projectUnits),
       diagnostics: Object.freeze(diagnostics),
-      ...(sharedDirectories.length === 0 ? {} : { sharedDirectories: Object.freeze(sharedDirectories) }),
     });
   }
 }

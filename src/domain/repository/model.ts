@@ -80,11 +80,6 @@ export interface ProjectUnitContribution {
 export interface StackAssessment {
   readonly contributions: readonly ProjectUnitContribution[];
   readonly diagnostics: readonly Diagnostic[];
-  /**
-   * Directories a build tool shares with every module below them (Gradle's `gradle/` and
-   * `buildSrc/`, Maven's `.mvn/`, Cargo's `.cargo/`): a change in one reaches those modules.
-   */
-  readonly sharedDirectories?: readonly RelativePosixPath[];
 }
 
 export interface StackAdapter {
@@ -106,12 +101,6 @@ export interface RepositoryAssessmentResult {
   readonly snapshotFingerprint: Sha256Digest;
   readonly projectUnits: readonly ProjectUnit[];
   readonly diagnostics: readonly Diagnostic[];
-  readonly sharedDirectories?: readonly SharedDirectory[];
-}
-
-export interface SharedDirectory {
-  readonly path: RelativePosixPath;
-  readonly language: LanguageId;
 }
 
 export interface RepositoryAssessment {
