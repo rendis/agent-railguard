@@ -218,10 +218,8 @@ describe("change guard rules", () => {
 
   it("pairs moved tests across many rewritten files in linear time", () => {
     const file = (at: number, prefix: string) => Array.from({ length: 100 }, (_, index) => `#[test]\nfn ${prefix}_${at}_${index}() {\n    assert!(check_${at}_${index}());\n}\n`).join("");
-    const files = Array.from({ length: 40 }, (_, at) => ({ path: `tests/f${at}.rs`, before: file(at, "old"), after: file(at, "new") }));
-    const started = performance.now();
-    testChanges(files);
-    expect(performance.now() - started).toBeLessThan(3_000);
+    const files = (count: number) => Array.from({ length: count }, (_, at) => ({ path: `tests/f${at}.rs`, before: file(at, "old"), after: file(at, "new") }));
+    expect(growth((size) => testChanges(files(size)), 40)).toBeLessThan(linear);
   });
 
   it("does not count a deleted Rust module without tests as a deleted test file", () => {
@@ -231,10 +229,17 @@ describe("change guard rules", () => {
   });
 
   it("scans an unclosed Rust attribute or a body-less test in a large file in linear time", () => {
-    const started = performance.now();
-    testNames("src/lib.rs", "#[test\n".repeat(20_000));
-    testNames("src/lib.rs", "#[test]\nfn fxxx()\n".repeat(5_000));
-    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(growth((size) => testNames("src/lib.rs", "#[test\n".repeat(size)), 10_000)).toBeLessThan(linear);
+    expect(growth((size) => testNames("src/lib.rs", "#[test]\nfn fxxx()\n".repeat(size)), 2_500)).toBeLessThan(linear);
+  });
+
+  it("tells linear from quadratic work with the growth measure", () => {
+    const quadratic = (size: number) => {
+      let total = 0;
+      for (let outer = 0; outer < size; outer += 1) for (let inner = 0; inner < size; inner += 1) total += outer ^ inner;
+      return total;
+    };
+    expect(growth(quadratic, 4_000)).toBeGreaterThan(linear);
   });
 
   it("reads the unit tests a Rust source declares beside its code", () => {
@@ -1221,4 +1226,25 @@ async function repository(files: Record<string, string>) {
   await git("config", "user.email", "a@b");
   await git("config", "user.name", "t");
   return { root, git };
+}
+
+/** Doubling the input of linear work about doubles its time; quadratic work quadruples it. */
+const linear = 3;
+
+/**
+ * How much longer the work takes on twice the input: the fastest of several runs at each size,
+ * so the ratio holds on a loaded machine where an absolute time budget would not.
+ */
+function growth(work: (size: number) => unknown, size: number): number {
+  const fastest = (input: number) => {
+    let best = Number.POSITIVE_INFINITY;
+    for (let run = 0; run < 5; run += 1) {
+      const started = performance.now();
+      work(input);
+      best = Math.min(best, performance.now() - started);
+    }
+    return best;
+  };
+  fastest(size);
+  return fastest(size * 2) / fastest(size);
 }
