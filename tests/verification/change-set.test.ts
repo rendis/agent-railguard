@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
@@ -146,6 +146,20 @@ describe("NodeChangeSetReader", () => {
     expect(changes.staged).toBe(true);
     expect([...changes.files.keys()]).toEqual([]);
     expect(changes.deleted).toEqual([]);
+  });
+
+  it("judges only the lines a move changed, and records where the file came from", async () => {
+    const body = Array.from({ length: 20 }, (_, index) => `func F${index}() {}\n`).join("");
+    const root = await repository({ "old/a.go": `package a\n\n${body}` });
+    await mkdir(join(root, "core"), { recursive: true });
+    await git(root, "mv", "old/a.go", "core/a.go");
+    await writeFile(join(root, "core/a.go"), `package core\n\n${body}`);
+
+    const changes = await new NodeChangeSetReader(new NodeProcessRunner()).read(root);
+
+    expect(changes.deleted).toEqual(["old/a.go"]);
+    expect(changes.files.get("core/a.go")).toEqual(new Set([1]));
+    expect(changes.renamed?.get("core/a.go")).toBe("old/a.go");
   });
 
   it("uses only uncommitted work when HEAD is the default branch", async () => {

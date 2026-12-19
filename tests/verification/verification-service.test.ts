@@ -16,6 +16,7 @@ import type {
   CheckRequest,
   FullCheckRequest,
 } from "../../src/domain/verification/checks.js";
+import { changedFilesInUnit } from "../../src/domain/verification/checks.js";
 import { planFullSteps, renderVerifyScript } from "../../src/domain/verification/verify-script.js";
 import { registeredLanguages } from "../helpers/languages.js";
 
@@ -177,6 +178,39 @@ describe("VerificationService", () => {
     expect(report).toMatchObject({ mode: "changed", baseRef: "main" });
     expect(report.results.filter((result) => result.unit === "svc/a").every((result) => result.outcome.status === "skipped")).toBe(true);
     expect(provider.requests.every((request) => request.unitRoot === "svc/b" && request.changes === changes)).toBe(true);
+  });
+
+  it("gives a nested unit's files to it alone and runs units that inherit a changed root file", async () => {
+    const provider = recordingProvider(() => passed());
+    const changes: ChangeSet = {
+      base: "a".repeat(40),
+      baseRef: "main",
+      files: new Map([["go.work", "all"], ["svc/a/main.go", "all"], ["README.md", "all"]]),
+      deleted: [],
+      staged: false,
+    };
+    const { service } = await serviceFor(provider, ["verification-profile:go-quality"], {}, [".", "svc/a", "svc/b"], changes);
+
+    const report = await service.run({ root: "/repo", stage: "check", changed: true });
+
+    const byUnit = (unit: string) => provider.requests.filter((request) => request.unitRoot === unit);
+    expect([...byUnit(".")[0]!.changes.files.keys()]).toEqual(["go.work", "README.md"]);
+    expect([...changedFilesInUnit(byUnit("svc/a")[0]!.changes, "svc/a").keys()]).toEqual(["main.go"]);
+    expect(byUnit("svc/a")[0]!.inheritedChange).toBeUndefined();
+    expect(byUnit("svc/b")[0]).toMatchObject({ inheritedChange: true });
+    expect(changedFilesInUnit(byUnit("svc/b")[0]!.changes, "svc/b").size).toBe(0);
+    expect(report.results.some((result) => result.unit === "svc/b" && result.outcome.status === "skipped")).toBe(false);
+  });
+
+  it("does not run a unit for a documentation change above it", async () => {
+    const provider = recordingProvider(() => passed());
+    const changes: ChangeSet = { base: "a".repeat(40), baseRef: "main", files: new Map([["README.md", "all"], ["LICENSE", "all"]]), deleted: [], staged: false };
+    const { service } = await serviceFor(provider, ["verification-profile:go-quality"], {}, ["svc/a"], changes);
+
+    const report = await service.run({ root: "/repo", stage: "check", changed: true });
+
+    expect(provider.requests).toEqual([]);
+    expect(report.results.every((result) => result.outcome.status === "skipped")).toBe(true);
   });
 
   it("runs a profile without languages once for the whole repository", async () => {

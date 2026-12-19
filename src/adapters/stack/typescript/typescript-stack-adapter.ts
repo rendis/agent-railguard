@@ -56,6 +56,10 @@ export class TypeScriptStackAdapter implements StackAdapter {
         diagnostics.push(invalidPackage(packageFile.path, [error instanceof Error ? error.message : String(error)]));
       }
       if (tsconfigs.length === 0 && !declaresTypeScript(packageValue)) continue;
+      // A workspace root without a tsconfig.json of its own compiles nothing: its members are the
+      // units, and a change to its shared files reaches them as an inherited change.
+      const workspaceRoot = packageValue?.workspaces !== undefined || atRoot.some((entry) => posix.basename(entry.path) === "pnpm-workspace.yaml");
+      if (workspaceRoot && !tsconfigs.some((path) => posix.basename(path) === "tsconfig.json")) continue;
 
       const lockfiles = atRoot
         .filter((entry) => lockfileNames.has(posix.basename(entry.path)))

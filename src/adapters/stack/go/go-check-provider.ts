@@ -527,7 +527,16 @@ class GoUnit {
     const packages = this.#input("packages", ["disabled"]).filter((value) => value !== "disabled");
     if (packages.length === 0) return skipped("No end-to-end package configured");
     if (this.#changed.size === 0) return skipped("Module unchanged");
-    const result = await this.#run("go", ["test", "-json", "-count=1", "-tags=e2e", "-timeout=5m", ...packages], 10 * minute);
+    // Only tests in files that build with the e2e tag are the suite: an untagged unit test beside
+    // them would otherwise pass for it.
+    const names = await this.#endToEndTests(packages);
+    if (names === null) return unavailable("go list could not resolve the end-to-end packages");
+    if (names.length === 0) {
+      return failed(`No end-to-end test ran in ${describePackages(packages)}`, [
+        "No test file in these packages builds with the e2e tag. Add the suite, or set packages to disabled.",
+      ]);
+    }
+    const result = await this.#run("go", ["test", "-json", "-count=1", "-tags=e2e", "-timeout=5m", `-run=^(?:${names.join("|")})$`, ...packages], 10 * minute);
     const run = endToEndRun(result.stdout);
     return endToEndOutcome({
       succeeded: result.exitCode === 0,
@@ -539,6 +548,24 @@ class GoUnit {
       },
       output: run.output.length > 0 ? run.output : output(result),
     });
+  }
+
+  /** Top-level tests declared in the packages' test files whose //go:build line names e2e. */
+  async #endToEndTests(packages: readonly string[]): Promise<string[] | null> {
+    const listed = await this.#run("go", ["list", "-tags=e2e", "-f", "{{.Dir}}", ...packages], 5 * minute);
+    if (listed.exitCode !== 0) return null;
+    const names = new Set<string>();
+    for (const dir of lines(listed.stdout)) {
+      for (const name of await readdir(dir).catch(() => [] as string[])) {
+        if (!name.endsWith("_test.go")) continue;
+        const source = await readFile(join(dir, name), "utf8").catch(() => "");
+        if (!/^\/\/go:build\b.*(?<![\w.])e2e(?![\w.])/mu.test(source)) continue;
+        for (const match of source.matchAll(/^func[ \t]+(Test\w*)[ \t]*\(/gmu)) {
+          if (match[1] !== "TestMain") names.add(match[1]!);
+        }
+      }
+    }
+    return [...names].sort();
   }
 
   /**
