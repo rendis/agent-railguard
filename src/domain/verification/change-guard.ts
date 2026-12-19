@@ -53,7 +53,7 @@ const testDeclarations: readonly { readonly file: RegExp; readonly declaration: 
   { file: /(?:(?:^|\/)test_[^/]*|_test)\.py$/u, declaration: /^[ \t]*(?:async[ \t]+)?def[ \t]+(test\w*)[ \t]*\(/gmu },
   { file: /(?:Test|Tests|IT)\.java$/u, declaration: /@(?:Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate)\b(?:\([^)]*\))?(?:\s*@[\w.]+(?:\([^)]*\))?)*\s+[^(;{@]*?\b(\w+)\s*\(/gmu },
   // Cargo's integration tests; a unit test inside a source file's `mod tests` is not read.
-  { file: /(?:^|\/)tests\/.*\.rs$/u, declaration: /#\[(?:\w+::)*test\b[^\]]*\](?:\s*#\[[^\]]*\])*\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)[^{;]*\{/gmu },
+  { file: /(?:^|\/)tests\/.*\.rs$/u, declaration: /#\[(?:(?:\w+::)*test|rstest|test_case)\b(?:[^[\]]|\[[^\]]*\])*\](?:\s*(?:\/\/\/[^\n]*|#\[(?:[^[\]]|\[[^\]]*\])*\]))*\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|unsafe)\s+)*fn\s+(\w+)[^{;]*\{/gmu },
   { file: /\.feature$/u, declaration: /^[ \t]*(?:Scenario(?: Outline| Template)?|Example):[ \t]*(.*?)[ \t]*$/gmu },
 ];
 
@@ -122,7 +122,7 @@ function syntaxOf(path: string): Syntax | undefined {
 function blankLiterals(content: string, syntax: Syntax): string {
   const blank = (text: string) => text.replace(/[^\n]/gu, " ");
   const literal = syntax === "rust"
-    ? /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|(?<!\w)b?r(#*)"[\s\S]*?(?:"\1|$)|(?<!\w)b?"(?:\\[\s\S]|[^"\\])*(?:"|$)|(?<!\w)b?'(?:\\(?:u\{[0-9A-Fa-f]{1,6}\}|x[0-9A-Fa-f]{2}|.)|[^'\\\n])'/gu
+    ? /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|(?<!\w)[bc]?r(#*)"[\s\S]*?(?:"\1|$)|(?<!\w)[bc]?"(?:\\[\s\S]|[^"\\])*(?:"|$)|(?<!\w)b?'(?:\\(?:u\{[0-9A-Fa-f]{1,6}\}|x[0-9A-Fa-f]{2}|.)|[^'\\\n])'/gu
     : syntax === "c"
     ? /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|`(?:\\[\s\S]|[^\\`])*(?:`|$)|"(?:\\.|[^"\\\n])*(?:"|(?=\n)|$)|'(?:\\.|[^'\\\n])*(?:'|(?=\n)|$)/gu
     : /#[^\n]*|"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\.|[^"\\\n])*(?:"|(?=\n)|$)|'(?:\\.|[^'\\\n])*(?:'|(?=\n)|$)/gu;

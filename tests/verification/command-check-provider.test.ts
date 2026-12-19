@@ -159,16 +159,23 @@ describe("changed-line coverage and end-to-end evidence from real reports", () =
     expect(outcome.status).toBe("failed");
     expect(outcome.details[0]).toContain("src/unused.ts: not in the coverage report");
     await expect(coverage({ "packages/web/src/sum.test.ts": "all" })).resolves.toMatchObject({ status: "skipped", summary: "No changed source file" });
+    // A change that only deleted lines leaves nothing to cover.
+    await expect(coverage({ "packages/web/src/sum.ts": new Set() })).resolves.toMatchObject({ status: "skipped", summary: "No changed source file" });
+    // Tests that failed measured nothing trustworthy, even with a full report.
+    const failing = await coverage({ "packages/web/src/sum.ts": "all" }, { coverage_command: [`${commands.coverage_command[0]!}; exit 1`] });
+    expect(failing.status).toBe("failed");
   });
 
   it("passes end-to-end suites only when a test passed, and never when every test skipped", async () => {
     const e2e = () => provider.run("command-e2e", request({ input: "e2e_command", report: "{reports}/junit.xml" }));
 
     await expect(e2e()).resolves.toMatchObject({ status: "passed", summary: "End-to-end suites passed for the unit: 1 test(s)" });
-    // A directory of JUnit files, as Maven's Surefire and Failsafe write them, counts as one run.
+    // A directory of JUnit files, as Maven's Surefire and Failsafe write them, counts as one run;
+    // Failsafe's summary beside them is no test report.
+    const surefire = `${commands.e2e_command[0]!.replace("{reports}/junit.xml", "{reports}/junit/TEST-a.xml")} && cp {reports}/junit/TEST-a.xml {reports}/junit/TEST-b.xml && printf '<failsafe-summary><skipped>0</skipped></failsafe-summary>' > {reports}/junit/failsafe-summary.xml`;
     await expect(provider.run("command-e2e", {
       ...request({ input: "e2e_command", report: "{reports}/junit" }),
-      inputs: { e2e_command: [`${commands.e2e_command[0]!.replace("{reports}/junit.xml", "{reports}/junit/TEST-a.xml")} && cp {reports}/junit/TEST-a.xml {reports}/junit/TEST-b.xml`] },
+      inputs: { e2e_command: [surefire] },
     })).resolves.toMatchObject({ status: "passed", summary: "End-to-end suites passed for the unit: 2 test(s)" });
     await writeFile(join(root, "packages/web/src/sum.test.ts"), 'import { it } from "vitest";\n\nit.skip("needs a browser", () => {});\n');
     await expect(e2e()).resolves.toMatchObject({ status: "unavailable", summary: "Every end-to-end test in the unit was skipped" });
@@ -180,6 +187,8 @@ describe("changed-line coverage and end-to-end evidence from real reports", () =
     const full = { params: { tool_dir: "node_modules/.bin", input: "e2e_command", report: "{reports}/junit.xml" }, inputs: commands };
     await expect(runFullCheck(unit, provider, "command-e2e", full)).resolves.toMatchObject({ code: 4 });
     await writeFile(join(unit, "src/sum.test.ts"), 'import { expect, it } from "vitest";\n\nit("adds", () => { expect(1 + 2).toBe(3); });\n');
+    await expect(runFullCheck(unit, provider, "command-e2e", { params: { ...full.params, report: "{reports}/junit" }, inputs: { e2e_command: [surefire] } }))
+      .resolves.toMatchObject({ code: 0 });
     const passed = await runFullCheck(unit, provider, "command-e2e", full);
     expect(passed).toMatchObject({ code: 0 });
     expect("output" in passed ? passed.output : "").toContain("End-to-end suites passed: 1 test(s), 0 skipped");
