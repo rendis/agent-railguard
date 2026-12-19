@@ -23,6 +23,7 @@ import {
 } from "../../domain/verification/coverage.js";
 import { endToEndOutcome, type TestRun } from "../../domain/verification/test-run.js";
 import { scriptExit, shellQuote } from "../../domain/verification/verify-script.js";
+import { posixShell } from "../platform/process/posix-shell.js";
 import { readCoberturaReport } from "./reports/cobertura-report.js";
 import { readJacocoReport } from "./reports/jacoco-report.js";
 import { readJunitReport } from "./reports/junit-report.js";
@@ -125,7 +126,7 @@ export class CommandCheckProvider implements CheckProvider {
       body.push(
         `[ "$status" -eq 0 ] || exit ${scriptExit.failed}`,
         `report=${report}`,
-        `if [ -d "$report" ]; then set -- "$report"/*.xml; else set -- "$report"; fi`,
+        `if [ -d "$report" ]; then set -- "$report"/TEST-*.xml; else set -- "$report"; fi`,
         `[ -f "$1" ] || { echo "The end-to-end run wrote no JUnit report at ${String(request.params.report)}" >&2; exit ${scriptExit.failed}; }`,
         `tests=$(( $(cat "$@" | grep -o '<testcase' | wc -l) ))`,
         `skipped=$(( $(cat "$@" | grep -o '<skipped' | wc -l) ))`,
@@ -145,7 +146,7 @@ export class CommandCheckProvider implements CheckProvider {
     const env = typeof toolDir === "string"
       ? { PATH: [...toolDirectories(request.repositoryRoot, cwd, toolDir), process.env.PATH ?? ""].join(delimiter) }
       : undefined;
-    return await this.#process.run("sh", ["-c", command], {
+    return await this.#process.run(posixShell(), ["-c", command], {
       cwd,
       timeoutMs: 30 * minute,
       ...(env === undefined ? {} : { env }),
@@ -189,11 +190,12 @@ async function coverage(
   ];
   const uncovered = [...coreTally.uncovered, ...otherTally.uncovered]
     .map(([file, missing]) => `${file}: uncovered lines ${lineRanges(missing)}`);
-  const warnings = result.exitCode === 0 ? [] : ["Some tests failed; coverage only counts the tests that passed.", ...tail(result)];
+  // A run whose tests failed measured nothing trustworthy, as the verify script judges it too.
+  const failedRun = result.exitCode === 0 ? [] : [`${command} failed; coverage only counts the tests that passed.`, ...tail(result)];
   const summary = `Changed-line coverage: core ${coveragePercent(coreTally)}, other ${coveragePercent(otherTally)}`;
-  return problems.length === 0
-    ? outcome("passed", summary, warnings)
-    : outcome("failed", summary, [...problems, ...uncovered, ...warnings]);
+  return problems.length === 0 && failedRun.length === 0
+    ? outcome("passed", summary)
+    : outcome("failed", summary, [...problems, ...uncovered, ...failedRun]);
 }
 
 async function endToEnd(reportPath: string, result: ProcessResult, command: string): Promise<CheckOutcome> {
@@ -256,10 +258,13 @@ async function mutation(
   }
 }
 
-/** A JUnit file, or every `.xml` file of a directory, as Maven's Surefire and Failsafe write them. */
+/**
+ * A JUnit file, or the `TEST-*.xml` files of a directory as Maven's Surefire and Failsafe write
+ * them; their `failsafe-summary.xml` is no JUnit report.
+ */
 async function readJunitFiles(path: string): Promise<string[]> {
   if (!(await stat(path)).isDirectory()) return [await readFile(path, "utf8")];
-  const names = (await readdir(path)).filter((name) => name.endsWith(".xml")).sort();
+  const names = (await readdir(path)).filter((name) => /^TEST-.*\.xml$/u.test(name)).sort();
   return await Promise.all(names.map((name) => readFile(join(path, name), "utf8")));
 }
 
@@ -280,11 +285,13 @@ function commandOf(request: { readonly params: CheckRequest["params"]; readonly 
   return command === undefined || command === "disabled" ? null : command;
 }
 
-/** The changed files that `pattern` (a regular expression over unit paths) calls sources. */
+/**
+ * The changed files that `pattern` (a regular expression over unit paths) calls sources, leaving
+ * out a file whose change only deleted lines: no line of it is left to cover or mutate.
+ */
 function changedSources(changed: ReadonlyMap<string, ChangedLines>, pattern: CheckRequest["params"][string] | undefined): ReadonlyMap<string, ChangedLines> {
-  if (typeof pattern !== "string") return changed;
-  const matcher = new RegExp(pattern, "u");
-  return new Map([...changed].filter(([file]) => matcher.test(file)));
+  const matcher = typeof pattern === "string" ? new RegExp(pattern, "u") : undefined;
+  return new Map([...changed].filter(([file, lines]) => (lines === "all" || lines.size > 0) && (matcher?.test(file) ?? true)));
 }
 
 function changedRanges(sources: ReadonlyMap<string, ChangedLines>): string {
@@ -320,7 +327,7 @@ function toolDirectories(root: string, from: string, dir: string): string[] {
 function toolPathScript(dir: string): string[] {
   return [
     'top=$(git rev-parse --show-toplevel 2>/dev/null || pwd)',
-    'here=$(pwd); tools=',
+    'here=$(pwd -P); tools=',
     "while :; do",
     `  tools="$tools:$here/"${shellQuote(dir)}`,
     '  { [ "$here" = "$top" ] || [ "$here" = / ]; } && break',

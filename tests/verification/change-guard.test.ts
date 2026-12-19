@@ -118,6 +118,21 @@ describe("change guard rules", () => {
       "}",
     ].join("\n");
     expect(testNames("tests/orders.rs", tests)).toEqual(["totals_include_tax", "refunds"]);
+    expect(testNames("tests/cases.rs", [
+      "#[rstest]",
+      "#[case(1)]",
+      "fn parses(#[case] n: u8) {}",
+      "#[test_case(2 ; \"two\")]",
+      "fn doubles(n: u8) {}",
+      "#[test]",
+      "#[should_panic(expected = \"index [0] out of range\")]",
+      "/// Panics on an empty cart.",
+      "unsafe fn empty_cart() {}",
+      "#[test]",
+      "fn strings() { let c = c\"{\"; let r = cr\"{\"; }",
+      "#[test]",
+      "fn after_strings() {}",
+    ].join("\n"))).toEqual(["parses", "doubles", "empty_cart", "strings", "after_strings"]);
     expect(testNames("src/orders.rs", tests)).toEqual([]);
     expect(testChanges([{ path: "tests/orders.rs", before: tests, after: tests.replace("#[tokio::test]", "// #[tokio::test]") }]).removed)
       .toEqual(["tests/orders.rs: test refunds removed"]);

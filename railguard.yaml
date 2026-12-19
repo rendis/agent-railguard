@@ -362,7 +362,7 @@ catalog:
     typescript-assurance:
       version: 0.1.0
       description: Hold changed TypeScript lines to coverage thresholds measured by the project's own test runner.
-      details: "Verify runs Vitest with V8 coverage (`vitest run --coverage.enabled …`, which needs @vitest/coverage-v8) and reads its LCOV report: changed source lines must be covered at core_min (100%) in core_paths and changed_min (80%) elsewhere. A changed source file the report leaves out fails, since its lines could not be measured; set coverage.include in the Vitest configuration so files no test loads are reported. Tests and declaration files are not sources. The command can be replaced by the project's own if it writes LCOV to {reports}/lcov.info, or set to disabled. Without --changed, .railguard/verify.sh runs the same command and the tool's own coverage thresholds decide."
+      details: "Verify runs Vitest with V8 coverage (`vitest run --coverage.enabled …`, which needs @vitest/coverage-v8) and reads its LCOV report: changed source lines must be covered at core_min (100%) in core_paths and changed_min (80%) elsewhere. A changed source file the report leaves out fails, since its lines could not be measured; set coverage.include in the Vitest configuration so files no test loads are reported. Tests, declaration files and tool configuration (`*.config.ts`) are not sources. The command can be replaced by the project's own if it writes LCOV to {reports}/lcov.info, or set to disabled. Without --changed, .railguard/verify.sh runs the same command and the tool's own coverage thresholds decide."
       applies:
         languages: [typescript]
       executables: [node]
@@ -385,7 +385,7 @@ catalog:
             tool_dir: node_modules/.bin
             format: lcov
             report: "{reports}/lcov.info"
-            sources: '^(?!(?:.*/)?(?:node_modules|dist|build|coverage)/).*(?<!\.test|\.spec|\.d)\.[cm]?[jt]sx?$'
+            sources: '^(?!(?:.*/)?(?:node_modules|dist|build|coverage|__tests__|__mocks__)/)(?!(?:.*/)?[^/]*\.config\.[cm]?[jt]s$).*(?<!\.test|\.spec|\.d)\.[cm]?[jt]sx?$'
             core_min: 100
             changed_min: 80
 
@@ -432,7 +432,7 @@ catalog:
             input: mutation_command
             tool_dir: node_modules/.bin
             report: reports/mutation/mutation.json
-            sources: '^(?!(?:.*/)?(?:node_modules|dist|build|coverage)/).*(?<!\.test|\.spec|\.d)\.[cm]?[jt]sx?$'
+            sources: '^(?!(?:.*/)?(?:node_modules|dist|build|coverage|__tests__|__mocks__)/)(?!(?:.*/)?[^/]*\.config\.[cm]?[jt]s$).*(?<!\.test|\.spec|\.d)\.[cm]?[jt]sx?$'
 
     typescript-css:
       version: 0.1.0
@@ -535,7 +535,7 @@ catalog:
             tool_dir: ".venv/bin"
             format: "cobertura"
             report: "{reports}/coverage.xml"
-            sources: "^(?!(?:.*/)?(?:\\.venv|venv|build|dist)/)(?!(?:.*/)?(?:tests?/|test_[^/]*\\.py$|[^/]*_test\\.py$|conftest\\.py$)).*\\.py$"
+            sources: "^(?!(?:.*/)?(?:\\.venv|venv|build|dist|docs)/)(?!(?:.*/)?(?:tests?/|test_[^/]*\\.py$|[^/]*_test\\.py$|conftest\\.py$|setup\\.py$|noxfile\\.py$)).*\\.py$"
             core_min: 100
             changed_min: 80
 
@@ -564,14 +564,14 @@ catalog:
     java-quality:
       version: 0.1.0
       description: "Run `railguard check --changed` while developing and `railguard verify --changed` before delivery for Java changes."
-      details: "Run the project's own build tool, judged by its exit status: Spotless checks the formatting (`mvn -q spotless:check`) and Maven compiles and runs the unit tests (`mvn -q test`), with the compiler checks the build configures (Error Prone with NullAway is the common choice). Gradle projects set the commands to `./gradlew spotlessCheck` and `./gradlew test`; a project with a wrapper can call `./mvnw`. A build tool that is not installed makes its check unavailable, never a pass. Each command can be replaced or set to disabled."
+      details: "Run the project's own build tool, judged by its exit status: Spotless checks the formatting (`mvn -q com.diffplug.spotless:spotless-maven-plugin:check`, which needs the plugin configured in the pom) and Maven compiles and runs the unit tests (`mvn -q test`), with the compiler checks the build configures (Error Prone with NullAway is the common choice). Gradle projects set the commands to `./gradlew spotlessCheck` and `./gradlew test`; a project with a wrapper can call `./mvnw`. A build tool that is not installed makes its check unavailable, never a pass. Each command can be replaced or set to disabled."
       applies:
         languages: [java]
       executables: [java]
       inputs:
         format_command:
           type: string-list
-          default: ["mvn -q spotless:check"]
+          default: ["mvn -q com.diffplug.spotless:spotless-maven-plugin:check"]
           max_items: 1
           item_pattern: "^[^\\n]+$"
         test_command:
@@ -594,14 +594,14 @@ catalog:
     java-assurance:
       version: 0.1.0
       description: "Hold changed Java lines to coverage thresholds measured by JaCoCo."
-      details: "Verify runs the tests with the JaCoCo agent (`mvn -q org.jacoco:jacoco-maven-plugin:prepare-agent test org.jacoco:jacoco-maven-plugin:report`) and reads target/site/jacoco/jacoco.xml: changed lines under src/main/java must be covered at core_min (100%) in core_paths and changed_min (80%) elsewhere; a changed source the report leaves out fails. Gradle projects run `./gradlew test jacocoTestReport` and point the report at build/reports/jacoco/test/jacocoTestReport.xml by overriding the command to copy it into {reports}. The command can be replaced or set to disabled."
+      details: "Verify runs the tests with the JaCoCo agent (`mvn -q org.jacoco:jacoco-maven-plugin:prepare-agent test org.jacoco:jacoco-maven-plugin:report`), after removing any report and execution data an earlier build left, and reads target/site/jacoco/jacoco.xml: changed lines under src/main/java must be covered at core_min (100%) in core_paths and changed_min (80%) elsewhere; a changed source the report leaves out fails. Gradle projects run `./gradlew test jacocoTestReport` and point the report at build/reports/jacoco/test/jacocoTestReport.xml by overriding the command to copy it into {reports}. The command can be replaced or set to disabled."
       applies:
         languages: [java]
       executables: [java]
       inputs:
         coverage_command:
           type: string-list
-          default: ["mvn -q org.jacoco:jacoco-maven-plugin:prepare-agent test org.jacoco:jacoco-maven-plugin:report && cp target/site/jacoco/jacoco.xml {reports}/jacoco.xml"]
+          default: ["rm -rf target/site/jacoco target/jacoco.exec && mvn -q org.jacoco:jacoco-maven-plugin:prepare-agent test org.jacoco:jacoco-maven-plugin:report && cp target/site/jacoco/jacoco.xml {reports}/jacoco.xml"]
           max_items: 1
           item_pattern: "^[^\\n]+$"
         core_paths:
@@ -710,7 +710,7 @@ catalog:
             requires: "cargo-llvm-cov"
             format: "lcov"
             report: "{reports}/lcov.info"
-            sources: "^(?!(?:.*/)?(?:target|tests|benches|examples)/).*\\.rs$"
+            sources: "^(?!(?:.*/)?(?:target|tests|benches|examples)/)(?!(?:.*/)?build\\.rs$).*\\.rs$"
             core_min: 100
             changed_min: 80
 
