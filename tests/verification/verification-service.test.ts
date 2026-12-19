@@ -17,6 +17,7 @@ import type {
   FullCheckRequest,
 } from "../../src/domain/verification/checks.js";
 import { planFullSteps, renderVerifyScript } from "../../src/domain/verification/verify-script.js";
+import { registeredLanguages } from "../helpers/languages.js";
 
 describe("VerificationService", () => {
   it("runs the stage's steps of the verify script in full mode", async () => {
@@ -351,7 +352,7 @@ async function serviceFor(
 async function loadCatalog(): Promise<CatalogSnapshot> {
   const result = await new FilesystemCatalog({
     catalogFile: resolve("railguard.yaml"),
-    supportedLanguages: [languageId("go"), languageId("typescript")],
+    supportedLanguages: registeredLanguages(),
   }).load();
   if (result.kind !== "ready") throw new Error(result.diagnostics[0]?.message);
   return result.catalog;

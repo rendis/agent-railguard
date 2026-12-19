@@ -2,7 +2,8 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { FilesystemCatalog } from "../../src/catalog/filesystem-catalog.js";
-import { componentRef, languageId } from "../../src/domain/shared/types.js";
+import { componentRef } from "../../src/domain/shared/types.js";
+import { registeredLanguages } from "../helpers/languages.js";
 
 describe("testing assurance contract", () => {
   it("carries a complete behavior inventory from design through TDD reconciliation", async () => {
@@ -82,12 +83,7 @@ describe("testing assurance contract", () => {
   it("installs the Go gap-analysis contract without selecting optional assurance profiles", async () => {
     const result = await new FilesystemCatalog({
       catalogFile: resolve("railguard.yaml"),
-      supportedLanguages: [
-        languageId("go"),
-        languageId("python"),
-        languageId("typescript"),
-        languageId("java"),
-      ],
+      supportedLanguages: registeredLanguages(),
     }).load();
     if (result.kind !== "ready") throw new Error("Expected the real catalog to be ready");
 

@@ -19,6 +19,7 @@ import {
   relativePosixPath,
 } from "../../src/domain/shared/types.js";
 import { createTempRepository } from "../helpers/temp-repository.js";
+import { registeredLanguages } from "../helpers/languages.js";
 
 const absentProbe: ExecutableProbe = {
   async probe() {
@@ -301,7 +302,7 @@ function intentText(intent: ReturnType<HarnessAdapter["project"]>["units"][numbe
 async function loadCatalog(): Promise<CatalogSnapshot> {
   const result = await new FilesystemCatalog({
     catalogFile: resolve("railguard.yaml"),
-    supportedLanguages: ["go", "python", "typescript", "java"].map(languageId),
+    supportedLanguages: registeredLanguages(),
   }).load();
   if (result.kind !== "ready") throw new Error("Expected catalog to be ready");
   return result.catalog;

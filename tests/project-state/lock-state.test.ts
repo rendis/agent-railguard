@@ -9,12 +9,12 @@ import {
   capabilityId,
   componentRef,
   harnessTargetId,
-  languageId,
   relativePosixPath,
   semVer,
   sha256,
 } from "../../src/domain/shared/types.js";
 import { LockStateModule } from "../../src/project-state/lock-state.js";
+import { registeredLanguages } from "../helpers/languages.js";
 
 describe("LockStateModule", () => {
   it("builds identical portable bytes from equivalent unordered projections", async () => {
@@ -311,7 +311,7 @@ describe("LockStateModule", () => {
 async function readyCatalog(): Promise<CatalogSnapshot> {
   const loaded = await new FilesystemCatalog({
     catalogFile: resolve("railguard.yaml"),
-    supportedLanguages: [languageId("go"), languageId("typescript")],
+    supportedLanguages: registeredLanguages(),
   }).load();
   if (loaded.kind !== "ready") throw new Error("Expected catalog to load");
   return loaded.catalog;

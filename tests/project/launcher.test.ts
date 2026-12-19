@@ -9,7 +9,8 @@ import { NodeRepositoryInventory } from "../../src/adapters/platform/repository-
 import { QualityProjector } from "../../src/adapters/project/quality/quality-projector.js";
 import { FilesystemCatalog } from "../../src/catalog/filesystem-catalog.js";
 import { DefaultResolver } from "../../src/domain/resolution/resolver.js";
-import { capabilityId, componentRef, harnessTargetId, languageId } from "../../src/domain/shared/types.js";
+import { capabilityId, componentRef, harnessTargetId } from "../../src/domain/shared/types.js";
+import { registeredLanguages } from "../helpers/languages.js";
 
 const execute = promisify(execFile);
 const asset = `railguard-${process.platform}-${process.arch}`;
@@ -24,7 +25,7 @@ function fakeEngine(version: string): string {
 beforeAll(async () => {
   const catalogResult = await new FilesystemCatalog({
     catalogFile: resolve("railguard.yaml"),
-    supportedLanguages: [languageId("go"), languageId("typescript")],
+    supportedLanguages: registeredLanguages(),
   }).load();
   if (catalogResult.kind !== "ready") throw new Error("Expected ready catalog");
   const resolution = new DefaultResolver().resolve({

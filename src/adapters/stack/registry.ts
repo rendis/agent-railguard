@@ -5,6 +5,7 @@ import { GoCheckProvider } from "./go/go-check-provider.js";
 import { GoStackAdapter } from "./go/go-stack-adapter.js";
 import { JavaStackAdapter } from "./java/java-stack-adapter.js";
 import { PythonStackAdapter } from "./python/python-stack-adapter.js";
+import { RustStackAdapter } from "./rust/rust-stack-adapter.js";
 import { TypeScriptStackAdapter } from "./typescript/typescript-stack-adapter.js";
 
 export function registeredStackAdapters(): readonly StackAdapter[] {
@@ -12,6 +13,7 @@ export function registeredStackAdapters(): readonly StackAdapter[] {
     new GoStackAdapter(),
     new JavaStackAdapter(),
     new PythonStackAdapter(),
+    new RustStackAdapter(),
     new TypeScriptStackAdapter(),
   ];
   adapters.sort((left, right) => compareUtf8(left.id, right.id));

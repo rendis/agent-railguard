@@ -15,6 +15,7 @@ import {
 } from "../../src/domain/shared/types.js";
 import { createTempRepository } from "../helpers/temp-repository.js";
 import { repositoryAssessment } from "../helpers/repository-assessment.js";
+import { registeredLanguages } from "../helpers/languages.js";
 
 describe("SharedSkillProjector", () => {
   it("materializes one shared skill tree for compatible targets", async () => {
@@ -162,7 +163,7 @@ function resolveSkill(catalog: CatalogSnapshot, targets: readonly string[]) {
 async function loadCatalog(): Promise<CatalogSnapshot> {
   const result = await new FilesystemCatalog({
     catalogFile: resolve("railguard.yaml"),
-    supportedLanguages: ["go", "python", "typescript", "java"].map(languageId),
+    supportedLanguages: registeredLanguages(),
   }).load();
   if (result.kind !== "ready") throw new Error("Expected catalog to be ready");
   return result.catalog;

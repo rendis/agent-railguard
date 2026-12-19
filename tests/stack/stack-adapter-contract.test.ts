@@ -29,6 +29,11 @@ const cases = [
     files: { "service/build.gradle": "plugins { id 'java' }\n" },
     manifest: "service/build.gradle",
   },
+  {
+    language: "rust",
+    files: { "service/Cargo.toml": "[package]\nname = \"service\"\nversion = \"0.1.0\"\n", "service/Cargo.lock": "version = 4\n" },
+    manifest: "service/Cargo.lock",
+  },
 ] as const;
 
 describe("Stack adapter contract", () => {

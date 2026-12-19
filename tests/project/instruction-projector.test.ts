@@ -14,6 +14,7 @@ import {
 } from "../../src/domain/shared/types.js";
 import { createTempRepository } from "../helpers/temp-repository.js";
 import { repositoryAssessment } from "../helpers/repository-assessment.js";
+import { registeredLanguages } from "../helpers/languages.js";
 
 describe("InstructionProjector", () => {
   it("renders each canonical instruction section once from the resolved catalog", async () => {
@@ -24,12 +25,7 @@ describe("InstructionProjector", () => {
     try {
       const catalogResult = await new FilesystemCatalog({
         catalogFile: resolve("railguard.yaml"),
-        supportedLanguages: [
-          languageId("go"),
-          languageId("python"),
-          languageId("typescript"),
-          languageId("java"),
-        ],
+        supportedLanguages: registeredLanguages(),
       }).load();
       if (catalogResult.kind !== "ready") {
         throw new Error("Expected the central catalog to be valid");
@@ -141,7 +137,7 @@ describe("InstructionProjector", () => {
     try {
       const catalogResult = await new FilesystemCatalog({
         catalogFile: resolve("railguard.yaml"),
-        supportedLanguages: ["go", "python", "typescript", "java"].map(languageId),
+        supportedLanguages: registeredLanguages(),
       }).load();
       if (catalogResult.kind !== "ready") throw new Error("Expected valid catalog");
       const targets = [harnessTargetId("codex"), harnessTargetId("claude-code")];

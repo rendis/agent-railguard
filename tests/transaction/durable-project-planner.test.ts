@@ -13,12 +13,12 @@ import {
   capabilityId,
   componentRef,
   harnessTargetId,
-  languageId,
 } from "../../src/domain/shared/types.js";
 import { DurableProjectPlanner } from "../../src/domain/transaction/project-planner.js";
 import { DesiredStateModule } from "../../src/project-state/desired-state.js";
 import { createTempRepository } from "../helpers/temp-repository.js";
 import { repositoryAssessment } from "../helpers/repository-assessment.js";
+import { registeredLanguages } from "../helpers/languages.js";
 
 const probe: ExecutableProbe = {
   async probe() {
@@ -249,7 +249,7 @@ describe("DurableProjectPlanner", () => {
 async function loadCatalog() {
   const result = await new FilesystemCatalog({
     catalogFile: resolve("railguard.yaml"),
-    supportedLanguages: [languageId("go"), languageId("typescript")],
+    supportedLanguages: registeredLanguages(),
   }).load();
   if (result.kind !== "ready") throw new Error("Expected ready catalog");
   return result.catalog;

@@ -10,13 +10,14 @@ import { ChangeCheckProvider } from "../../src/adapters/verification/change-chec
 import type { ScanResult } from "../../src/application/model.js";
 import { VerificationService } from "../../src/application/verification-service.js";
 import { FilesystemCatalog } from "../../src/catalog/filesystem-catalog.js";
-import { componentRef, languageId } from "../../src/domain/shared/types.js";
+import { componentRef } from "../../src/domain/shared/types.js";
 import type {
   PullRequestReader,
   PullRequestReview,
   PullRequestState,
 } from "../../src/domain/verification/acceptance.js";
 import { createTempRepository } from "../helpers/temp-repository.js";
+import { registeredLanguages } from "../helpers/languages.js";
 
 const execute = promisify(execFile);
 const runner = new NodeProcessRunner();
@@ -384,7 +385,7 @@ async function scenario(options: ScenarioOptions): Promise<{ service: Verificati
 async function loadCatalog() {
   const result = await new FilesystemCatalog({
     catalogFile: resolve("railguard.yaml"),
-    supportedLanguages: [languageId("go"), languageId("typescript")],
+    supportedLanguages: registeredLanguages(),
   }).load();
   if (result.kind !== "ready") throw new Error(result.diagnostics[0]?.message);
   return result.catalog;

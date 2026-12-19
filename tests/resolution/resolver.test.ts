@@ -11,6 +11,7 @@ import {
   projectUnitId,
   relativePosixPath,
 } from "../../src/domain/shared/types.js";
+import { registeredLanguages } from "../helpers/languages.js";
 
 const direct = componentRef("skill:develop-go-hexagonal-service");
 const codex = harnessTargetId("codex");
@@ -357,12 +358,7 @@ function pythonUnit() {
 async function loadCatalog(): Promise<CatalogSnapshot> {
   const result = await new FilesystemCatalog({
     catalogFile: resolve("railguard.yaml"),
-    supportedLanguages: [
-      languageId("go"),
-      languageId("python"),
-      languageId("typescript"),
-      languageId("java"),
-    ],
+    supportedLanguages: registeredLanguages(),
   }).load();
   if (result.kind !== "ready") {
     throw new Error("Expected the authoring catalog to be valid");

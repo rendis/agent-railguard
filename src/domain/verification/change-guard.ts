@@ -32,15 +32,15 @@ export function matchesAnyGlob(path: string, globs: readonly string[]): boolean 
 
 /** Markers that switch a check off for a line, a test or a file instead of fixing the cause. */
 const suppressionRules: readonly { readonly label: string; readonly pattern: RegExp }[] = [
-  { label: "lint suppression", pattern: /\/\/\s*nolint\b|eslint-disable|@ts-(?:ignore|nocheck|expect-error)\b|#\s*noqa\b|#\s*type:\s*ignore\b|#\s*pylint:\s*disable\b|@SuppressWarnings\(/u },
+  { label: "lint suppression", pattern: /\/\/\s*nolint\b|eslint-disable|@ts-(?:ignore|nocheck|expect-error)\b|#\s*noqa\b|#\s*type:\s*ignore\b|#\s*pylint:\s*disable\b|@SuppressWarnings\(|#!?\[(?:allow|expect)\(/u },
   { label: "security suppression", pattern: /#nosec\b|\bNOSONAR\b/u },
-  { label: "skipped test", pattern: /\bt\.Skip(?:f|Now)?\(|\b(?:it|describe|test)\.skip\(|\bx(?:it|describe)\(|@pytest\.mark\.skip|\bpytest\.skip\(|@Disabled\b|@Ignore\b/u },
+  { label: "skipped test", pattern: /\bt\.Skip(?:f|Now)?\(|\b(?:it|describe|test)\.skip\(|\bx(?:it|describe)\(|@pytest\.mark\.skip|\bpytest\.skip\(|@Disabled\b|@Ignore\b|#\[ignore\b/u },
   { label: "focused test", pattern: /\b(?:it|describe|test)\.only\(|\bf(?:it|describe)\(/u },
-  { label: "coverage exclusion", pattern: /istanbul ignore|\b[cv]8 ignore\b|pragma:\s*no cover|coverage:ignore/u },
+  { label: "coverage exclusion", pattern: /istanbul ignore|\b[cv]8 ignore\b|pragma:\s*no cover|coverage:ignore|#\[coverage\(off\)\]/u },
 ];
 
 const documentationFile = /\.(?:md|mdx|txt|rst|adoc)$/u;
-const testFile = /(?:_test\.go|\.(?:test|spec)\.[cm]?[jt]sx?|(?:^|\/)test_[^/]*\.py|_test\.py|(?:Test|Tests|IT)\.java|\.feature)$/u;
+const testFile = /(?:_test\.go|\.(?:test|spec)\.[cm]?[jt]sx?|(?:^|\/)test_[^/]*\.py|_test\.py|(?:Test|Tests|IT)\.java|(?:^|\/)tests\/.*\.rs|\.feature)$/u;
 
 export function isTestFile(path: string): boolean {
   return testFile.test(path);
@@ -52,6 +52,8 @@ const testDeclarations: readonly { readonly file: RegExp; readonly declaration: 
   { file: /\.(?:test|spec)\.[cm]?[jt]sx?$/u, declaration: /(?<![.\w$])(?:it|test)(?:\.(?:only|skip|todo|concurrent|sequential|failing|fails))*\s*\(\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|`((?:\\.|[^`\\])*)`)/gmu },
   { file: /(?:(?:^|\/)test_[^/]*|_test)\.py$/u, declaration: /^[ \t]*(?:async[ \t]+)?def[ \t]+(test\w*)[ \t]*\(/gmu },
   { file: /(?:Test|Tests|IT)\.java$/u, declaration: /@(?:Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate)\b(?:\([^)]*\))?(?:\s*@[\w.]+(?:\([^)]*\))?)*\s+[^(;{@]*?\b(\w+)\s*\(/gmu },
+  // Cargo's integration tests; a unit test inside a source file's `mod tests` is not read.
+  { file: /(?:^|\/)tests\/.*\.rs$/u, declaration: /#\[(?:\w+::)*test\b[^\]]*\](?:\s*#\[[^\]]*\])*\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)[^{;]*\{/gmu },
   { file: /\.feature$/u, declaration: /^[ \t]*(?:Scenario(?: Outline| Template)?|Example):[ \t]*(.*?)[ \t]*$/gmu },
 ];
 
@@ -83,7 +85,7 @@ function testDeclarationsIn(path: string, content: string): readonly Declaration
   return matches.map((match, index) => {
     const next = matches[index + 1]?.index ?? content.length;
     // Every declaration pattern but Python's and Gherkin's ends inside the test's opening bracket.
-    const extent = syntax === "c" ? statementEnd(code, match.index + match[0].length, 1, next)
+    const extent = syntax === "c" || syntax === "rust" ? statementEnd(code, match.index + match[0].length, 1, next)
       : syntax === "python" ? indentedEnd(code, match.index, next) : undefined;
     const end = Math.min(next, extent ?? next);
     return { name: match.slice(1).find((name) => name !== undefined) ?? "", start: match.index, end, body: content.slice(match.index, end) };
@@ -99,11 +101,15 @@ function inCode(code: string, content: string, match: RegExpExecArray | RegExpMa
   return code[index] === content[index];
 }
 
-type Syntax = "c" | "python";
+type Syntax = "c" | "rust" | "python";
 
-/** How a file writes comments, strings and blocks: C-like brackets, or Python indentation. */
+/**
+ * How a file writes comments, strings and blocks: C-like brackets, Rust's (brackets, with raw
+ * strings and lifetimes that are no quotes), or Python indentation.
+ */
 function syntaxOf(path: string): Syntax | undefined {
   if (/\.(?:go|[cm]?[jt]sx?|java)$/u.test(path)) return "c";
+  if (/\.rs$/u.test(path)) return "rust";
   if (/\.py$/u.test(path)) return "python";
   return undefined;
 }
@@ -115,7 +121,9 @@ function syntaxOf(path: string): Syntax | undefined {
  */
 function blankLiterals(content: string, syntax: Syntax): string {
   const blank = (text: string) => text.replace(/[^\n]/gu, " ");
-  const literal = syntax === "c"
+  const literal = syntax === "rust"
+    ? /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|(?<!\w)b?r(#*)"[\s\S]*?(?:"\1|$)|(?<!\w)b?"(?:\\[\s\S]|[^"\\])*(?:"|$)|(?<!\w)b?'(?:\\(?:u\{[0-9A-Fa-f]{1,6}\}|x[0-9A-Fa-f]{2}|.)|[^'\\\n])'/gu
+    : syntax === "c"
     ? /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|`(?:\\[\s\S]|[^\\`])*(?:`|$)|"(?:\\.|[^"\\\n])*(?:"|(?=\n)|$)|'(?:\\.|[^'\\\n])*(?:'|(?=\n)|$)/gu
     : /#[^\n]*|"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\.|[^"\\\n])*(?:"|(?=\n)|$)|'(?:\\.|[^'\\\n])*(?:'|(?=\n)|$)/gu;
   return content.replace(literal, (text) => {
@@ -191,6 +199,13 @@ const symbolDeclarations: readonly { readonly file: RegExp; readonly declaration
   },
   { file: /\.py$/u, declarations: [{ pattern: /^[ \t]*(?:async[ \t]+)?(?:def|class)[ \t]+(\w+)/gmu }] },
   {
+    file: /\.rs$/u,
+    declarations: [
+      { pattern: /^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?(?:(?:async|const|unsafe|extern(?:[ \t]+"[^"]*")?)[ \t]+)*(?:fn|struct|enum|trait|type|union|mod)[ \t]+(\w+)/gmu },
+      { pattern: /^[ \t]*(?:pub(?:\([^)]*\))?[ \t]+)?(?:const|static)[ \t]+(?:mut[ \t]+)?(\w+)[ \t]*:/gmu, value: true },
+    ],
+  },
+  {
     file: /\.java$/u,
     declarations: [
       { pattern: /\b(?:class|interface|enum|record)[ \t]+(\w+)/gmu },
@@ -240,7 +255,7 @@ function declarationsIn(path: string, content: string, rules: readonly Declarati
     // Names of one declaration share its start; the next declaration is the next start.
     while (following < starts.length && starts[following]!.start <= start) following += 1;
     const next = starts[following]?.start ?? content.length;
-    const extent = syntax === "c" ? statementEnd(code, start, 0, next) : syntax === "python" ? indentedEnd(code, start, next) : undefined;
+    const extent = syntax === "c" || syntax === "rust" ? statementEnd(code, start, 0, next) : syntax === "python" ? indentedEnd(code, start, next) : undefined;
     const end = Math.min(next, extent ?? next);
     return { name, start, end, body: content.slice(start, end), value };
   });
@@ -332,6 +347,13 @@ const helperDeclarations: readonly { readonly file: RegExp; readonly declaration
   {
     file: /(?:Test|Tests|IT)\.java$/u,
     declarations: [{ pattern: /^[ \t]*(?:(?:public|protected|private|static|final|synchronized)[ \t]+)+[\w<>[\],.? \t]+?[ \t](\w+)[ \t]*[(=;]/gmu }],
+  },
+  {
+    file: /(?:^|\/)tests\/.*\.rs$/u,
+    declarations: [
+      { pattern: /^(?:pub(?:\([^)]*\))?[ \t]+)?(?:async[ \t]+)?fn[ \t]+(\w+)/gmu },
+      { pattern: /^(?:pub(?:\([^)]*\))?[ \t]+)?(?:const|static)[ \t]+(?:mut[ \t]+)?(\w+)[ \t]*:/gmu },
+    ],
   },
 ];
 
