@@ -23,7 +23,7 @@ describe("content sources", () => {
     const realRoot = await realpath(root);
 
     const resolved = await source.resolve();
-    const loaded = await new SourcedCatalog({ source, supportedLanguages: [languageId("go")] }).load();
+    const loaded = await new SourcedCatalog({ source, supportedLanguages: [languageId("go"), languageId("typescript")] }).load();
 
     expect(resolved).toMatchObject({ kind: "local", root: realRoot, catalogFile: join(realRoot, "railguard.yaml") });
     expect(loaded.kind).toBe("ready");
@@ -37,14 +37,14 @@ describe("content sources", () => {
     const root = await temporaryRoot("railguard-invalid-local-");
     const absent = await new SourcedCatalog({
       source: new LocalContentSource({ root }),
-      supportedLanguages: [languageId("go")],
+      supportedLanguages: [languageId("go"), languageId("typescript")],
     }).load();
     expect(absent.kind).toBe("invalid");
 
     await mkdir(join(root, "railguard.yaml"));
     const directory = await new SourcedCatalog({
       source: new LocalContentSource({ root }),
-      supportedLanguages: [languageId("go")],
+      supportedLanguages: [languageId("go"), languageId("typescript")],
     }).load();
     expect(directory.kind).toBe("invalid");
   });
@@ -95,7 +95,7 @@ describe("content sources", () => {
     const second = await createDefaultContentSource(options).resolve();
     const catalog = await new SourcedCatalog({
       source: createDefaultContentSource(options),
-      supportedLanguages: [languageId("go")],
+      supportedLanguages: [languageId("go"), languageId("typescript")],
     }).load();
 
     expect(first).toMatchObject({ kind: "embedded", identity: `embedded:${content.digest}` });

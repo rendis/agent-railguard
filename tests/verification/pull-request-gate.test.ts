@@ -384,7 +384,7 @@ async function scenario(options: ScenarioOptions): Promise<{ service: Verificati
 async function loadCatalog() {
   const result = await new FilesystemCatalog({
     catalogFile: resolve("railguard.yaml"),
-    supportedLanguages: [languageId("go")],
+    supportedLanguages: [languageId("go"), languageId("typescript")],
   }).load();
   if (result.kind !== "ready") throw new Error(result.diagnostics[0]?.message);
   return result.catalog;

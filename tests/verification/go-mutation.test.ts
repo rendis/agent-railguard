@@ -444,6 +444,10 @@ async function switchModule(profile?: string) {
   return { judge };
 }
 
+// Each test builds the module, its coverage helper and Gremlins' mutants with a cold cache; with
+// the suite's files running in parallel on a CI runner this takes longer than the default limit.
+const slowGoTest = 120_000;
+
 const limitation = (position: string, type: string) =>
   `conflict/conflict.go:${position} ${type} NOT COVERED: engine limitation, a case header has no coverage block; its clause ran`;
 
@@ -463,7 +467,7 @@ describe.each([
         limitation("15:12", "CONDITIONALS_BOUNDARY"),
       ],
     });
-  });
+  }, slowGoTest);
 
   it("still fails when its clause's body never ran", async () => {
     const { judge } = await switchModule(profile);
@@ -473,5 +477,5 @@ describe.each([
       summary: "1 mutant(s) survived on changed lines; 1 on case headers left to the engine's limitation",
       details: ["conflict/conflict.go:11:11 CONDITIONALS_NEGATION NOT COVERED", limitation("13:12", "CONDITIONALS_NEGATION")],
     });
-  });
+  }, slowGoTest);
 });

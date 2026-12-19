@@ -85,6 +85,7 @@ describe("FilesystemCatalog", () => {
       "verification-profile:go-mutation",
       "verification-profile:go-quality",
       "verification-profile:secret-guard",
+      "verification-profile:typescript-quality",
     ]);
     expect(
       result.catalog.components

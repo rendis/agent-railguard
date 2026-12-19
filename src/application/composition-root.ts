@@ -29,6 +29,7 @@ import { InstructionProjector } from "../adapters/project/instructions/instructi
 import { SharedSkillProjector } from "../adapters/project/skills/shared-skill-projector.js";
 import { registeredCheckProviders, registeredStackAdapters } from "../adapters/stack/registry.js";
 import { ChangeCheckProvider } from "../adapters/verification/change-check-provider.js";
+import { CommandCheckProvider } from "../adapters/verification/command-check-provider.js";
 import { SecretCheckProvider } from "../adapters/verification/secret-check-provider.js";
 import { NodeVerifyScript } from "../adapters/verification/node-verify-script.js";
 import { UnverifiedChangeStore } from "../adapters/verification/unverified-change-store.js";
@@ -126,6 +127,7 @@ export async function createDefaultApplication(
   const changeSets = new NodeChangeSetReader(processRunner);
   const checkProviders = [
     ...registeredCheckProviders(unitProcessRunner),
+    new CommandCheckProvider(unitProcessRunner),
     new ChangeCheckProvider(processRunner, changeSets),
     new SecretCheckProvider(
       processRunner,

@@ -27,6 +27,13 @@ in catalog order. Each check looks only at what the change touched:
 | `go mod verify`, govulncheck | only if `go.mod` or `go.sum` change |
 | E2E | if the module changed; at least one end-to-end test must pass: only leaf tests count, since Go passes a parent whose subtests all skipped; when every test skips (a missing database or Docker, say) or TestMain skips the suite, the check is unavailable, and when none exists it fails |
 
+TypeScript (`verification-profile:typescript-quality`) runs the project's own tools, each judged
+by its exit status: Prettier, ESLint, `tsc --noEmit` and Vitest, which fails when no test runs.
+They run whole when the change touches the unit, and are found in `node_modules/.bin` of the
+unit or of a directory above it, so a workspace package uses the versions its lockfile pins. A
+tool that is not installed makes its check unable to run, never a pass, and each command can be
+replaced by the project's own or set to `disabled`.
+
 This way a repository with prior debt (broken tests, unformatted code, architecture
 violations) does not block someone working well on their own part.
 

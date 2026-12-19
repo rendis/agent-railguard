@@ -192,7 +192,7 @@ describe("NodeMutationEngine", () => {
 async function prepare(root: string, gitConfig: GitConfigPort, withGitEffect = false) {
   const catalogResult = await new FilesystemCatalog({
     catalogFile: resolve("railguard.yaml"),
-    supportedLanguages: [languageId("go")],
+    supportedLanguages: [languageId("go"), languageId("typescript")],
   }).load();
   if (catalogResult.kind !== "ready") throw new Error("Expected catalog");
   const catalog = catalogResult.catalog;

@@ -116,9 +116,13 @@ A `verification-profile` declares `checks`: each one has an `id`, a `kind` (impl
 by a stack provider, for example `go-test` or `go-coverage`), a `stage` (`check` or
 `verify`) and optional `params`. The profile does not write files: `railguard
 check|verify` reads the selection from `.railguard/project.yaml` and runs its checks.
-With `--changed`, each check judges only what changed since the base. Adding a stack
-consists of registering a `CheckProvider` with its `kinds` and declaring profiles that
-use them; hooks only invoke those commands. Installing a skill does not enable hooks
+With `--changed`, each check judges only what changed since the base. A tool that decides
+pass or fail by itself needs no code: the `command` kind runs the command held in the profile
+input named by `params.input`, from the unit's directory, with `params.tool_dir` (such as
+`node_modules/.bin`) searched from the unit up to the repository root; exit 0 passes, 127 (not
+installed) cannot run, anything else fails. A rule the tools do not decide, such as coverage of
+changed lines, is a `CheckProvider` with its `kinds`, and profiles declare checks that use them;
+hooks only invoke those commands. Installing a skill does not enable hooks
 and selecting hooks does not install skills. A gate does not declare which profile it
 runs: it runs the selected profiles, and the resolver blocks a selection with gates and
 no profile at all.

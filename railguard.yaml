@@ -305,6 +305,60 @@ catalog:
           kind: go-imports
           stage: check
 
+    typescript-quality:
+      version: 0.1.0
+      description: "Run `railguard check --changed` while developing and `railguard verify --changed` before delivery for TypeScript changes."
+      details: "Run the project's own formatter, linter, type checker and test runner, each judged by its exit status: Prettier (`prettier --check .`), ESLint (`eslint .`), the TypeScript compiler (`tsc --noEmit`) and Vitest (`vitest run`, which fails when no test runs). Tools are found in node_modules/.bin of the unit or of any directory above it up to the repository root, so a workspace package uses the versions its lockfile pins and CI runs the same tools without Railguard. A tool that is not installed makes its check unavailable, never a pass. Each command can be replaced by the project's own (`--set 'verification-profile:typescript-quality.test_command=[\"jest --ci\"]'`) or set to disabled. With --changed a check runs when the change touches the unit; without it every TypeScript unit is checked through .railguard/verify.sh."
+      applies:
+        languages: [typescript]
+      executables: [node]
+      inputs:
+        format_command:
+          type: string-list
+          default: ["prettier --check ."]
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+        lint_command:
+          type: string-list
+          default: ["eslint ."]
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+        typecheck_command:
+          type: string-list
+          default: ["tsc --noEmit"]
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+        test_command:
+          type: string-list
+          default: ["vitest run"]
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+      checks:
+        - id: format
+          kind: command
+          stage: check
+          params:
+            input: format_command
+            tool_dir: node_modules/.bin
+        - id: lint
+          kind: command
+          stage: check
+          params:
+            input: lint_command
+            tool_dir: node_modules/.bin
+        - id: types
+          kind: command
+          stage: check
+          params:
+            input: typecheck_command
+            tool_dir: node_modules/.bin
+        - id: test
+          kind: command
+          stage: check
+          params:
+            input: test_command
+            tool_dir: node_modules/.bin
+
     change-guard:
       version: 0.1.0
       description: Block changes that silence checks, delete tests or grow past a reviewable size; the agent justifies a removed test with a reason, and only a person accepts the rest, with a Railguard-Allow trailer or by approving the pull request.

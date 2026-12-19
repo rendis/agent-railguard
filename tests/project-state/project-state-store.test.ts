@@ -13,7 +13,7 @@ describe("NodeProjectStateStore", () => {
   it("loads generated desired state from the project-owned path", async () => {
     const loaded = await new FilesystemCatalog({
       catalogFile: resolve("railguard.yaml"),
-      supportedLanguages: [languageId("go")],
+      supportedLanguages: [languageId("go"), languageId("typescript")],
     }).load();
     if (loaded.kind !== "ready") throw new Error("Expected catalog to load");
     const built = new DesiredStateModule().evaluate(
@@ -43,7 +43,7 @@ describe("NodeProjectStateStore", () => {
   it("loads a generated portable lock in a new store instance", async () => {
     const loaded = await new FilesystemCatalog({
       catalogFile: resolve("railguard.yaml"),
-      supportedLanguages: [languageId("go")],
+      supportedLanguages: [languageId("go"), languageId("typescript")],
     }).load();
     if (loaded.kind !== "ready") throw new Error("Expected catalog to load");
     const desiredDigest = sha256("desired");
@@ -75,7 +75,7 @@ describe("NodeProjectStateStore", () => {
   it("reports an unsafe lock symlink without following it", async () => {
     const loaded = await new FilesystemCatalog({
       catalogFile: resolve("railguard.yaml"),
-      supportedLanguages: [languageId("go")],
+      supportedLanguages: [languageId("go"), languageId("typescript")],
     }).load();
     if (loaded.kind !== "ready") throw new Error("Expected catalog to load");
     const repository = await createTempRepository({});
