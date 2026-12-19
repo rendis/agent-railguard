@@ -11,8 +11,10 @@ import {
 } from "../domain/verification/acceptance.js";
 import {
   changedFilesInUnit,
+  changesForUnit,
   changesAt,
   deletedFilesInUnit,
+  inheritsChange,
   type ChangeSet,
   type ChangeSetReader,
   type CheckOutcome,
@@ -239,26 +241,31 @@ export class VerificationService {
             continue;
           }
           const slot = slots.push(undefined) - 1;
+          // A language profile judges a unit's own files; one without languages judges the repository.
+          const unitRoots = profile.applies?.languages === undefined ? [] : projectUnits.map((candidate) => candidate.root as string);
+          const scoped = (judged: ChangeSet) => changesForUnit(judged, unit, unitRoots);
+          const untouched = (judged: ChangeSet) => unitUnchanged(scoped(judged), unit) && !(unitRoots.length > 0 && inheritsChange(judged, unit));
           const checkRequest = (repositoryRoot: string, judged: ChangeSet): CheckRequest => ({
             repositoryRoot,
             unitRoot: unit,
             params: check.params,
             inputs,
-            changes: judged,
+            changes: scoped(judged),
+            ...(unitUnchanged(scoped(judged), unit) && unitRoots.length > 0 && inheritsChange(judged, unit) ? { inheritedChange: true } : {}),
             ...(request.paths === undefined ? {} : { paths: request.paths }),
             ...(request.commitMessage === undefined ? {} : { commitMessage: request.commitMessage }),
             ...(request.signal === undefined ? {} : { signal: request.signal }),
           });
           (check.params.exclusive === true ? exclusive : jobs).push(async () => {
             progress({ type: "started", profile: profile.ref, check: check.id, unit });
-            const outcome = unitUnchanged(changes, unit)
+            const outcome = untouched(changes)
               ? Object.freeze({ status: "skipped" as const, summary: "No change in this project unit", details: [] })
               : await this.#run(check.kind, checkRequest(scan.snapshot.realRoot, changes));
             const result = Object.freeze({ profile: profile.ref, check: check.id, kind: check.kind, unit, outcome });
             slots[slot] = result;
             reruns.set(result, async (root) => {
               const judged = await this.#dependencies.changeSets.read(root, request.base);
-              return unitUnchanged(judged, unit)
+              return untouched(judged)
                 ? { status: "passed", summary: "No change in this project unit", details: [], findings: [] }
                 : await this.#run(check.kind, checkRequest(root, judged));
             });

@@ -15,6 +15,8 @@ export interface ChangeSet {
   readonly baseRef: string | null;
   readonly files: ReadonlyMap<string, ChangedLines>;
   readonly deleted: readonly string[];
+  /** Files the change moved, by new path, with the path they had; their lines are the ones the move changed. */
+  readonly renamed?: ReadonlyMap<string, string>;
   /**
    * Only what is staged for the next commit: unstaged edits and untracked files are left out and
    * file content comes from the index.
@@ -50,6 +52,12 @@ export interface CheckRequest {
   readonly params: CheckParams;
   readonly inputs: Readonly<Record<string, readonly string[]>>;
   readonly changes: ChangeSet;
+  /**
+   * The change touched no file of the unit but a file the unit inherits: one that sits in a
+   * directory above it, such as a workspace's lockfile, root package.json or shared configuration.
+   * Checks that run the unit's tools whole run anyway.
+   */
+  readonly inheritedChange?: boolean;
   /**
    * The repository paths of an agent's latest edit, when the check judges only them instead of the
    * whole change; `changes` then holds only those paths.
@@ -147,6 +155,35 @@ export function changedFilesInUnit(
   return files;
 }
 
+/**
+ * The change as one unit sees it: the files of units nested inside it (a workspace member under
+ * its root, say) belong to those units, not to it.
+ */
+export function changesForUnit(changes: ChangeSet, unitRoot: string, unitRoots: readonly string[]): ChangeSet {
+  const nested = unitRoots.filter((root) => root !== unitRoot && (unitRoot === "." || root.startsWith(`${unitRoot}/`)));
+  if (nested.length === 0) return changes;
+  const own = (path: string) => !nested.some((root) => path.startsWith(`${root}/`));
+  return Object.freeze({
+    ...changes,
+    files: new Map([...changes.files].filter(([path]) => own(path))),
+    deleted: Object.freeze(changes.deleted.filter(own)),
+  });
+}
+
+/**
+ * Whether the change touched a file directly in a directory above the unit, which the unit's tools
+ * inherit: a lockfile, a root manifest or shared configuration. Documentation does not count.
+ */
+export function inheritsChange(changes: ChangeSet, unitRoot: string): boolean {
+  if (unitRoot === ".") return false;
+  const parts = unitRoot.split("/");
+  const above = new Set(parts.map((_, index) => parts.slice(0, index).join("/")));
+  return [...changes.files.keys(), ...changes.deleted].some((path) => {
+    const slash = path.lastIndexOf("/");
+    return above.has(slash < 0 ? "" : path.slice(0, slash)) && !/(?:\.(?:md|mdx|txt|rst|adoc)|(?:^|\/)(?:LICENSE[^/]*|\.gitignore|\.gitattributes))$/u.test(path);
+  });
+}
+
 export function deletedFilesInUnit(changes: ChangeSet, unitRoot: string): readonly string[] {
   const prefix = unitRoot === "." ? "" : `${unitRoot}/`;
   return changes.deleted.filter((path) => path.startsWith(prefix)).map((path) => path.slice(prefix.length));
@@ -213,6 +250,33 @@ export function parseUnifiedDiff(diff: string): {
     }
   }
   return { files, deleted: [...deleted] };
+}
+
+/**
+ * Changed lines of renamed files in `git diff -M --unified=0` output, by new path: a file that was
+ * only moved has none, so its old lines are not judged as new.
+ */
+export function parseRenamedLines(diff: string): ReadonlyMap<string, { readonly from: string; readonly lines: ReadonlySet<number> }> {
+  const renamed = new Map<string, { from: string; lines: Set<number> }>();
+  let current: Set<number> | null = null;
+  let from: string | null = null;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      current = null;
+      from = null;
+    } else if (line.startsWith("rename from ")) from = unquote(line.slice("rename from ".length));
+    else if (line.startsWith("rename to ") && from !== null) {
+      current = new Set<number>();
+      renamed.set(unquote(line.slice("rename to ".length)), { from, lines: current });
+    } else if (line.startsWith("@@ ") && current !== null) {
+      const match = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
+      if (match === null) continue;
+      const start = Number(match[1]);
+      const count = match[2] === undefined ? 1 : Number(match[2]);
+      for (let offset = 0; offset < count; offset += 1) current.add(start + offset);
+    }
+  }
+  return renamed;
 }
 
 /**

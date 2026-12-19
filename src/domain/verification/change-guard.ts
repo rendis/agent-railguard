@@ -32,9 +32,9 @@ export function matchesAnyGlob(path: string, globs: readonly string[]): boolean 
 
 /** Markers that switch a check off for a line, a test or a file instead of fixing the cause. */
 const suppressionRules: readonly { readonly label: string; readonly pattern: RegExp }[] = [
-  { label: "lint suppression", pattern: /\/\/\s*nolint\b|eslint-disable|@ts-(?:ignore|nocheck|expect-error)\b|#\s*noqa\b|#\s*type:\s*ignore\b|#\s*pylint:\s*disable\b|@SuppressWarnings\(|#!?\[(?:allow|expect)\(/u },
+  { label: "lint suppression", pattern: /\/\/\s*nolint\b|eslint-disable|@ts-(?:ignore|nocheck|expect-error)\b|#\s*noqa\b|#\s*type:\s*ignore\b|#\s*pylint:\s*disable\b|@SuppressWarnings\(|#!?\[(?:allow|expect)\(|#!?\[cfg_attr\([^\]]*\b(?:allow|expect)\(/u },
   { label: "security suppression", pattern: /#nosec\b|\bNOSONAR\b/u },
-  { label: "skipped test", pattern: /\bt\.Skip(?:f|Now)?\(|\b(?:it|describe|test)\.skip\(|\bx(?:it|describe)\(|@pytest\.mark\.skip|\bpytest\.skip\(|@Disabled\b|@Ignore\b|#\[ignore\b/u },
+  { label: "skipped test", pattern: /\bt\.Skip(?:f|Now)?\(|\b(?:it|describe|test)\.(?:skip|skipIf|runIf|todo|fails|failing)\b|\bx(?:it|describe|test)\(|@pytest\.mark\.(?:skip|skipif|xfail)\b|\bpytest\.(?:skip|xfail)\(|@unittest\.skip|\.skipTest\(|@Disabled\w*|@Ignore\b|#\[ignore\b|#\[cfg_attr\([^\]]*\bignore\b/u },
   { label: "focused test", pattern: /\b(?:it|describe|test)\.only\(|\bf(?:it|describe)\(/u },
   { label: "coverage exclusion", pattern: /istanbul ignore|\b[cv]8 ignore\b|pragma:\s*no cover|coverage:ignore|#\[coverage\(off\)\]/u },
 ];
@@ -49,7 +49,7 @@ export function isTestFile(path: string): boolean {
 /** How each kind of test file declares a single test; the first capture group is its name. */
 const testDeclarations: readonly { readonly file: RegExp; readonly declaration: RegExp }[] = [
   { file: /_test\.go$/u, declaration: /^func[ \t]+(?:\([^)]*\)[ \t]*)?((?:Test|Benchmark|Fuzz|Example)\w*)[ \t]*(?:\[[^\]]*\][ \t]*)?\(/gmu },
-  { file: /\.(?:test|spec)\.[cm]?[jt]sx?$/u, declaration: /(?<![.\w$])(?:it|test)(?:\.(?:only|skip|todo|concurrent|sequential|failing|fails))*\s*\(\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|`((?:\\.|[^`\\])*)`)/gmu },
+  { file: /\.(?:test|spec)\.[cm]?[jt]sx?$/u, declaration: /(?<![.\w$])(?:it|test)(?:\.(?:only|skip|concurrent|sequential|failing|fails))*\s*\(\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|`((?:\\.|[^`\\])*)`)/gmu },
   { file: /(?:(?:^|\/)test_[^/]*|_test)\.py$/u, declaration: /^[ \t]*(?:async[ \t]+)?def[ \t]+(test\w*)[ \t]*\(/gmu },
   { file: /(?:Test|Tests|IT)\.java$/u, declaration: /@(?:Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate)\b(?:\([^)]*\))?(?:\s*@[\w.]+(?:\([^)]*\))?)*\s+[^(;{@]*?\b(\w+)\s*\(/gmu },
   // Cargo's integration tests; a unit test inside a source file's `mod tests` is not read.

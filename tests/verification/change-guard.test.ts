@@ -61,6 +61,23 @@ describe("change guard rules", () => {
     expect(suppressionFindings("x.go", source, "all")).toHaveLength(2);
     expect(suppressionFindings("README.md", source, "all")).toEqual([]);
     expect(suppressionFindings("a.test.ts", "it.only('runs alone', () => {})", "all")[0]).toContain("focused test");
+    for (const [path, line] of [
+      ["a.test.ts", "it.todo('adds')"],
+      ["a.test.ts", "it.fails('adds', () => {})"],
+      ["a.test.ts", "it.skipIf(ci)('adds', () => {})"],
+      ["a.test.ts", "describe.skip.each([1])('adds %i', () => {})"],
+      ["a.test.ts", "xtest('adds', () => {})"],
+      ["test_a.py", "@pytest.mark.xfail"],
+      ["test_a.py", "@unittest.skip('later')"],
+      ["test_a.py", "        self.skipTest('later')"],
+      ["ATest.java", "@DisabledIfEnvironmentVariable(named = \"CI\", matches = \"true\")"],
+      ["tests/a.rs", "#[cfg_attr(ci, ignore)]"],
+      ["src/a.rs", "#[cfg_attr(test, allow(dead_code))]"],
+    ] as const) {
+      expect(suppressionFindings(path, line, "all"), line).toHaveLength(1);
+    }
+    // A placeholder declares no test, so a test turned into one reads as removed.
+    expect(testNames("a.test.ts", "it.todo('adds')\nit.skip('subtracts', () => {})")).toEqual(["subtracts"]);
   });
 
   it("names the tests each kind of test file declares", () => {

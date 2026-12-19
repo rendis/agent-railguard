@@ -108,6 +108,11 @@ describe("command checks against real tools", () => {
       .resolves.toMatchObject({ status: "skipped", summary: "Unit unchanged" });
   });
 
+  it("runs a unit whose inherited root file changed, such as the workspace lockfile", async () => {
+    await expect(provider.run("command", { ...request({ input: "test_command" }, { "package.json": "all" }), inheritedChange: true }))
+      .resolves.toMatchObject({ status: "passed" });
+  });
+
   it("runs the same command from the verify script, with the same verdicts", async () => {
     const unit = join(root, "packages/web");
     await symlink(installed, join(unit, "node_modules"), "junction");
@@ -153,6 +158,10 @@ describe("changed-line coverage and end-to-end evidence from real reports", () =
     const uncovered = await coverage({ "packages/web/src/sum.ts": new Set([2, 3]) }, { core_paths: ["src"] });
     expect(uncovered).toMatchObject({ status: "failed", summary: "Changed-line coverage: core 50.0% (1/2), other n/a" });
     expect(uncovered.details).toContain("src/sum.ts: uncovered lines 3");
+    await expect(coverage({ "packages/web/src/sum.ts": new Set([2, 3]) }, { core_paths: ["packages/web/src"] }))
+      .resolves.toMatchObject({ status: "failed", summary: "Changed-line coverage: core 50.0% (1/2), other n/a" });
+    await expect(coverage({ "packages/web/src/sum.ts": new Set([5]) }, { core_paths: ["src/domain"] }))
+      .resolves.toMatchObject({ status: "failed", summary: "core_paths names no path in the unit: src/domain" });
   });
 
   it("fails a changed source that the report leaves out, and skips a change without sources", async () => {
@@ -245,6 +254,18 @@ describe("mutation of changed lines", () => {
     await expect(mutation({ "packages/web/src/sum.test.ts": "all" }))
       .resolves.toMatchObject({ status: "skipped", summary: "No changed source file" });
     expect(provider.full("command-mutation", { params: { input: "mutation_command" }, inputs })).toMatchObject({ kind: "skipped" });
+  });
+
+  it("escapes glob characters in changed paths and refuses a path the file list cannot hold", async () => {
+    const inputs = { mutation_command: ["printf '%s' {changed_ranges} > ranges.txt && mkdir -p reports/mutation && printf '{\"schemaVersion\":\"2\",\"files\":{}}' > reports/mutation/mutation.json"] };
+    const mutation = (changed: Readonly<Record<string, ChangedLines>>) => provider.run("command-mutation", {
+      ...request({ input: "mutation_command", report: "reports/mutation/mutation.json", sources }, changed),
+      inputs,
+    });
+
+    await expect(mutation({ "packages/web/src/[id]/page.ts": new Set([1, 2]) })).resolves.toMatchObject({ status: "passed" });
+    expect(await readFile(join(root, "packages/web/ranges.txt"), "utf8")).toBe("src/[[]id[]]/page.ts:1-2");
+    await expect(mutation({ "packages/web/src/a,b.ts": new Set([1]) })).resolves.toMatchObject({ status: "unavailable" });
   });
 });
 

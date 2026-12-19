@@ -378,6 +378,10 @@ describe.skipIf(!hasGo)("end-to-end suites against a real module", () => {
       // A skipped test whose log looks like a pass.
       "f/f.go": "package f\n",
       "f/f_test.go": "//go:build e2e\n\npackage f\n\nimport \"testing\"\n\nfunc TestLogs(t *testing.T) {\n\tt.Log(\"--- PASS: TestNothing\")\n\tt.Skip(\"no database\")\n}\n",
+      // An untagged unit test beside a suite that skipped is not an end-to-end pass.
+      "g/g.go": "package g\n",
+      "g/helper_test.go": "package g\n\nimport \"testing\"\n\nfunc TestHelper(t *testing.T) {}\n",
+      "g/flow_test.go": "//go:build e2e\n\npackage g\n\nimport \"testing\"\n\nfunc TestFlow(t *testing.T) { t.Skip(\"no database\") }\n",
     });
     cleanup = created.cleanup;
     root = await realpath(created.root);
@@ -401,6 +405,7 @@ describe.skipIf(!hasGo)("end-to-end suites against a real module", () => {
     });
     expect(await provider.run("go-e2e", request({ packages: ["./e"] }))).toMatchObject({ status: "unavailable", summary: "No end-to-end test ran in ./e" });
     expect(await provider.run("go-e2e", request({ packages: ["./f"] }))).toMatchObject({ status: "unavailable" });
+    expect(await provider.run("go-e2e", request({ packages: ["./g"] }))).toMatchObject({ status: "unavailable", summary: "Every end-to-end test in ./g was skipped" });
   }, 120_000);
 
   it("judges the same way in the verify script", async () => {
@@ -409,6 +414,7 @@ describe.skipIf(!hasGo)("end-to-end suites against a real module", () => {
     expect(await run(["./a", "./b"])).toMatchObject({ code: 0 });
     expect(await run(["./b"])).toMatchObject({ code: 4, output: expect.stringContaining("every test was skipped") });
     expect(await run(["./c"])).toMatchObject({ code: 1, output: expect.stringContaining("no end-to-end test ran") });
+    expect(await run(["./g"])).toMatchObject({ code: 4, output: expect.stringContaining("every test was skipped") });
     for (const packages of [["./d"], ["./e"], ["./f"]]) {
       expect(await run(packages)).toMatchObject({ code: 4, output: expect.stringContaining("no end-to-end test passed") });
     }
