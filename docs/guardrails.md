@@ -58,6 +58,12 @@ without one. Plugins stay the build's own: Spotless, JaCoCo's XML report, Gradle
 `integrationTest` suite and PIT run only where the build declares them, and a build that lacks one
 says so in the check's output; Railguard never edits the build.
 
+A change to one module of a workspace is tested with the modules that depend on it, by the build
+tool's own graph: Cargo tests the crate and the crates `cargo tree -i` lists for it, a Maven module
+runs from its reactor's root with `-pl <module> -am -amd` (which also resolves its sibling
+modules), and Gradle runs the `test` of the projects its `buildDependents` plan names. The verify
+script runs every unit, so there each module tests itself.
+
 Mutation of changed lines also runs for Rust and Java:
 
 | Profile | What it judges with `--changed` |

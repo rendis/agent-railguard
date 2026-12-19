@@ -132,7 +132,10 @@ and in the command, is a fresh directory for reports. The command can also name 
 holding them as a unified diff (its paths from the directory `params.diff_root` prints, such as
 a Cargo workspace's root, else from the unit), and `{changed_classes}` names the classes of changed JVM sources
 under `params.source_root` as `com.acme.Order*` globs. `{nearest:WRAPPER|TOOL}` runs a build's
-wrapper (`gradlew`, `mvnw`) found from the unit up to the repository root, else the installed tool. With `--changed` checks run concurrently; `params.exclusive: true` runs a
+wrapper (`gradlew`, `mvnw`) found from the unit up to the repository root, else the installed tool. A command
+runs with `RAILGUARD_CHANGED=1` when it judges a change, where only the touched units run, so it can take
+in the modules that depend on its own (`${RAILGUARD_CHANGED:+-amd}` for Maven); the verify script, which
+runs every unit, leaves it unset. With `--changed` checks run concurrently; `params.exclusive: true` runs a
 check afterwards, alone, for tools that share a build directory without a lock (Maven's `target/`)
 or whose timing other load would skew (mutation timeouts). A rule the tools do not decide, such as coverage of
 changed lines, is a `CheckProvider` with its `kinds`, and profiles declare checks that use them;

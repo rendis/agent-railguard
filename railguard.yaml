@@ -569,7 +569,7 @@ catalog:
     java-quality:
       version: 0.1.0
       description: "Run `railguard check --changed` while developing and `railguard verify --changed` before delivery for Java changes."
-      details: "Run the project's own build tool, judged by its exit status: Maven when the unit has a pom.xml, else Gradle. Each runs through the build's wrapper (`mvnw`, `gradlew`), found from the unit up to the repository root as Maven and Gradle recommend, or the installed `mvn` or `gradle` without one. Spotless checks the formatting (`mvn -q com.diffplug.spotless:spotless-maven-plugin:check` or `spotlessCheck`, which need the plugin configured in the build) and the build compiles and runs the unit tests (`mvn -q test` or `test`), with the compiler checks the build configures (Error Prone with NullAway is the common choice). A build tool that is not installed makes its check unavailable, never a pass. Each command can be replaced or set to disabled."
+      details: "Run the project's own build tool, judged by its exit status: Maven when the unit has a pom.xml, else Gradle. Each runs through the build's wrapper (`mvnw`, `gradlew`), found from the unit up to the repository root as Maven and Gradle recommend, or the installed `mvn` or `gradle` without one. Spotless checks the formatting (`mvn -q com.diffplug.spotless:spotless-maven-plugin:check` or `spotlessCheck`, which need the plugin configured in the build) and the build compiles and runs the unit tests of the module and, when judging a change, of the modules that depend on it (the verify script runs every unit, so each tests itself): a Maven module runs from its reactor's root (`mvn -q -pl <module> -am -amd test`, the outermost pom.xml above it), which also resolves its sibling modules, and Gradle runs the `test` of the projects its own `buildDependents` plan names; the coverage, end-to-end and mutation commands run a Maven module the same way with `-am`. The tests run with the compiler checks the build configures (Error Prone with NullAway is the common choice). A build tool that is not installed makes its check unavailable, never a pass. Each command can be replaced or set to disabled."
       applies:
         languages: [java]
       executables: [java]
@@ -581,7 +581,17 @@ catalog:
           item_pattern: "^[^\\n]+$"
         test_command:
           type: string-list
-          default: ["if [ -f pom.xml ]; then {nearest:mvnw|mvn} -q test; else {nearest:gradlew|gradle} -q test; fi"]
+          default:
+            - >-
+              if [ -f pom.xml ]; then
+              top=$(pwd -P); here=$top; root=$(git rev-parse --show-toplevel 2>/dev/null);
+              while [ "$top" != "$root" ] && [ -f "$top/../pom.xml" ]; do top=$(dirname "$top"); done;
+              mod=${here#"$top"}; mod=${mod#/};
+              {nearest:mvnw|mvn} -q -f "$top/pom.xml" ${mod:+-pl "$mod" -am ${RAILGUARD_CHANGED:+-amd}} test;
+              else
+              tasks=${RAILGUARD_CHANGED:+$({nearest:gradlew|gradle} -q buildDependents --dry-run 2>/dev/null | sed -n 's/^\(.*\):buildDependents SKIPPED$/\1:test/p' | tr '\n' ' ')};
+              {nearest:gradlew|gradle} -q ${tasks:-test};
+              fi
           max_items: 1
           item_pattern: "^[^\\n]+$"
       checks:
@@ -608,7 +618,19 @@ catalog:
       inputs:
         coverage_command:
           type: string-list
-          default: ["if [ -f pom.xml ]; then rm -rf target/site/jacoco target/jacoco.exec && {nearest:mvnw|mvn} -q org.jacoco:jacoco-maven-plugin:prepare-agent test org.jacoco:jacoco-maven-plugin:report && cp target/site/jacoco/jacoco.xml {reports}/jacoco.xml; else rm -rf build/reports/jacoco/test && {nearest:gradlew|gradle} -q test jacocoTestReport && cp build/reports/jacoco/test/jacocoTestReport.xml {reports}/jacoco.xml; fi"]
+          default:
+            - >-
+              if [ -f pom.xml ]; then
+              top=$(pwd -P); here=$top; root=$(git rev-parse --show-toplevel 2>/dev/null);
+              while [ "$top" != "$root" ] && [ -f "$top/../pom.xml" ]; do top=$(dirname "$top"); done;
+              mod=${here#"$top"}; mod=${mod#/};
+              rm -rf target/site/jacoco target/jacoco.exec &&
+              {nearest:mvnw|mvn} -q -f "$top/pom.xml" ${mod:+-pl "$mod" -am} org.jacoco:jacoco-maven-plugin:prepare-agent test org.jacoco:jacoco-maven-plugin:report &&
+              cp target/site/jacoco/jacoco.xml {reports}/jacoco.xml;
+              else
+              rm -rf build/reports/jacoco/test && {nearest:gradlew|gradle} -q test jacocoTestReport &&
+              cp build/reports/jacoco/test/jacocoTestReport.xml {reports}/jacoco.xml;
+              fi
           max_items: 1
           item_pattern: "^[^\\n]+$"
         core_paths:
@@ -639,7 +661,18 @@ catalog:
       inputs:
         e2e_command:
           type: string-list
-          default: ["if [ -f pom.xml ]; then rm -rf target/failsafe-reports && {nearest:mvnw|mvn} -q verify && cp -R target/failsafe-reports {reports}/junit; else rm -rf build/test-results/integrationTest && {nearest:gradlew|gradle} -q integrationTest && cp -R build/test-results/integrationTest {reports}/junit; fi"]
+          default:
+            - >-
+              if [ -f pom.xml ]; then
+              top=$(pwd -P); here=$top; root=$(git rev-parse --show-toplevel 2>/dev/null);
+              while [ "$top" != "$root" ] && [ -f "$top/../pom.xml" ]; do top=$(dirname "$top"); done;
+              mod=${here#"$top"}; mod=${mod#/};
+              rm -rf target/failsafe-reports && {nearest:mvnw|mvn} -q -f "$top/pom.xml" ${mod:+-pl "$mod" -am} verify &&
+              cp -R target/failsafe-reports {reports}/junit;
+              else
+              rm -rf build/test-results/integrationTest && {nearest:gradlew|gradle} -q integrationTest &&
+              cp -R build/test-results/integrationTest {reports}/junit;
+              fi
           max_items: 1
           item_pattern: "^[^\\n]+$"
       checks:
@@ -661,7 +694,22 @@ catalog:
       inputs:
         mutation_command:
           type: string-list
-          default: ["if [ -f pom.xml ]; then {nearest:mvnw|mvn} -q test-compile org.pitest:pitest-maven:mutationCoverage -DtargetClasses={changed_classes} -DfailWhenNoMutations=false -DoutputFormats=XML -DtimestampedReports=false -DreportsDirectory={reports} > {reports}/pit.log 2>&1; status=$?; cat {reports}/pit.log; if [ \"$status\" -eq 0 ] && [ ! -f {reports}/mutations.xml ] && grep -q 'No mutations found' {reports}/pit.log; then echo '<mutations/>' > {reports}/mutations.xml; fi; [ \"$status\" -eq 0 ]; else rm -rf build/reports/pitest && {nearest:gradlew|gradle} -q pitest && cp build/reports/pitest/mutations.xml {reports}/mutations.xml; fi"]
+          default:
+            - >-
+              if [ -f pom.xml ]; then
+              top=$(pwd -P); here=$top; root=$(git rev-parse --show-toplevel 2>/dev/null);
+              while [ "$top" != "$root" ] && [ -f "$top/../pom.xml" ]; do top=$(dirname "$top"); done;
+              mod=${here#"$top"}; mod=${mod#/};
+              {nearest:mvnw|mvn} -q -f "$top/pom.xml" ${mod:+-pl "$mod" -am} test-compile org.pitest:pitest-maven:mutationCoverage
+              -DtargetClasses={changed_classes} -DfailWhenNoMutations=false -DoutputFormats=XML
+              -DtimestampedReports=false -DreportsDirectory={reports} > {reports}/pit.log 2>&1;
+              status=$?; cat {reports}/pit.log;
+              if [ "$status" -eq 0 ] && [ ! -f {reports}/mutations.xml ] && grep -q 'No mutations found' {reports}/pit.log;
+              then echo '<mutations/>' > {reports}/mutations.xml; fi;
+              [ "$status" -eq 0 ];
+              else
+              rm -rf build/reports/pitest && {nearest:gradlew|gradle} -q pitest && cp build/reports/pitest/mutations.xml {reports}/mutations.xml;
+              fi
           max_items: 1
           item_pattern: "^[^\\n]+$"
       checks:
@@ -680,7 +728,7 @@ catalog:
     rust-quality:
       version: 0.1.0
       description: "Run `railguard check --changed` while developing and `railguard verify --changed` before delivery for Rust changes."
-      details: "Run Cargo's own tools, each judged by its exit status: rustfmt (`cargo fmt --check`), Clippy with warnings as errors (`cargo clippy --all-targets -- -D warnings`) and the tests (`cargo test`; projects with cargo-nextest set `cargo nextest run`, which fails when no test runs). The toolchain the project pins in rust-toolchain.toml runs here and in CI. Each command can be replaced or set to disabled."
+      details: "Run Cargo's own tools, each judged by its exit status: rustfmt (`cargo fmt --check`), Clippy with warnings as errors (`cargo clippy --all-targets -- -D warnings`) and the tests of the crate and, when judging a change, of the workspace crates that depend on it, as `cargo tree -i` lists them (`cargo test -p …`; projects with cargo-nextest set `cargo nextest run`, which fails when no test runs). The toolchain the project pins in rust-toolchain.toml runs here and in CI. Each command can be replaced or set to disabled."
       applies:
         languages: [rust]
       executables: [cargo]
@@ -697,7 +745,9 @@ catalog:
           item_pattern: "^[^\\n]+$"
         test_command:
           type: string-list
-          default: ["cargo test"]
+          default:
+            - >-
+              cargo test ${RAILGUARD_CHANGED:+$(pkg=$(cargo pkgid 2>/dev/null) && cargo tree --workspace -i "$pkg" --prefix none -e normal,build,dev 2>/dev/null | awk '{print "-p", $1}' | sort -u)}
           max_items: 1
           item_pattern: "^[^\\n]+$"
       checks:
@@ -752,14 +802,18 @@ catalog:
     rust-mutation:
       version: 0.1.0
       description: Require every mutant on changed Rust lines to be killed.
-      details: "Verify runs cargo-mutants on the changed lines of changed sources only (`cargo mutants --in-diff {changed_diff} --test-workspace=true --output {reports} --no-shuffle`): {changed_diff} holds those lines as a diff with paths from the Cargo workspace's root, where cargo-mutants reads them, and cargo-mutants mutates a copy of the tree, so the project's files stay untouched. A missed mutant, a timeout or failing baseline tests fail the check, by cargo-mutants' exit status. Integration tests, benches, examples, build.rs and target/ are not sources; a change that only touches tests mutates nothing. Projects with cargo-nextest add `--test-tool=nextest`, which does not run doctests. The command can be replaced by the project's own or set to disabled. Mutation judges a change, so .railguard/verify.sh leaves it out."
+      details: "Verify runs cargo-mutants on the changed lines of changed sources only (`cargo mutants --in-diff {changed_diff} --test-package <the crate and its dependents>`, after their tests pass unmutated, as cargo-mutants' own baseline runs only the mutated crate's): {changed_diff} holds those lines as a diff with paths from the Cargo workspace's root, where cargo-mutants reads them, and cargo-mutants mutates a copy of the tree, so the project's files stay untouched. A missed mutant, a timeout or failing baseline tests fail the check, by cargo-mutants' exit status. Integration tests, benches, examples, build.rs and target/ are not sources; a change that only touches tests mutates nothing. Projects with cargo-nextest add `--test-tool=nextest`, which does not run doctests. The command can be replaced by the project's own or set to disabled. Mutation judges a change, so .railguard/verify.sh leaves it out."
       applies:
         languages: [rust]
       executables: [cargo]
       inputs:
         mutation_command:
           type: string-list
-          default: ["cargo mutants --in-diff {changed_diff} --test-workspace=true --output {reports} --no-shuffle"]
+          default:
+            - >-
+              pkgs=$(pkg=$(cargo pkgid 2>/dev/null) && cargo tree --workspace -i "$pkg" --prefix none -e normal,build,dev 2>/dev/null | awk '{print $1}' | sort -u | paste -sd, -);
+              cargo test -q $(printf '%s' "$pkgs" | sed 's/[^,][^,]*/-p &/g; s/,/ /g') &&
+              cargo mutants --in-diff {changed_diff} ${pkgs:+--test-package "$pkgs"} --output {reports} --no-shuffle
           max_items: 1
           item_pattern: "^[^\\n]+$"
       checks:

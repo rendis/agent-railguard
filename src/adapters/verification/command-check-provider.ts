@@ -186,13 +186,18 @@ export class CommandCheckProvider implements CheckProvider {
 
   async #execute(request: CheckRequest, cwd: string, command: string): Promise<ProcessResult> {
     const toolDir = request.params.tool_dir;
-    const env = typeof toolDir === "string"
-      ? { PATH: [...toolDirectories(request.repositoryRoot, cwd, toolDir), process.env.PATH ?? ""].join(delimiter) }
-      : undefined;
+    // RAILGUARD_CHANGED tells a command it judges a change, where only the touched units run: it
+    // then takes in the modules that depend on its own. The verify script runs every unit.
+    const env = {
+      RAILGUARD_CHANGED: "1",
+      ...(typeof toolDir === "string"
+        ? { PATH: [...toolDirectories(request.repositoryRoot, cwd, toolDir), process.env.PATH ?? ""].join(delimiter) }
+        : {}),
+    };
     return await this.#process.run(posixShell(), ["-c", command], {
       cwd,
       timeoutMs: 30 * minute,
-      ...(env === undefined ? {} : { env }),
+      env,
       ...(request.signal === undefined ? {} : { signal: request.signal }),
     });
   }

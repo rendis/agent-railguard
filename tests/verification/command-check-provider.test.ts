@@ -288,6 +288,18 @@ describe("mutation of changed lines", () => {
     expect(await readFile(join(root, "packages/web/change.diff"), "utf8")).toMatch(/^@@ -0,0 \+1,3 @@$/mu);
   });
 
+  it("tells a command that it judges a change, and leaves the verify script without it", async () => {
+    const set = { test_command: ['[ "${RAILGUARD_CHANGED:-}" = 1 ]'] };
+    const unset = { test_command: ['[ -z "${RAILGUARD_CHANGED:-}" ]'] };
+    const changed = (inputs: typeof set) => provider.run("command", { ...request({ input: "test_command" }, { "packages/web/src/sum.ts": "all" }), inputs });
+    const script = (inputs: typeof set) => runFullCheck(join(root, "packages/web"), provider, "command", { params: { input: "test_command" }, inputs });
+
+    await expect(changed(set)).resolves.toMatchObject({ status: "passed" });
+    await expect(changed(unset)).resolves.toMatchObject({ status: "failed" });
+    expect(await script(unset)).toMatchObject({ code: 0 });
+    expect(await script(set)).toMatchObject({ code: 1 });
+  });
+
   it("writes the diff's paths from the directory where the tool reads them, such as a Cargo workspace's root", async () => {
     const mutation = (diffRoot: string) => provider.run("command-mutation", {
       ...request({ input: "mutation_command", sources, diff_root: diffRoot }, { "packages/web/src/sum.ts": new Set([2]) }),
