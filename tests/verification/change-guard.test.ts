@@ -161,13 +161,35 @@ describe("change guard rules", () => {
       "#[test]",
       "fn after_strings() {}",
     ].join("\n"))).toEqual(["parses", "doubles", "empty_cart", "strings", "after_strings"]);
-    expect(testNames("src/orders.rs", tests)).toEqual([]);
+    expect(testNames("src/orders.rs", tests)).toEqual(["totals_include_tax", "refunds"]);
     expect(testChanges([{ path: "tests/orders.rs", before: tests, after: tests.replace("#[tokio::test]", "// #[tokio::test]") }]).removed)
       .toEqual(["tests/orders.rs: test refunds removed"]);
     expect(declaredSymbols("src/orders.rs", "pub struct Order;\npub(crate) async fn total<'a>(o: &'a Order) {}\nconst LIMIT: u32 = 3;\n// fn gone() {}\nimpl Order {\n    pub fn refund(&self) {}\n}\n"))
       .toEqual(["Order", "total", "LIMIT", "refund"]);
     expect(suppressionFindings("src/orders.rs", "#[allow(dead_code)]\nfn a() {}\n#[ignore]\n#[coverage(off)]\n", "all").join("\n"))
       .toMatch(/lint suppression[\s\S]*skipped test[\s\S]*coverage exclusion/u);
+  });
+
+  it("reads the unit tests a Rust source declares beside its code", () => {
+    const source = [
+      "pub fn total(n: u32) -> u32 { n * 2 }",
+      "",
+      "#[cfg(test)]",
+      "mod tests {",
+      "    use super::*;",
+      "",
+      "    #[test]",
+      "    fn doubles() { assert_eq!(total(2), 4); }",
+      "",
+      "    #[test]",
+      "    fn zero() { assert_eq!(total(0), 0); }",
+      "}",
+    ].join("\n");
+    const kept = source.replace("    #[test]\n    fn zero() { assert_eq!(total(0), 0); }\n", "");
+    expect(testNames("src/lib.rs", source)).toEqual(["doubles", "zero"]);
+    expect(declaredSymbols("src/lib.rs", source)).toEqual(["total"]);
+    expect(testChanges([{ path: "src/lib.rs", before: source, after: kept }], new Set(["zero"])).removed)
+      .toEqual(["src/lib.rs: test zero removed"]);
   });
 
   it("reports tests the change removes but not tests it moves between changed files", () => {

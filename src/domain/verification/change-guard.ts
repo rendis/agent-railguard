@@ -47,14 +47,22 @@ export function isTestFile(path: string): boolean {
   return testFile.test(path);
 }
 
+/**
+ * Whether a file can declare tests: a test file, or a Rust source, whose unit tests live beside the
+ * code (by convention in a `#[cfg(test)] mod tests`, though `#[test]` may mark a function anywhere).
+ */
+export function declaresTests(path: string): boolean {
+  return testFile.test(path) || /\.rs$/u.test(path);
+}
+
 /** How each kind of test file declares a single test; the first capture group is its name. */
 const testDeclarations: readonly { readonly file: RegExp; readonly declaration: RegExp }[] = [
   { file: /_test\.go$/u, declaration: /^func[ \t]+(?:\([^)]*\)[ \t]*)?((?:Test|Benchmark|Fuzz|Example)\w*)[ \t]*(?:\[[^\]]*\][ \t]*)?\(/gmu },
   { file: /\.(?:test|spec)\.[cm]?[jt]sx?$/u, declaration: /(?<![.\w$])(?:it|test)(?:\.(?:only|skip|concurrent|sequential|failing|fails))*\s*\(\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|`((?:\\.|[^`\\])*)`)/gmu },
   { file: /(?:(?:^|\/)test_[^/]*|_test)\.py$/u, declaration: /^[ \t]*(?:async[ \t]+)?def[ \t]+(test\w*)[ \t]*\(/gmu },
   { file: /(?:Test|Tests|IT)\.java$/u, declaration: /@(?:Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate)\b(?:\([^)]*\))?(?:\s*@[\w.]+(?:\([^)]*\))?)*\s+[^(;{@]*?\b(\w+)\s*\(/gmu },
-  // Cargo's integration tests; a unit test inside a source file's `mod tests` is not read.
-  { file: /(?:^|\/)tests\/.*\.rs$/u, declaration: /#\[(?:(?:\w+::)*test|rstest|test_case)\b(?:[^[\]]|\[[^\]]*\])*\](?:\s*#\[(?:[^[\]]|\[[^\]]*\])*\])*\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|unsafe)\s+)*fn\s+(\w+)[^{;]*\{/gmu },
+  // Cargo's integration tests, and the unit tests a source file declares.
+  { file: /\.rs$/u, declaration: /#\[(?:(?:\w+::)*test|rstest|test_case)\b(?:[^[\]]|\[[^\]]*\])*\](?:\s*#\[(?:[^[\]]|\[[^\]]*\])*\])*\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|unsafe)\s+)*fn\s+(\w+)[^{;]*\{/gmu },
   { file: /\.feature$/u, declaration: /^[ \t]*(?:Scenario(?: Outline| Template)?|Example):[ \t]*(.*?)[ \t]*$/gmu },
 ];
 
@@ -318,7 +326,15 @@ function symbolDeclarationsIn(path: string, content: string): readonly SymbolDec
   if (isTestFile(path)) return [];
   const rule = symbolDeclarations.find((candidate) => candidate.file.test(path));
   if (rule === undefined) return [];
-  return declarationsIn(path, content, rule.declarations);
+  const declarations = declarationsIn(path, content, rule.declarations);
+  if (syntaxOf(path) !== "rust") return declarations;
+  // A Rust source's tests and its `#[cfg(test)]` items are test code, not symbols of the program.
+  const code = blankLiterals(content, "rust");
+  const testCode = [
+    ...testDeclarationsIn(path, content),
+    ...[...code.matchAll(/#\[cfg\(test\)\]/gu)].map((match) => ({ start: match.index, end: statementEnd(code, match.index + match[0].length, 0) ?? content.length })),
+  ];
+  return declarations.filter(({ start }) => !testCode.some((span) => start >= span.start && start < span.end));
 }
 
 /**

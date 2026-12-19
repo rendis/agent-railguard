@@ -568,19 +568,19 @@ catalog:
     java-quality:
       version: 0.1.0
       description: "Run `railguard check --changed` while developing and `railguard verify --changed` before delivery for Java changes."
-      details: "Run the project's own build tool, judged by its exit status: Spotless checks the formatting (`mvn -q com.diffplug.spotless:spotless-maven-plugin:check`, which needs the plugin configured in the pom) and Maven compiles and runs the unit tests (`mvn -q test`), with the compiler checks the build configures (Error Prone with NullAway is the common choice). Gradle projects set the commands to `./gradlew spotlessCheck` and `./gradlew test`; a project with a wrapper can call `./mvnw`. A build tool that is not installed makes its check unavailable, never a pass. Each command can be replaced or set to disabled."
+      details: "Run the project's own build tool, judged by its exit status: Maven when the unit has a pom.xml, else Gradle. Each runs through the build's wrapper (`mvnw`, `gradlew`), found from the unit up to the repository root as Maven and Gradle recommend, or the installed `mvn` or `gradle` without one. Spotless checks the formatting (`mvn -q com.diffplug.spotless:spotless-maven-plugin:check` or `spotlessCheck`, which need the plugin configured in the build) and the build compiles and runs the unit tests (`mvn -q test` or `test`), with the compiler checks the build configures (Error Prone with NullAway is the common choice). A build tool that is not installed makes its check unavailable, never a pass. Each command can be replaced or set to disabled."
       applies:
         languages: [java]
       executables: [java]
       inputs:
         format_command:
           type: string-list
-          default: ["mvn -q com.diffplug.spotless:spotless-maven-plugin:check"]
+          default: ["if [ -f pom.xml ]; then {nearest:mvnw|mvn} -q com.diffplug.spotless:spotless-maven-plugin:check; else {nearest:gradlew|gradle} -q spotlessCheck; fi"]
           max_items: 1
           item_pattern: "^[^\\n]+$"
         test_command:
           type: string-list
-          default: ["mvn -q test"]
+          default: ["if [ -f pom.xml ]; then {nearest:mvnw|mvn} -q test; else {nearest:gradlew|gradle} -q test; fi"]
           max_items: 1
           item_pattern: "^[^\\n]+$"
       checks:
@@ -594,20 +594,20 @@ catalog:
           stage: check
           params:
             input: "test_command"
-            # Maven builds share target/ and hold no lock on it.
+            # Maven builds share target/ and hold no lock on it; Gradle builds share build/.
             exclusive: true
 
     java-assurance:
       version: 0.1.0
       description: "Hold changed Java lines to coverage thresholds measured by JaCoCo."
-      details: "Verify runs the tests with the JaCoCo agent (`mvn -q org.jacoco:jacoco-maven-plugin:prepare-agent test org.jacoco:jacoco-maven-plugin:report`), after removing any report and execution data an earlier build left, and reads target/site/jacoco/jacoco.xml: changed lines under src/main/java must be covered at core_min (100%) in core_paths and changed_min (80%) elsewhere; a changed source the report leaves out fails. Gradle projects run `./gradlew test jacocoTestReport` and point the report at build/reports/jacoco/test/jacocoTestReport.xml by overriding the command to copy it into {reports}. The command can be replaced or set to disabled."
+      details: "Verify runs the tests with the JaCoCo agent (`mvn -q org.jacoco:jacoco-maven-plugin:prepare-agent test org.jacoco:jacoco-maven-plugin:report`), after removing any report and execution data an earlier build left, and reads target/site/jacoco/jacoco.xml: changed lines under src/main/java must be covered at core_min (100%) in core_paths and changed_min (80%) elsewhere; a changed source the report leaves out fails. A unit without a pom.xml runs Gradle (`./gradlew test jacocoTestReport`, or `gradle` without a wrapper) and reads build/reports/jacoco/test/jacocoTestReport.xml, which needs the jacoco plugin and `reports { xml.required = true }` in the build, since Gradle writes only HTML by default. The command can be replaced by the project's own if it copies JaCoCo's XML to {reports}/jacoco.xml, or set to disabled."
       applies:
         languages: [java]
       executables: [java]
       inputs:
         coverage_command:
           type: string-list
-          default: ["rm -rf target/site/jacoco target/jacoco.exec && mvn -q org.jacoco:jacoco-maven-plugin:prepare-agent test org.jacoco:jacoco-maven-plugin:report && cp target/site/jacoco/jacoco.xml {reports}/jacoco.xml"]
+          default: ["if [ -f pom.xml ]; then rm -rf target/site/jacoco target/jacoco.exec && {nearest:mvnw|mvn} -q org.jacoco:jacoco-maven-plugin:prepare-agent test org.jacoco:jacoco-maven-plugin:report && cp target/site/jacoco/jacoco.xml {reports}/jacoco.xml; else rm -rf build/reports/jacoco/test && {nearest:gradlew|gradle} -q test jacocoTestReport && cp build/reports/jacoco/test/jacocoTestReport.xml {reports}/jacoco.xml; fi"]
           max_items: 1
           item_pattern: "^[^\\n]+$"
         core_paths:
@@ -631,14 +631,14 @@ catalog:
     java-e2e:
       version: 0.1.0
       description: "Require the project's integration suite to pass at least one test for Java changes."
-      details: "Verify runs the integration tests with Maven Failsafe (`mvn -q verify`, then reads target/failsafe-reports): at least one test must pass, and a run whose every test skipped (a missing container, say) cannot count. Failsafe's reports are copied into {reports} so a stale directory from an earlier run never counts. The command can be replaced by the project's own if it leaves JUnit XML in {reports}/failsafe, or set to disabled."
+      details: "Verify runs the integration tests and reads their JUnit reports: at least one test must pass, and a run whose every test skipped (a missing container, say) cannot count. Maven runs them with Failsafe (`mvn -q verify`, reports in target/failsafe-reports); a unit without a pom.xml runs Gradle's `integrationTest` suite (`./gradlew integrationTest`, reports in build/test-results/integrationTest), which the build declares with the JVM Test Suite plugin, as Gradle documents. The reports are copied into {reports} so a stale directory from an earlier run never counts. The command can be replaced by the project's own if it leaves JUnit XML in {reports}/junit, or set to disabled."
       applies:
         languages: [java]
       executables: [java]
       inputs:
         e2e_command:
           type: string-list
-          default: ["rm -rf target/failsafe-reports && mvn -q verify && cp -R target/failsafe-reports {reports}/failsafe"]
+          default: ["if [ -f pom.xml ]; then rm -rf target/failsafe-reports && {nearest:mvnw|mvn} -q verify && cp -R target/failsafe-reports {reports}/junit; else rm -rf build/test-results/integrationTest && {nearest:gradlew|gradle} -q integrationTest && cp -R build/test-results/integrationTest {reports}/junit; fi"]
           max_items: 1
           item_pattern: "^[^\\n]+$"
       checks:
@@ -647,7 +647,33 @@ catalog:
           stage: verify
           params:
             input: "e2e_command"
-            report: "{reports}/failsafe"
+            report: "{reports}/junit"
+            exclusive: true
+
+    java-mutation:
+      version: 0.1.0
+      description: Require every mutant on changed Java lines to be killed.
+      details: "Verify runs PIT on the classes of changed sources (`mvn test-compile org.pitest:pitest-maven:mutationCoverage -DtargetClasses={changed_classes}`, with its XML report written to {reports}) and fails on each mutant that survives or that no test runs on a changed line; PIT itself mutates whole classes, as limiting it to lines needs a paid plugin. The build declares pitest-maven and the plugin of its test library (pitest-junit5-plugin for JUnit 5), which only the pom can name; without it PIT stops and says so. A unit without a pom.xml runs the gradle-pitest-plugin's `pitest` task, which the build configures with `outputFormats = ['XML']`, and reads build/reports/pitest/mutations.xml. Builds run through their wrapper when there is one. The command can be replaced by the project's own if it copies PIT's mutations.xml to {reports}/mutations.xml, or set to disabled. Mutation judges a change, so .railguard/verify.sh leaves it out."
+      applies:
+        languages: [java]
+      executables: [java]
+      inputs:
+        mutation_command:
+          type: string-list
+          default: ["if [ -f pom.xml ]; then {nearest:mvnw|mvn} -q test-compile org.pitest:pitest-maven:mutationCoverage -DtargetClasses={changed_classes} -DoutputFormats=XML -DtimestampedReports=false -DreportsDirectory={reports}; else rm -rf build/reports/pitest && {nearest:gradlew|gradle} -q pitest && cp build/reports/pitest/mutations.xml {reports}/mutations.xml; fi"]
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+      checks:
+        - id: mutation
+          kind: command-mutation
+          stage: verify
+          params:
+            input: mutation_command
+            format: pit
+            report: "{reports}/mutations.xml"
+            source_root: "src/main/java"
+            sources: "^src/main/java/.*\\.java$"
+            # Maven builds share target/ and hold no lock on it; Gradle builds share build/.
             exclusive: true
 
     rust-quality:
@@ -679,13 +705,13 @@ catalog:
           stage: check
           params:
             input: "format_command"
-            requires: "cargo-fmt"
+            requires: "cargo fmt --version"
         - id: lint
           kind: command
           stage: check
           params:
             input: "lint_command"
-            requires: "cargo-clippy"
+            requires: "cargo clippy --version"
         - id: test
           kind: command
           stage: check
@@ -715,12 +741,34 @@ catalog:
           stage: verify
           params:
             input: "coverage_command"
-            requires: "cargo-llvm-cov"
+            requires: "cargo llvm-cov --version"
             format: "lcov"
             report: "{reports}/lcov.info"
             sources: "^(?!(?:.*/)?(?:target|tests|benches|examples)/)(?!(?:.*/)?build\\.rs$).*\\.rs$"
             core_min: 100
             changed_min: 80
+
+    rust-mutation:
+      version: 0.1.0
+      description: Require every mutant on changed Rust lines to be killed.
+      details: "Verify runs cargo-mutants on the changed lines of changed sources only (`cargo mutants --in-diff {changed_diff} --output {reports} --no-shuffle`): {changed_diff} holds those lines as a diff, and cargo-mutants mutates a copy of the tree, so the project's files stay untouched. A missed mutant, a timeout or failing baseline tests fail the check, by cargo-mutants' exit status. Integration tests, benches, examples, build.rs and target/ are not sources; a change that only touches tests mutates nothing. Projects with cargo-nextest add `--test-tool=nextest`, which does not run doctests. The command can be replaced by the project's own or set to disabled. Mutation judges a change, so .railguard/verify.sh leaves it out."
+      applies:
+        languages: [rust]
+      executables: [cargo]
+      inputs:
+        mutation_command:
+          type: string-list
+          default: ["cargo mutants --in-diff {changed_diff} --output {reports} --no-shuffle"]
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+      checks:
+        - id: mutation
+          kind: command-mutation
+          stage: verify
+          params:
+            input: mutation_command
+            requires: "cargo mutants --version"
+            sources: "^(?!(?:.*/)?(?:target|tests|benches|examples)/)(?!(?:.*/)?build\\.rs$).*\\.rs$"
 
     change-guard:
       version: 0.1.0

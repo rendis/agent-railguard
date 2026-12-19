@@ -7,6 +7,7 @@ import { readCoberturaReport } from "../../src/adapters/verification/reports/cob
 import { readJacocoReport } from "../../src/adapters/verification/reports/jacoco-report.js";
 import { readJunitReport } from "../../src/adapters/verification/reports/junit-report.js";
 import { readLcovReport } from "../../src/adapters/verification/reports/lcov-report.js";
+import { readPitReport } from "../../src/adapters/verification/reports/pit-report.js";
 import { UnreadableReportError } from "../../src/adapters/verification/reports/report-paths.js";
 import { readSarifReport } from "../../src/adapters/verification/reports/sarif-report.js";
 import type { ChangedLines } from "../../src/domain/verification/checks.js";
@@ -249,6 +250,30 @@ describe("JaCoCo XML", () => {
       [3, 0], [5, 3], [6, 2], [8, 0], [9, 0], [11, 0], [15, 6], [16, 1],
     ]);
     expect(() => readJacocoReport("<coverage/>", ".")).toThrow(UnreadableReportError);
+  });
+});
+
+describe("PIT XML", () => {
+  // Shaped like the mutations.xml PIT 1.31 writes: single-quoted attributes, one element per mutant.
+  const mutant = (status: string, owner: string, file: string, line: number, mutator: string) =>
+    `<mutation detected='false' status='${status}' numberOfTestsRun='0'><sourceFile>${file}</sourceFile><mutatedClass>${owner}</mutatedClass><mutatedMethod>m</mutatedMethod><lineNumber>${line}</lineNumber><mutator>org.pitest.mutationtest.engine.gregor.mutators.${mutator}</mutator><killingTest/><description>${mutator} here</description></mutation>`;
+
+  it("places surviving and uncovered mutants under the source root by their class's package", () => {
+    const xml = [
+      "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+      "<mutations partial=\"true\">",
+      mutant("KILLED", "demo.Library", "Library.java", 5, "MathMutator"),
+      mutant("SURVIVED", "demo.shop.Order$Line", "Order.java", 12, "NegateConditionalsMutator"),
+      mutant("NO_COVERAGE", "Root", "Root.java", 3, "VoidMethodCallMutator"),
+      mutant("TIMED_OUT", "demo.Library", "Library.java", 9, "IncrementsMutator"),
+      "</mutations>",
+    ].join("\n");
+
+    expect(readPitReport(xml, "src/main/java")).toEqual([
+      { path: "src/main/java/demo/shop/Order.java", line: 12, mutator: "NegateConditionalsMutator", status: "Survived", replacement: "NegateConditionalsMutator here" },
+      { path: "src/main/java/Root.java", line: 3, mutator: "VoidMethodCallMutator", status: "NoCoverage", replacement: "VoidMethodCallMutator here" },
+    ]);
+    expect(() => readPitReport("<report/>", "src/main/java")).toThrow(UnreadableReportError);
   });
 });
 

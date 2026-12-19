@@ -52,7 +52,22 @@ such as `cargo llvm-cov`, is checked first, so its absence reads as unable to ru
 | Java | Spotless, `mvn test` | JaCoCo's XML report, lines under `src/main/java` | Failsafe's JUnit reports after `mvn verify` |
 | Rust | rustfmt, Clippy with `-D warnings`, `cargo test` | cargo-llvm-cov's LCOV report | — |
 
-The defaults are Maven's for Java; a Gradle project sets each command to its `./gradlew` task.
+Java runs Maven when the unit has a `pom.xml` and Gradle otherwise, each through the build's
+wrapper (`mvnw`, `gradlew`) found from the unit up to the repository root, or the installed tool
+without one. Plugins stay the build's own: Spotless, JaCoCo's XML report, Gradle's
+`integrationTest` suite and PIT run only where the build declares them, and a build that lacks one
+says so in the check's output; Railguard never edits the build.
+
+Mutation of changed lines also runs for Rust and Java:
+
+| Profile | What it judges with `--changed` |
+| --- | --- |
+| `rust-mutation` | cargo-mutants with `--in-diff`, given the changed lines as a diff; it mutates a copy of the tree, and any missed mutant or timeout fails |
+| `java-mutation` | PIT on the changed classes (`-DtargetClasses`), its XML report filtered to the changed lines; every mutant there must be killed. The build declares pitest-maven with the plugin of its test library, or gradle-pitest-plugin with XML output |
+
+Python has no mutation profile: mutmut, its standard tool, cannot limit itself to a change and
+exits 0 when mutants survive, and the names it gives mutants are no documented contract to map
+changed lines onto.
 Mutation of changed lines is declared for TypeScript only: mutmut and PIT have no line-range
 mode, and cargo-mutants needs the change as a diff file.
 
@@ -142,7 +157,8 @@ method); `it(…)` and `test(…)` with a literal name in `*.test.*` and `*.spec
 test…` in Python tests; methods with `@Test`, `@ParameterizedTest`, `@RepeatedTest`,
 `@TestFactory` or `@TestTemplate` in `*Test.java`, `*Tests.java` and `*IT.java`; functions
 marked `#[test]` (or an attribute ending in `::test`, such as `#[tokio::test]`) in Cargo's
-`tests/` directories, while a unit test inside a source file's `mod tests` is not read; and the
+`tests/` directories and in source files, where unit tests sit beside the code (a `#[cfg(test)]`
+module is test code, not program symbols); and the
 `Scenario`, `Scenario Outline` and `Example` of `.feature` files. It is compared by name:
 moving a test to another test file in the same change does not count. A test whose name
 disappears while a new name takes its place in the same file (after the same surviving

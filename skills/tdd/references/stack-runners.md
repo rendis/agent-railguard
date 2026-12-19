@@ -16,7 +16,6 @@ so RED and GREEN read the same signal.
 - pytest (`-k`) and Maven (`-Dtest`) fail when the filter matches no test, so a misspelled filter
   reads as an error. Vitest's `-t` and `cargo test` exit 0 with nothing run: confirm the output
   names the test that ran before reading a pass or a failure.
-- Rust unit tests inside a source file's `mod tests` are invisible to Railguard's change guard;
-  prefer `tests/` for behavior a removal must not hide.
-- Mutation of the changed lines is verified for TypeScript (`typescript-mutation`, StrykerJS) and
-  Go (`go-mutation`); for the others, use triangulation (step 6) as the sensitivity check.
+- Mutation of the changed lines is verified for Go (`go-mutation`), TypeScript
+  (`typescript-mutation`, StrykerJS), Rust (`rust-mutation`, cargo-mutants) and Java
+  (`java-mutation`, PIT); for Python, use triangulation (step 6) as the sensitivity check.

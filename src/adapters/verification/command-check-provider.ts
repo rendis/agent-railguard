@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import {
@@ -30,6 +30,7 @@ import { readJacocoReport } from "./reports/jacoco-report.js";
 import { readJunitReport } from "./reports/junit-report.js";
 import { readLcovReport } from "./reports/lcov-report.js";
 import { readMutationReport } from "./reports/mutation-report.js";
+import { readPitReport } from "./reports/pit-report.js";
 import { UnreadableReportError } from "./reports/report-paths.js";
 
 const minute = 60_000;
@@ -44,7 +45,8 @@ type Kind = "command" | "command-coverage" | "command-e2e" | "command-mutation";
  * (`disabled` turns the check off) and searches `params.tool_dir`, such as `node_modules/.bin`,
  * from the unit up to the repository root, nearest first. A command the shell cannot find means
  * the tool is not installed: the check could not run, which is never a pass. A tool that another
- * command dispatches to, such as a Cargo or Maven plugin, is named in `params.requires` so its
+ * command dispatches to, such as a Cargo plugin, is probed first by the command in
+ * `params.requires` (`cargo mutants --version`), which finds it where the dispatcher does, so its
  * absence reads the same way.
  *
  * - `command`: the tool's exit status decides.
@@ -52,12 +54,20 @@ type Kind = "command" | "command-coverage" | "command-e2e" | "command-mutation";
  *   `cobertura` or `jacoco`), judged by the common changed-line rule.
  * - `command-e2e`: the command writes JUnit XML, one file or a directory of them, judged by the
  *   common end-to-end rule: at least one test must pass.
- * - `command-mutation`: the command mutates `{changed_ranges}` and writes a
- *   mutation-testing-elements report; every surviving mutant fails.
+ * - `command-mutation`: the command mutates the changed lines of the unit's sources. With
+ *   `params.report` it writes a mutation report (`params.format` `pit` for PIT's XML, else
+ *   mutation-testing-elements JSON), and every mutant that survives on a changed line fails;
+ *   without one, a tool that limits itself to the change (such as cargo-mutants with `--in-diff`)
+ *   decides by its exit status.
  *
  * `params.report` is the report's path in the unit. `{reports}`, in the command and in that path,
  * is a fresh directory for reports; `{changed_ranges}` lists the changed lines of the unit's
- * sources as `path:start-end`, comma separated.
+ * sources as `path:start-end`, comma separated; `{changed_diff}` is a file holding them as a
+ * unified diff of added lines, against the files as the working tree has them.
+ * `{changed_classes}` names the classes of the changed sources under `params.source_root` as
+ * comma-separated globs (`com.acme.Order*`, which takes in its nested classes), for JVM tools.
+ * `{nearest:WRAPPER|TOOL}` is the nearest executable WRAPPER from the unit up to the repository
+ * root, else TOOL: a build's wrapper (`gradlew`, `mvnw`) sits at the root of a multi-project build.
  */
 export class CommandCheckProvider implements CheckProvider {
   public readonly kinds = ["command", "command-coverage", "command-e2e", "command-mutation"] as const;
@@ -84,26 +94,32 @@ export class CommandCheckProvider implements CheckProvider {
     }
     const reports = await mkdtemp(join(tmpdir(), "railguard-reports-"));
     try {
-      const expanded = guarded(command, request.params.requires)
-        .replaceAll("{reports}", shellQuote(reports))
-        .replaceAll("{changed_ranges}", shellQuote(changedRanges(sources)));
       const cwd = join(request.repositoryRoot, request.unitRoot);
+      if (command.includes("{changed_diff}")) await writeFile(join(reports, "changed.diff"), await changedDiff(cwd, sources));
+      const expanded = nearestTools(guarded(command, request.params.requires), request.repositoryRoot, cwd)
+        .replaceAll("{reports}", shellQuote(reports))
+        .replaceAll("{changed_ranges}", shellQuote(changedRanges(sources)))
+        .replaceAll("{changed_diff}", shellQuote(join(reports, "changed.diff")))
+        .replaceAll("{changed_classes}", shellQuote(changedClasses(sources, String(request.params.source_root ?? "."))));
       const result = await this.#execute(request, cwd, expanded);
+      const label = commandLabel(command, String(request.params.input));
       if (result.exitCode === commandNotFound) {
-        return outcome("unavailable", `${command} could not run: the tool is not installed`, [
+        return outcome("unavailable", `${label} could not run: the tool is not installed`, [
           missingHint(String(request.params.input)), ...tail(result),
         ]);
       }
-      const report = resolve(cwd, String(request.params.report).replaceAll("{reports}", reports));
+      const report = resolve(cwd, String(request.params.report ?? "").replaceAll("{reports}", reports));
       switch (kind as Kind) {
         case "command-coverage":
-          return await coverage(request, cwd, report, sources, result, command);
+          return await coverage(request, cwd, report, sources, result, label);
         case "command-e2e":
-          return await endToEnd(report, result, command);
+          return await endToEnd(report, result, label);
         case "command-mutation":
-          return await mutation(request, cwd, report, sources, result, command);
+          return request.params.report === undefined
+            ? (result.exitCode === 0 ? outcome("passed", "Every mutant on changed lines was killed") : outcome("failed", `${label} failed`, tail(result)))
+            : await mutation(request, cwd, report, sources, result, label);
         default:
-          return result.exitCode === 0 ? outcome("passed", `${command} passed`) : outcome("failed", `${command} failed`, tail(result));
+          return result.exitCode === 0 ? outcome("passed", `${label} passed`) : outcome("failed", `${label} failed`, tail(result));
       }
     } finally {
       await rm(reports, { recursive: true, force: true });
@@ -122,7 +138,9 @@ export class CommandCheckProvider implements CheckProvider {
       ...(typeof toolDir === "string" ? toolPathScript(toolDir) : []),
       'reports=$(mktemp -d) || exit 4',
       'trap \'rm -rf "$reports"\' EXIT',
-      guarded(command, request.params.requires).replaceAll("{reports}", '"$reports"'),
+      ...(command.includes("{nearest:") ? nearestScript : []),
+      guarded(command, request.params.requires).replace(nearestPattern, (_, wrapper: string, tool: string) => `"$(nearest ${shellQuote(wrapper)} ${shellQuote(tool)})"`)
+        .replaceAll("{reports}", '"$reports"'),
       "status=$?",
       notInstalled,
     ];
@@ -256,7 +274,8 @@ async function mutation(
   }
   try {
     await rm(reportPath, { force: true });
-    const survivors = readMutationReport(report, cwd).filter((mutant) => {
+    const mutants = request.params.format === "pit" ? readPitReport(report, String(request.params.source_root ?? ".")) : readMutationReport(report, cwd);
+    const survivors = mutants.filter((mutant) => {
       const lines = sources.get(mutant.path);
       return lines !== undefined && isLineChanged(lines, mutant.line);
     });
@@ -287,11 +306,19 @@ function mergeRuns(runs: readonly TestRun[]): TestRun {
   return { cases: runs.flatMap((run) => run.cases), silentSuites: runs.reduce((total, run) => total + run.silentSuites, 0) };
 }
 
-/** The command, first making sure the executable it dispatches to is installed. */
+/** The command, first probing that the tool it dispatches to is installed. */
 function guarded(command: string, requires: CheckRequest["params"][string] | undefined): string {
   return typeof requires === "string"
-    ? `(command -v ${shellQuote(requires)} >/dev/null 2>&1 || { echo ${shellQuote(`${requires} is not installed`)} >&2; exit ${commandNotFound}; }; ${command})`
+    ? `(${requires} >/dev/null 2>&1 || { echo ${shellQuote(`${requires} failed: the tool is not installed`)} >&2; exit ${commandNotFound}; }; ${command})`
     : command;
+}
+
+/**
+ * How a summary names the command: as written when it is one command, by its input when it is a
+ * list or a conditional of several, which would not read as a name.
+ */
+function commandLabel(command: string, input: string): string {
+  return /[;&|\n]|^\s*(?:if|case|for|while|until|\{|\()\b/u.test(command) ? input : command;
 }
 
 function commandOf(request: { readonly params: CheckRequest["params"]; readonly inputs: CheckRequest["inputs"] }): string | null {
@@ -323,6 +350,36 @@ function changedRanges(sources: ReadonlyMap<string, ChangedLines>): string {
   }).join(",");
 }
 
+/** The classes of the changed sources under `sourceRoot`, as globs that take in nested classes. */
+function changedClasses(sources: ReadonlyMap<string, ChangedLines>, sourceRoot: string): string {
+  const prefix = sourceRoot === "." ? "" : `${sourceRoot.replace(/\/+$/u, "")}/`;
+  return [...sources.keys()].filter((path) => path.startsWith(prefix)).sort()
+    .map((path) => `${path.slice(prefix.length).replace(/\.[^./]+$/u, "").replaceAll("/", ".")}*`).join(",");
+}
+
+/**
+ * The changed lines of each source as a unified diff that only adds them, read from the files as
+ * the working tree has them, for tools that take a diff (`cargo mutants --in-diff`).
+ */
+async function changedDiff(cwd: string, sources: ReadonlyMap<string, ChangedLines>): Promise<string> {
+  const parts: string[] = [];
+  for (const [path, changed] of [...sources].sort(([left], [right]) => left.localeCompare(right))) {
+    const lines = (await readFile(join(cwd, path), "utf8")).split("\n");
+    if (lines.at(-1) === "") lines.pop();
+    const numbers = changed === "all" ? lines.map((_, index) => index + 1) : [...changed].filter((line) => line <= lines.length).sort((left, right) => left - right);
+    if (numbers.length === 0) continue;
+    parts.push(`--- a/${path}`, `+++ b/${path}`);
+    for (let index = 0; index < numbers.length;) {
+      let end = index;
+      while (end + 1 < numbers.length && numbers[end + 1] === numbers[end]! + 1) end += 1;
+      const first = numbers[index]!;
+      parts.push(`@@ -${first - 1},0 +${first},${end - index + 1} @@`, ...numbers.slice(index, end + 1).map((line) => `+${lines[line - 1]}`));
+      index = end + 1;
+    }
+  }
+  return parts.length === 0 ? "" : `${parts.join("\n")}\n`;
+}
+
 function missingHint(input: string): string {
   return `Install the project's dependencies, or set ${input} to the project's own command, or to disabled.`;
 }
@@ -330,6 +387,29 @@ function missingHint(input: string): string {
 function numberParam(value: CheckRequest["params"][string] | undefined, fallback: number): number {
   return typeof value === "number" ? value : fallback;
 }
+
+const nearestPattern = /\{nearest:([\w.-]+)\|([\w.-]+)\}/gu;
+
+/** Each `{nearest:WRAPPER|TOOL}` of a command, resolved from the unit up to the repository root. */
+function nearestTools(command: string, root: string, from: string): string {
+  return command.replace(nearestPattern, (_, wrapper: string, tool: string) => {
+    const found = toolDirectories(root, from, ".").map((dir) => join(dir, wrapper)).find((path) => existsSync(path));
+    return shellQuote(found ?? tool);
+  });
+}
+
+/** The same search in the verify script, as a shell function. */
+const nearestScript = [
+  'nearest() {',
+  '  top=$(git rev-parse --show-toplevel 2>/dev/null || pwd); here=$(pwd -P)',
+  '  while :; do',
+  '    [ -x "$here/$1" ] && { printf %s "$here/$1"; return; }',
+  '    { [ "$here" = "$top" ] || [ "$here" = / ]; } && break',
+  '    here=$(dirname "$here")',
+  '  done',
+  '  printf %s "$2"',
+  '}',
+];
 
 /** `dir` in `from` and each directory above it up to `root`, nearest first. */
 function toolDirectories(root: string, from: string, dir: string): string[] {

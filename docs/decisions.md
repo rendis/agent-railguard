@@ -911,8 +911,11 @@ Each stack's default set is the one current adoption data and official guidance 
 with its evidence when the stack is added: for example ruff and mypy for Python, Vitest and
 Playwright for TypeScript, `cargo test` and cargo-llvm-cov for Rust (cargo-nextest replaces
 `cargo test` through the profile's input where a project installs it), JUnit with JaCoCo for Java.
-Mutation is wired only where the tool can mutate the changed lines alone: StrykerJS and Gremlins;
-PIT, mutmut and cargo-mutants wait until they can. Skills follow the same split: a generic skill states the practice (TDD, end-to-end
+Mutation is wired where the change can be handed to the tool and its result read per line:
+StrykerJS (`--mutate` line ranges), Gremlins, cargo-mutants (`--in-diff`) and PIT (the changed
+classes, its XML report filtered to the changed lines, as line-level PIT is a paid plugin).
+mutmut waits: it cannot be limited to a change, exits 0 with surviving mutants, and its mutant
+names are no documented contract. Skills follow the same split: a generic skill states the practice (TDD, end-to-end
 suites, hexagonal design, review) and keeps one reference per stack, the domain-specific
 organization Anthropic's skill guidance describes.
 

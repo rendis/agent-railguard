@@ -7,6 +7,7 @@ import { importCandidates, isVitestConfig, uniqueImports, vitestEdit } from "../
 import {
   changedLineCount,
   declaresSymbols,
+  declaresTests,
   isTestFile,
   justificationFor,
   matchesAnyGlob,
@@ -248,13 +249,13 @@ export class ChangeCheckProvider implements CheckProvider {
   ): Promise<{ path: string; before: string; after: string; deleted?: boolean }[]> {
     const tests: { path: string; before: string; after: string; deleted?: boolean }[] = [];
     for (const path of changes.deleted) {
-      if (!isTestFile(path)) continue;
+      if (!declaresTests(path)) continue;
       const before = changes.base === null ? "" : await this.#atBase(root, changes.base, path);
       tests.push({ path, before: Buffer.byteLength(before) > maxScannedBytes ? "" : before, after: "", deleted: true });
     }
     if (changes.base === null) return tests;
     for (const path of changes.files.keys()) {
-      if (!isTestFile(path)) continue;
+      if (!declaresTests(path)) continue;
       const content = await this.changeSets.content(root, path, changes.staged);
       if (content === null || isBinary(content) || content.length > maxScannedBytes) continue;
       tests.push({ path, before: await this.#atBase(root, changes.base, path), after: content.toString("utf8") });
