@@ -27,7 +27,7 @@ Apply a design pattern only when it solves observed variation or coupling. Recor
 
 ## Produce the change map
 
-Before RED, make explicit: behavior and acceptance; evidence of existing behavior and real gaps; owner and accompanying seams; the decision (verify, extend, reuse, extract, or create); affected consumers and compatibility; constructor invariants and the behavior of every affected public creation or evolution path, including an invalid zero value when the language permits it; primary signal, oracle, and baseline; risks that will select hardening or E2E; and candidate files or packages, without turning that list into an obligation to edit them all — the same restraint applies to test strengthening, so a sensitive owner-level proof does not authorize redundant neighboring-layer edits.
+Before RED, make explicit: behavior and acceptance; evidence of existing behavior and real gaps; owner and accompanying seams; the decision (verify, extend, reuse, extract, or create); affected consumers and compatibility; constructor invariants and the behavior of every affected public creation or evolution path, including an invalid default or zero value when the language permits it; primary signal, oracle, and baseline; risks that will select hardening or E2E; and candidate files or packages, without turning that list into an obligation to edit them all — the same restraint applies to test strengthening, so a sensitive owner-level proof does not authorize redundant neighboring-layer edits.
 
 Apply [design-lens.md](design-lens.md) and add the current direct alternative, the deterministic-transformation/effect split, debt classification, and evidence that would falsify the design. Keep the result compact; do not turn discovery into a pattern catalogue.
 

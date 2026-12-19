@@ -10,7 +10,7 @@
 - [Document the contract, not the mechanics](#document-the-contract-not-the-mechanics)
 - [Name secondary adapters without over-modularizing](#name-secondary-adapters-without-over-modularizing)
 
-Read only the section that matches the Go change. Hexagonal placement lives in [architecture-contract.md](architecture-contract.md); error contracts in [error-management.md](error-management.md); design questions in [design-lens.md](design-lens.md). `railguard check --changed` already covers formatting, vetting, and mechanical lint — this file is the judgment layer above it.
+Read only the section that matches the Go change. Hexagonal placement lives in [go-layout.md](go-layout.md); error idioms in [error-management.md](error-management.md); design questions in the generic workflow's design lens. `railguard check --changed` already covers formatting, vetting, and mechanical lint — this file is the judgment layer above it.
 
 ## Favor simplicity
 
