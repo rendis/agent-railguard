@@ -308,7 +308,7 @@ catalog:
     typescript-quality:
       version: 0.1.0
       description: "Run `railguard check --changed` while developing and `railguard verify --changed` before delivery for TypeScript changes."
-      details: "Run the project's own formatter, linter, type checker and test runner, each judged by its exit status: Prettier (`prettier --check .`), ESLint (`eslint .`), the TypeScript compiler (`tsc --noEmit`) and Vitest (`vitest run`, which fails when no test runs). Tools are found in node_modules/.bin of the unit or of any directory above it up to the repository root, so a workspace package uses the versions its lockfile pins and CI runs the same tools without Railguard. A tool that is not installed makes its check unavailable, never a pass. Each command can be replaced by the project's own (`--set 'verification-profile:typescript-quality.test_command=[\"jest --ci\"]'`) or set to disabled. With --changed a check runs when the change touches the unit; without it every TypeScript unit is checked through .railguard/verify.sh."
+      details: "Run the project's own formatter, linter, type checker and test runner, each judged by its exit status: Prettier (`prettier --check .`), ESLint (`eslint .`), the TypeScript compiler in build mode (`tsc -b --noEmit`, which also checks the projects a solution tsconfig references) and Vitest (`vitest run`, which fails when no test runs). Tools are found in node_modules/.bin of the unit or of any directory above it up to the repository root, so a workspace package uses the versions its lockfile pins and CI runs the same tools without Railguard. A tool that is not installed makes its check unavailable, never a pass. Each command can be replaced by the project's own (`--set 'verification-profile:typescript-quality.test_command=[\"jest --ci\"]'`) or set to disabled. With --changed a check runs when the change touches the unit; without it every TypeScript unit is checked through .railguard/verify.sh."
       applies:
         languages: [typescript]
       executables: [node]
@@ -325,7 +325,7 @@ catalog:
           item_pattern: "^[^\\n]+$"
         typecheck_command:
           type: string-list
-          default: ["tsc --noEmit"]
+          default: ["tsc -b --noEmit"]
           max_items: 1
           item_pattern: "^[^\\n]+$"
         test_command:
@@ -385,7 +385,7 @@ catalog:
             tool_dir: node_modules/.bin
             format: lcov
             report: "{reports}/lcov.info"
-            sources: '^(?!(?:.*/)?(?:node_modules|dist|build|coverage|__tests__|__mocks__)/)(?!(?:.*/)?[^/]*\.config\.[cm]?[jt]s$).*(?<!\.test|\.spec|\.d)\.[cm]?[jt]sx?$'
+            sources: '^(?!(?:.*/)?(?:node_modules|dist|build|coverage|__tests__|__mocks__|tests?|e2e|playwright|fixtures)/)(?!(?:.*/)?[^/]*\.config\.[cm]?[jt]s$).*(?<!\.test|\.spec|\.d)\.[cm]?[jt]sx?$'
             core_min: 100
             changed_min: 80
 
@@ -432,7 +432,7 @@ catalog:
             input: mutation_command
             tool_dir: node_modules/.bin
             report: reports/mutation/mutation.json
-            sources: '^(?!(?:.*/)?(?:node_modules|dist|build|coverage|__tests__|__mocks__)/)(?!(?:.*/)?[^/]*\.config\.[cm]?[jt]s$).*(?<!\.test|\.spec|\.d)\.[cm]?[jt]sx?$'
+            sources: '^(?!(?:.*/)?(?:node_modules|dist|build|coverage|__tests__|__mocks__|tests?|e2e|playwright|fixtures)/)(?!(?:.*/)?[^/]*\.config\.[cm]?[jt]s$).*(?<!\.test|\.spec|\.d)\.[cm]?[jt]sx?$'
 
     typescript-css:
       version: 0.1.0

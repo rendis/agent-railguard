@@ -205,17 +205,12 @@ export class ChangeCheckProvider implements CheckProvider {
       ...(request.inputs.size_excluded_data ?? []).filter((glob) => glob !== "none"),
     ];
     const counted: { readonly path: string; readonly lines: number; readonly from?: string }[] = [];
-    const renames = await this.#renames(request.repositoryRoot, changes);
     for (const [path, lines] of changes.files) {
       if (isTestFile(path) || matchesAnyGlob(path, excluded)) continue;
-      const rename = renames.get(path);
-      if (rename !== undefined) {
-        // A moved file adds only the lines the move changed, such as its package clause and imports.
-        counted.push({ path, lines: rename.added, from: rename.from });
-        continue;
-      }
+      // A moved file adds only the lines the move changed, such as its package clause and imports.
+      const from = changes.renamed?.get(path);
       if (lines !== "all") {
-        counted.push({ path, lines: lines.size });
+        counted.push({ path, lines: lines.size, ...(from === undefined ? {} : { from }) });
         continue;
       }
       // A binary file has no reviewable lines; every text file counts, however large.
@@ -244,27 +239,6 @@ export class ChangeCheckProvider implements CheckProvider {
    * Files the change moved, by Git's rename detection (at least 50% similar to a file the change
    * deleted), with the lines added relative to their old path. Untracked files are not paired.
    */
-  async #renames(root: string, changes: ChangeSet): Promise<ReadonlyMap<string, { readonly from: string; readonly added: number }>> {
-    const renames = new Map<string, { readonly from: string; readonly added: number }>();
-    if (changes.base === null || changes.deleted.length === 0) return renames;
-    const result = await this.process.run(
-      "git",
-      ["-c", "core.quotePath=false", "diff", ...(changes.staged ? ["--cached"] : []), "--no-ext-diff", "--find-renames", "--numstat", "-z", changes.base, "--"],
-      { cwd: root, timeoutMs: 60_000 },
-    );
-    if (result.exitCode !== 0) return renames;
-    // `<added>\t<deleted>\t\0<from>\0<to>\0` for a rename; `<added>\t<deleted>\t<path>\0` otherwise.
-    const fields = result.stdout.split("\0");
-    for (let index = 0; index < fields.length; index += 1) {
-      const match = /^(\d+|-)\t(?:\d+|-)\t(.*)$/su.exec(fields[index] ?? "");
-      if (match === null || match[2] !== "") continue;
-      const from = fields[index + 1] ?? "";
-      const to = fields[index + 2] ?? "";
-      index += 2;
-      if (match[1] !== "-" && changes.files.has(to)) renames.set(to, { from, added: Number(match[1]) });
-    }
-    return renames;
-  }
 
   /** Changed and deleted test files as the base held them and as the change holds them now. */
   async #changedTests(
