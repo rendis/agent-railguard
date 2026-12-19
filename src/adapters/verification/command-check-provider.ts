@@ -1,7 +1,11 @@
-import { delimiter, dirname, join, relative, sep } from "node:path";
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import {
   changedFilesInUnit,
   deletedFilesInUnit,
+  isLineChanged,
+  type ChangedLines,
   type CheckOutcome,
   type CheckProvider,
   type CheckRequest,
@@ -10,75 +14,255 @@ import {
   type ProcessResult,
   type ProcessRunner,
 } from "../../domain/verification/checks.js";
+import {
+  belowThreshold,
+  changedLineCoverage,
+  coveragePercent,
+  lineRanges,
+  type LineCoverage,
+} from "../../domain/verification/coverage.js";
+import { endToEndOutcome, type TestRun } from "../../domain/verification/test-run.js";
 import { scriptExit, shellQuote } from "../../domain/verification/verify-script.js";
+import { readCoberturaReport } from "./reports/cobertura-report.js";
+import { readJacocoReport } from "./reports/jacoco-report.js";
+import { readJunitReport } from "./reports/junit-report.js";
+import { readLcovReport } from "./reports/lcov-report.js";
+import { readMutationReport } from "./reports/mutation-report.js";
+import { UnreadableReportError } from "./reports/report-paths.js";
 
 const minute = 60_000;
 /** The status a POSIX shell returns when it cannot find the command. */
 const commandNotFound = 127;
 
+type Kind = "command" | "command-coverage" | "command-e2e" | "command-mutation";
+
 /**
- * Runs a tool's own command and judges it by its exit status, so a stack whose tools already decide
- * pass or fail (formatters, linters, type checkers, test runners) needs only catalog data.
+ * Runs a stack's own tools and judges them, so a stack needs catalog data instead of code
+ * (D-044). Every kind takes the command from the profile input that `params.input` names
+ * (`disabled` turns the check off) and searches `params.tool_dir`, such as `node_modules/.bin`,
+ * from the unit up to the repository root, nearest first. A command the shell cannot find means
+ * the tool is not installed: the check could not run, which is never a pass.
  *
- * - `params.input` names the profile input that holds the command; `disabled` turns the check off.
- * - `params.tool_dir` (optional) is a directory of installed tools, such as `node_modules/.bin`.
- *   It is searched in the unit and in every directory above it up to the repository root, nearest
- *   first, as Node resolves packages in a workspace.
+ * - `command`: the tool's exit status decides.
+ * - `command-coverage`: the command writes a coverage report (`params.format` `lcov`,
+ *   `cobertura` or `jacoco`), judged by the common changed-line rule.
+ * - `command-e2e`: the command writes JUnit XML, one file or a directory of them, judged by the
+ *   common end-to-end rule: at least one test must pass.
+ * - `command-mutation`: the command mutates `{changed_ranges}` and writes a
+ *   mutation-testing-elements report; every surviving mutant fails.
  *
- * A command the shell cannot find means the tool is not installed: the check could not run, which
- * is never a pass. With `--changed` the command runs when the change touches the unit.
+ * `params.report` is the report's path in the unit. `{reports}`, in the command and in that path,
+ * is a fresh directory for reports; `{changed_ranges}` lists the changed lines of the unit's
+ * sources as `path:start-end`, comma separated.
  */
 export class CommandCheckProvider implements CheckProvider {
-  public readonly kinds = ["command"] as const;
+  public readonly kinds = ["command", "command-coverage", "command-e2e", "command-mutation"] as const;
   readonly #process: ProcessRunner;
 
   public constructor(process: ProcessRunner) {
     this.#process = process;
   }
 
-  public async run(_kind: string, request: CheckRequest): Promise<CheckOutcome> {
+  public async run(kind: string, request: CheckRequest): Promise<CheckOutcome> {
     const command = commandOf(request);
     if (command === null) return outcome("skipped", "Disabled");
-    if (changedFilesInUnit(request.changes, request.unitRoot).size === 0 &&
-      deletedFilesInUnit(request.changes, request.unitRoot).length === 0) {
+    const changed = changedFilesInUnit(request.changes, request.unitRoot);
+    if (changed.size === 0 && deletedFilesInUnit(request.changes, request.unitRoot).length === 0) {
       return outcome("skipped", "Unit unchanged");
     }
-    const cwd = join(request.repositoryRoot, request.unitRoot);
+    const sources = changedSources(changed, request.params.sources);
+    if ((kind === "command-coverage" || kind === "command-mutation") && sources.size === 0) {
+      return outcome("skipped", "No changed source file");
+    }
+    const reports = await mkdtemp(join(tmpdir(), "railguard-reports-"));
+    try {
+      const expanded = command
+        .replaceAll("{reports}", shellQuote(reports))
+        .replaceAll("{changed_ranges}", shellQuote(changedRanges(sources)));
+      const cwd = join(request.repositoryRoot, request.unitRoot);
+      const result = await this.#execute(request, cwd, expanded);
+      if (result.exitCode === commandNotFound) {
+        return outcome("unavailable", `${command} could not run: the tool is not installed`, [
+          missingHint(String(request.params.input)), ...tail(result),
+        ]);
+      }
+      const report = resolve(cwd, String(request.params.report).replaceAll("{reports}", reports));
+      switch (kind as Kind) {
+        case "command-coverage":
+          return await coverage(request, cwd, report, sources, result, command);
+        case "command-e2e":
+          return await endToEnd(report, result, command);
+        case "command-mutation":
+          return await mutation(request, cwd, report, sources, result, command);
+        default:
+          return result.exitCode === 0 ? outcome("passed", `${command} passed`) : outcome("failed", `${command} failed`, tail(result));
+      }
+    } finally {
+      await rm(reports, { recursive: true, force: true });
+    }
+  }
+
+  public full(kind: string, request: FullCheckRequest): FullCheck {
+    const command = commandOf(request);
+    if (command === null) return { kind: "skipped", reason: "Disabled" };
+    if (kind === "command-mutation") {
+      return { kind: "skipped", reason: "Mutation judges the lines a change touches: railguard verify --changed runs it" };
+    }
+    const toolDir = request.params.tool_dir;
+    const notInstalled = `[ "$status" -eq ${commandNotFound} ] && unavailable ${shellQuote(`${command}: the tool is not installed. ${missingHint(String(request.params.input))}`)}`;
+    const body = [
+      ...(typeof toolDir === "string" ? toolPathScript(toolDir) : []),
+      'reports=$(mktemp -d) || exit 4',
+      'trap \'rm -rf "$reports"\' EXIT',
+      command.replaceAll("{reports}", '"$reports"'),
+      "status=$?",
+      notInstalled,
+    ];
+    if (kind === "command-e2e") {
+      const report = String(request.params.report).split("{reports}").map(shellQuote).join('"$reports"');
+      body.push(
+        `[ "$status" -eq 0 ] || exit ${scriptExit.failed}`,
+        `report=${report}`,
+        `if [ -d "$report" ]; then set -- "$report"/*.xml; else set -- "$report"; fi`,
+        `[ -f "$1" ] || { echo "The end-to-end run wrote no JUnit report at ${String(request.params.report)}" >&2; exit ${scriptExit.failed}; }`,
+        `tests=$(( $(cat "$@" | grep -o '<testcase' | wc -l) ))`,
+        `skipped=$(( $(cat "$@" | grep -o '<skipped' | wc -l) ))`,
+        `[ "$tests" -gt 0 ] || { echo "No end-to-end test ran" >&2; exit ${scriptExit.failed}; }`,
+        `[ "$tests" -gt "$skipped" ] || unavailable "Every end-to-end test was skipped"`,
+        `echo "End-to-end suites passed: $((tests - skipped)) test(s), $skipped skipped"`,
+        `exit ${scriptExit.passed}`,
+      );
+    } else {
+      body.push(`[ "$status" -eq 0 ] && exit ${scriptExit.passed}`, `exit ${scriptExit.failed}`);
+    }
+    return { kind: "script", body: body.join("\n") };
+  }
+
+  async #execute(request: CheckRequest, cwd: string, command: string): Promise<ProcessResult> {
     const toolDir = request.params.tool_dir;
     const env = typeof toolDir === "string"
       ? { PATH: [...toolDirectories(request.repositoryRoot, cwd, toolDir), process.env.PATH ?? ""].join(delimiter) }
       : undefined;
-    const result = await this.#process.run("sh", ["-c", command], {
+    return await this.#process.run("sh", ["-c", command], {
       cwd,
       timeoutMs: 30 * minute,
       ...(env === undefined ? {} : { env }),
       ...(request.signal === undefined ? {} : { signal: request.signal }),
     });
-    if (result.exitCode === 0) return outcome("passed", `${command} passed`);
-    if (result.exitCode === commandNotFound) {
-      return outcome("unavailable", `${command} could not run: the tool is not installed`, [
-        missingHint(String(request.params.input)), ...tail(result),
-      ]);
-    }
-    return outcome("failed", `${command} failed`, tail(result));
   }
+}
 
-  public full(_kind: string, request: FullCheckRequest): FullCheck {
-    const command = commandOf(request);
-    if (command === null) return { kind: "skipped", reason: "Disabled" };
-    const toolDir = request.params.tool_dir;
-    return {
-      kind: "script",
-      body: [
-        ...(typeof toolDir === "string" ? toolPathScript(toolDir) : []),
-        command,
-        "status=$?",
-        `[ "$status" -eq 0 ] && exit ${scriptExit.passed}`,
-        `[ "$status" -eq ${commandNotFound} ] && unavailable ${shellQuote(`${command}: the tool is not installed. ${missingHint(String(request.params.input))}`)}`,
-        `exit ${scriptExit.failed}`,
-      ].join("\n"),
-    };
+async function coverage(
+  request: CheckRequest,
+  cwd: string,
+  reportPath: string,
+  sources: ReadonlyMap<string, ChangedLines>,
+  result: ProcessResult,
+  command: string,
+): Promise<CheckOutcome> {
+  let report: string;
+  try {
+    report = await readFile(reportPath, "utf8");
+  } catch {
+    return outcome("failed", `${command} wrote no coverage report`, tail(result));
   }
+  let lines: LineCoverage;
+  try {
+    lines = request.params.format === "cobertura" ? readCoberturaReport(report, cwd)
+      : request.params.format === "jacoco" ? readJacocoReport(report, String(request.params.source_root ?? "."))
+      : readLcovReport(report, cwd);
+  } catch (error) {
+    if (error instanceof UnreadableReportError) return outcome("failed", error.message, tail(result));
+    throw error;
+  }
+  const unmeasured = [...sources.keys()].filter((file) => !lines.has(file)).sort();
+  const core = (request.inputs.core_paths ?? []).filter((value) => value !== "none");
+  const isCore = (file: string) => core.some((prefix) => file === prefix || file.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`));
+  const coreTally = changedLineCoverage(lines, sources, isCore);
+  const otherTally = changedLineCoverage(lines, sources, (file) => !isCore(file));
+  const problems = [
+    ...belowThreshold("changed core lines", coreTally, numberParam(request.params.core_min, 100)),
+    ...belowThreshold("changed lines", otherTally, numberParam(request.params.changed_min, 80)),
+    ...unmeasured.map((file) => `${file}: not in the coverage report; no test loads it, or the tool's coverage include leaves it out`),
+  ];
+  const uncovered = [...coreTally.uncovered, ...otherTally.uncovered]
+    .map(([file, missing]) => `${file}: uncovered lines ${lineRanges(missing)}`);
+  const warnings = result.exitCode === 0 ? [] : ["Some tests failed; coverage only counts the tests that passed.", ...tail(result)];
+  const summary = `Changed-line coverage: core ${coveragePercent(coreTally)}, other ${coveragePercent(otherTally)}`;
+  return problems.length === 0
+    ? outcome("passed", summary, warnings)
+    : outcome("failed", summary, [...problems, ...uncovered, ...warnings]);
+}
+
+async function endToEnd(reportPath: string, result: ProcessResult, command: string): Promise<CheckOutcome> {
+  let reports: string[];
+  try {
+    reports = await readJunitFiles(reportPath);
+    if (reports.length === 0) throw new Error("no report");
+  } catch {
+    return result.exitCode === 0
+      ? outcome("failed", `${command} wrote no JUnit report`, tail(result))
+      : outcome("failed", "End-to-end suites failed", tail(result));
+  }
+  try {
+    return endToEndOutcome({
+      succeeded: result.exitCode === 0,
+      run: mergeRuns(reports.map((report) => readJunitReport(report))),
+      where: "the unit",
+      hints: {
+        noTest: "The end-to-end command found no test. Add the suite, or set the command to disabled.",
+        silent: "The suite started and ran no test.",
+      },
+      output: tail(result),
+    });
+  } catch (error) {
+    if (error instanceof UnreadableReportError) return outcome("failed", error.message, tail(result));
+    throw error;
+  }
+}
+
+async function mutation(
+  request: CheckRequest,
+  cwd: string,
+  reportPath: string,
+  sources: ReadonlyMap<string, ChangedLines>,
+  result: ProcessResult,
+  command: string,
+): Promise<CheckOutcome> {
+  let report: string;
+  try {
+    report = await readFile(reportPath, "utf8");
+  } catch {
+    return outcome("failed", `${command} wrote no mutation report at ${String(request.params.report)}`, tail(result));
+  }
+  try {
+    await rm(reportPath, { force: true });
+    const survivors = readMutationReport(report, cwd).filter((mutant) => {
+      const lines = sources.get(mutant.path);
+      return lines !== undefined && isLineChanged(lines, mutant.line);
+    });
+    if (survivors.length === 0) {
+      return result.exitCode === 0
+        ? outcome("passed", "Every mutant on changed lines was killed")
+        : outcome("failed", `${command} failed`, tail(result));
+    }
+    return outcome("failed", `${survivors.length} mutant(s) on changed lines survived`, survivors.map((mutant) =>
+      `${mutant.path}:${mutant.line}: ${mutant.mutator}${mutant.replacement === undefined ? "" : ` (${mutant.replacement})`} ${mutant.status === "NoCoverage" ? "no test runs it" : "survived"}`));
+  } catch (error) {
+    if (error instanceof UnreadableReportError) return outcome("failed", error.message, tail(result));
+    throw error;
+  }
+}
+
+/** A JUnit file, or every `.xml` file of a directory, as Maven's Surefire and Failsafe write them. */
+async function readJunitFiles(path: string): Promise<string[]> {
+  if (!(await stat(path)).isDirectory()) return [await readFile(path, "utf8")];
+  const names = (await readdir(path)).filter((name) => name.endsWith(".xml")).sort();
+  return await Promise.all(names.map((name) => readFile(join(path, name), "utf8")));
+}
+
+function mergeRuns(runs: readonly TestRun[]): TestRun {
+  return { cases: runs.flatMap((run) => run.cases), silentSuites: runs.reduce((total, run) => total + run.silentSuites, 0) };
 }
 
 function commandOf(request: { readonly params: CheckRequest["params"]; readonly inputs: CheckRequest["inputs"] }): string | null {
@@ -87,8 +271,27 @@ function commandOf(request: { readonly params: CheckRequest["params"]; readonly 
   return command === undefined || command === "disabled" ? null : command;
 }
 
+/** The changed files that `pattern` (a regular expression over unit paths) calls sources. */
+function changedSources(changed: ReadonlyMap<string, ChangedLines>, pattern: CheckRequest["params"][string] | undefined): ReadonlyMap<string, ChangedLines> {
+  if (typeof pattern !== "string") return changed;
+  const matcher = new RegExp(pattern, "u");
+  return new Map([...changed].filter(([file]) => matcher.test(file)));
+}
+
+function changedRanges(sources: ReadonlyMap<string, ChangedLines>): string {
+  return [...sources].sort(([left], [right]) => left.localeCompare(right)).flatMap(([file, lines]) => {
+    if (lines === "all") return [file];
+    return lineRanges([...lines].sort((left, right) => left - right)).split(", ")
+      .map((range) => `${file}:${range.includes("-") ? range : `${range}-${range}`}`);
+  }).join(",");
+}
+
 function missingHint(input: string): string {
   return `Install the project's dependencies, or set ${input} to the project's own command, or to disabled.`;
+}
+
+function numberParam(value: CheckRequest["params"][string] | undefined, fallback: number): number {
+  return typeof value === "number" ? value : fallback;
 }
 
 /** `dir` in `from` and each directory above it up to `root`, nearest first. */

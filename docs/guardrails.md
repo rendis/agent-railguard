@@ -32,7 +32,14 @@ by its exit status: Prettier, ESLint, `tsc --noEmit` and Vitest, which fails whe
 They run whole when the change touches the unit, and are found in `node_modules/.bin` of the
 unit or of a directory above it, so a workspace package uses the versions its lockfile pins. A
 tool that is not installed makes its check unable to run, never a pass, and each command can be
-replaced by the project's own or set to `disabled`.
+replaced by the project's own or set to `disabled`. The same rules as Go judge what the tools
+report, so the bar does not depend on the language:
+
+| Profile | What it judges with `--changed` |
+| --- | --- |
+| `typescript-assurance` | changed source lines in Vitest's LCOV report: 100% in `core_paths`, 80% elsewhere; a changed source the report leaves out fails |
+| `typescript-e2e` | Playwright's JUnit report: at least one test must pass; when every test skips the check cannot run |
+| `typescript-mutation` | StrykerJS mutates only the changed lines (`--mutate path:start-end`); every mutant there must be killed |
 
 This way a repository with prior debt (broken tests, unformatted code, architecture
 violations) does not block someone working well on their own part.

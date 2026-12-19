@@ -359,6 +359,81 @@ catalog:
             input: test_command
             tool_dir: node_modules/.bin
 
+    typescript-assurance:
+      version: 0.1.0
+      description: Hold changed TypeScript lines to coverage thresholds measured by the project's own test runner.
+      details: "Verify runs Vitest with V8 coverage (`vitest run --coverage.enabled …`, which needs @vitest/coverage-v8) and reads its LCOV report: changed source lines must be covered at core_min (100%) in core_paths and changed_min (80%) elsewhere. A changed source file the report leaves out fails, since its lines could not be measured; set coverage.include in the Vitest configuration so files no test loads are reported. Tests and declaration files are not sources. The command can be replaced by the project's own if it writes LCOV to {reports}/lcov.info, or set to disabled. Without --changed, .railguard/verify.sh runs the same command and the tool's own coverage thresholds decide."
+      applies:
+        languages: [typescript]
+      executables: [node]
+      inputs:
+        coverage_command:
+          type: string-list
+          default: ["vitest run --coverage.enabled --coverage.provider=v8 --coverage.reporter=lcov --coverage.reportsDirectory={reports}"]
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+        core_paths:
+          type: string-list
+          default: ["none"]
+          item_pattern: "^(?:none|[A-Za-z0-9_.@-][A-Za-z0-9_./@-]*)$"
+      checks:
+        - id: coverage
+          kind: command-coverage
+          stage: verify
+          params:
+            input: coverage_command
+            tool_dir: node_modules/.bin
+            format: lcov
+            report: "{reports}/lcov.info"
+            sources: '^(?!(?:.*/)?(?:node_modules|dist|build|coverage)/).*(?<!\.test|\.spec|\.d)\.[cm]?[jt]sx?$'
+            core_min: 100
+            changed_min: 80
+
+    typescript-e2e:
+      version: 0.1.0
+      description: Require the project's end-to-end suite to pass at least one test for TypeScript changes.
+      details: "Verify runs Playwright (`playwright test --reporter=junit`) and reads its JUnit report: at least one test must pass. A run whose every test skipped (a missing browser or service, say) cannot count and is reported as unable to run; a suite that finds no test fails, as Playwright does by default. The command can be replaced by the project's own if it writes JUnit XML to {reports}/junit.xml, or set to disabled. Without --changed, .railguard/verify.sh runs the same command and applies the same rule to the report."
+      applies:
+        languages: [typescript]
+      executables: [node]
+      inputs:
+        e2e_command:
+          type: string-list
+          default: ["PLAYWRIGHT_JUNIT_OUTPUT_FILE={reports}/junit.xml playwright test --reporter=junit"]
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+      checks:
+        - id: e2e
+          kind: command-e2e
+          stage: verify
+          params:
+            input: e2e_command
+            tool_dir: node_modules/.bin
+            report: "{reports}/junit.xml"
+
+    typescript-mutation:
+      version: 0.1.0
+      description: Require every mutant on changed TypeScript lines to be killed.
+      details: "Verify runs StrykerJS on the changed lines of changed sources only (`stryker run --reporters json,clear-text --mutate {changed_ranges}`) and reads its mutation-testing-elements report: a mutant that survives or that no test runs fails the check. The project configures Stryker's test runner (for example @stryker-mutator/vitest-runner in stryker.config.json). Tests and declaration files are not sources. The command can be replaced by the project's own if it writes the report to reports/mutation/mutation.json, or set to disabled. Mutation judges a change, so .railguard/verify.sh leaves it out."
+      applies:
+        languages: [typescript]
+      executables: [node]
+      inputs:
+        mutation_command:
+          type: string-list
+          default: ["stryker run --reporters json,clear-text --mutate {changed_ranges}"]
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+      checks:
+        - id: mutation
+          kind: command-mutation
+          stage: verify
+          params:
+            input: mutation_command
+            tool_dir: node_modules/.bin
+            report: reports/mutation/mutation.json
+            sources: '^(?!(?:.*/)?(?:node_modules|dist|build|coverage)/).*(?<!\.test|\.spec|\.d)\.[cm]?[jt]sx?$'
+
     change-guard:
       version: 0.1.0
       description: Block changes that silence checks, delete tests or grow past a reviewable size; the agent justifies a removed test with a reason, and only a person accepts the rest, with a Railguard-Allow trailer or by approving the pull request.

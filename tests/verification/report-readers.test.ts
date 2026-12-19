@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readCoberturaReport } from "../../src/adapters/verification/reports/cobertura-report.js";
+import { readJacocoReport } from "../../src/adapters/verification/reports/jacoco-report.js";
 import { readJunitReport } from "../../src/adapters/verification/reports/junit-report.js";
 import { readLcovReport } from "../../src/adapters/verification/reports/lcov-report.js";
 import { UnreadableReportError } from "../../src/adapters/verification/reports/report-paths.js";
@@ -157,6 +158,10 @@ const golangciSarif = JSON.stringify({
   }],
 });
 
+// What JaCoCo 0.8.12 wrote for com/example/shop/Price.java after a run that called clamp(-1, 0, 5),
+// without its session line.
+const jacocoXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1.1//EN" "report.dtd"><report name="shop"><package name="com/example/shop"><class name="com/example/shop/Price" sourcefilename="Price.java"><method name="&lt;init&gt;" desc="()V" line="3"><counter type="INSTRUCTION" missed="3" covered="0"/><counter type="LINE" missed="1" covered="0"/><counter type="COMPLEXITY" missed="1" covered="0"/><counter type="METHOD" missed="1" covered="0"/></method><method name="clamp" desc="(III)I" line="5"><counter type="INSTRUCTION" missed="7" covered="5"/><counter type="BRANCH" missed="3" covered="1"/><counter type="LINE" missed="3" covered="2"/><counter type="COMPLEXITY" missed="2" covered="1"/><counter type="METHOD" missed="0" covered="1"/></method><method name="main" desc="([Ljava/lang/String;)V" line="15"><counter type="INSTRUCTION" missed="0" covered="7"/><counter type="LINE" missed="0" covered="2"/><counter type="COMPLEXITY" missed="0" covered="1"/><counter type="METHOD" missed="0" covered="1"/></method><counter type="INSTRUCTION" missed="10" covered="12"/><counter type="BRANCH" missed="3" covered="1"/><counter type="LINE" missed="4" covered="4"/><counter type="COMPLEXITY" missed="3" covered="2"/><counter type="METHOD" missed="1" covered="2"/><counter type="CLASS" missed="0" covered="1"/></class><sourcefile name="Price.java"><line nr="3" mi="3" ci="0" mb="0" cb="0"/><line nr="5" mi="0" ci="3" mb="1" cb="1"/><line nr="6" mi="0" ci="2" mb="0" cb="0"/><line nr="8" mi="3" ci="0" mb="2" cb="0"/><line nr="9" mi="2" ci="0" mb="0" cb="0"/><line nr="11" mi="2" ci="0" mb="0" cb="0"/><line nr="15" mi="0" ci="6" mb="0" cb="0"/><line nr="16" mi="0" ci="1" mb="0" cb="0"/><counter type="INSTRUCTION" missed="10" covered="12"/><counter type="BRANCH" missed="3" covered="1"/><counter type="LINE" missed="4" covered="4"/><counter type="COMPLEXITY" missed="3" covered="2"/><counter type="METHOD" missed="1" covered="2"/><counter type="CLASS" missed="0" covered="1"/></sourcefile><counter type="INSTRUCTION" missed="10" covered="12"/><counter type="BRANCH" missed="3" covered="1"/><counter type="LINE" missed="4" covered="4"/><counter type="COMPLEXITY" missed="3" covered="2"/><counter type="METHOD" missed="1" covered="2"/><counter type="CLASS" missed="0" covered="1"/></package><counter type="INSTRUCTION" missed="10" covered="12"/><counter type="BRANCH" missed="3" covered="1"/><counter type="LINE" missed="4" covered="4"/><counter type="COMPLEXITY" missed="3" covered="2"/><counter type="METHOD" missed="1" covered="2"/><counter type="CLASS" missed="0" covered="1"/></report>`;
+
 describe("JUnit XML", () => {
   it("reads every test case with its status and the reason it did not pass", () => {
     expect(readJunitReport(vitestJunit).cases).toEqual([
@@ -232,6 +237,18 @@ describe("line coverage", () => {
     expect(ts).toMatchObject({ covered: 1, total: 2 });
     expect([...ts.uncovered]).toEqual([["src/sum.ts", [3]]]);
     expect(py).toMatchObject({ covered: 2, total: 3 });
+  });
+});
+
+describe("JaCoCo XML", () => {
+  it("places each source file under its source root and counts a line as run when it covered an instruction", () => {
+    const lines = readJacocoReport(jacocoXml, "src/main/java");
+
+    expect([...lines.keys()]).toEqual(["src/main/java/com/example/shop/Price.java"]);
+    expect([...lines.get("src/main/java/com/example/shop/Price.java")!]).toEqual([
+      [3, 0], [5, 3], [6, 2], [8, 0], [9, 0], [11, 0], [15, 6], [16, 1],
+    ]);
+    expect(() => readJacocoReport("<coverage/>", ".")).toThrow(UnreadableReportError);
   });
 });
 
