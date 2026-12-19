@@ -18,7 +18,7 @@ export interface EngineVersions {
 }
 
 /** What makes a cached version worth keeping, in the order a reader looks for it. */
-export function engineMarks(version: string, view: EngineVersionsView): string[] {
+function engineMarks(version: string, view: EngineVersionsView): string[] {
   return [
     ...(version === view.pinned ? ["this repository"] : []),
     ...(version === view.running ? ["running"] : []),

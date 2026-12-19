@@ -33,13 +33,14 @@ import {
 } from "./loaders/instruction-fragment.js";
 import { loadMcp, type McpDefinition } from "./loaders/mcp.js";
 import { loadPack, type PackDefinition } from "./loaders/pack.js";
-import { diagnostic, errorMessage, type LoadedComponent, type SourceFile } from "./loaders/shared.js";
+import { diagnostic, type LoadedComponent, type SourceFile } from "./loaders/shared.js";
 import { sourceModes, type SourceModeOf } from "./source-modes.js";
 import { loadSkill, type SkillDefinition } from "./loaders/skill.js";
 import {
   loadVerificationProfile,
   type VerificationProfileDefinition,
 } from "./loaders/verification-profile.js";
+import { errorMessage } from "../shared/error-message.js";
 
 interface RailguardAuthoring {
   readonly schema: "railguard/v1";

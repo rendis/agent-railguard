@@ -35,6 +35,7 @@ import type {
 import { NodeRepositoryInventory } from "../repository-inventory/node-repository-inventory.js";
 import { posixFileModes, sameFileMode } from "../file-mode/file-mode.js";
 import { recordExecutableBits, type ExecutableBitRecorder } from "../git/executable-bits.js";
+import { errorMessage } from "../../../shared/error-message.js";
 
 type ReadyPlan = Extract<DurableProjectPlan, { readonly kind: "ready" }>;
 
@@ -661,8 +662,4 @@ function destinationPath(root: string, path: RelativePosixPath): string {
 
 function isNodeError(error: unknown, code: string): boolean {
   return error instanceof Error && "code" in error && error.code === code;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

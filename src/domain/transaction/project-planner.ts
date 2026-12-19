@@ -41,6 +41,7 @@ import type {
   ReadyPortableLock,
   TransactionOperation,
 } from "./model.js";
+import { errorMessage } from "../../shared/error-message.js";
 
 const maximumManagedContainerBytes = 4 * 1024 * 1024;
 const desiredPath = relativePosixPath(".railguard/project.yaml");
@@ -1271,8 +1272,4 @@ function blocked(
       ...Diagnostic[],
     ],
   });
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

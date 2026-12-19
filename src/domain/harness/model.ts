@@ -44,7 +44,3 @@ export interface HarnessAdapter {
   inspect(snapshot: RepositorySnapshot): Promise<HarnessInspection>;
   project(resolution: ReadyResolution, catalog: CatalogSnapshot): HarnessProjection;
 }
-
-export interface ProjectedPath {
-  readonly path: RelativePosixPath;
-}

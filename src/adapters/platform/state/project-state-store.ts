@@ -21,6 +21,7 @@ import {
   relativePosixPath,
   type Diagnostic,
 } from "../../../domain/shared/types.js";
+import { errorMessage } from "../../../shared/error-message.js";
 
 const maximumLockBytes = 8 * 1024 * 1024;
 
@@ -137,10 +138,6 @@ function unsafeDesired(
     kind: "invalid",
     diagnostics: Object.freeze([diagnostic]) as readonly [Diagnostic],
   });
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function isNodeError(error: unknown, code: string): boolean {

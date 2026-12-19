@@ -9,6 +9,7 @@ import {
   type LanguageId,
 } from "../../domain/shared/types.js";
 import type { ContentSource, ResolvedContentSource } from "./content-source.js";
+import { errorMessage } from "../../shared/error-message.js";
 
 export interface SourcedCatalogOptions {
   readonly source: ContentSource;
@@ -87,8 +88,4 @@ function sourceDiagnostic(source: ResolvedContentSource): Diagnostic {
     impact: "This source is authoritative for the current process.",
     action: null,
   });
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

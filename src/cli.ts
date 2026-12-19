@@ -67,6 +67,7 @@ import {
 import type { CatalogComponent } from "./domain/catalog/model.js";
 import { clackUi } from "./tui/clack-ui.js";
 import { runWizard } from "./tui/wizard.js";
+import { errorMessage } from "./shared/error-message.js";
 
 const version = engineVersion;
 
@@ -990,10 +991,6 @@ function isInputError(error: unknown): boolean {
 
 function nextStep(error: unknown): string {
   return error instanceof CommandInputError && error.nextStep !== undefined ? error.nextStep : correctInputStep;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function addDetailedHelp(root: Command, catalogCommand: Command, mcpCommand: Command): void {
