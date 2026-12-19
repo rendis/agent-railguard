@@ -170,17 +170,68 @@ export function changesForUnit(changes: ChangeSet, unitRoot: string, unitRoots: 
   });
 }
 
+/** What a unit shares with the units of its languages around it, to tell which changes reach it. */
+export interface UnitSurroundings {
+  /** Roots of the units of the unit's languages that hold it: a workspace's root, a parent build. */
+  readonly above: readonly string[];
+  /** Roots of every unit of the repository, whatever its language. */
+  readonly units: readonly string[];
+  /** The unit's languages, which name their source files and the directories a build shares. */
+  readonly languages: readonly string[];
+}
+
+// A requirements or constraints file is a text file a Python build reads.
+const documentation = /(?:\.(?:md|mdx|rst|adoc)|(?<!(?:^|\/)(?:requirements|constraints)[^/]*)\.txt|(?:^|\/)(?:LICENSE[^/]*|\.gitignore|\.gitattributes))$/u;
+
+/** Source files by language: one changes the unit that holds it and the units that use it, no other. */
+const sourceFiles: Readonly<Record<string, RegExp>> = {
+  go: /\.go$/u,
+  java: /\.(?:java|kt|groovy|scala)$/u,
+  javascript: /\.[cm]?jsx?$/u,
+  python: /\.py$/u,
+  rust: /\.rs$/u,
+  typescript: /\.[cm]?[jt]sx?$/u,
+};
+
 /**
- * Whether the change touched a file directly in a directory above the unit, which the unit's tools
- * inherit: a lockfile, a root manifest or shared configuration. Documentation does not count.
+ * Directories a build tool reads from any directory above a project, by its documented lookup:
+ * Cargo's `.cargo/` configuration, Maven's `.mvn/`, Gradle's `buildSrc/`.
  */
-export function inheritsChange(changes: ChangeSet, unitRoot: string): boolean {
+const sharedDirectories: Readonly<Record<string, readonly string[]>> = {
+  java: [".mvn", "buildSrc"],
+  rust: [".cargo"],
+};
+
+/**
+ * Whether the change touched a file the unit's tools inherit. No build tool lists the files it
+ * shares between its modules, so the rule errs towards running a unit:
+ *
+ * - a file directly in a directory above the unit: a lockfile, a root manifest, shared settings;
+ * - a file in a directory a build tool reads from above (`.cargo/`, `.mvn/`, `buildSrc/`);
+ * - a file that is no source code and belongs to a unit of the same language that holds this one
+ *   (a workspace's root), outside every other unit and every hidden directory: a version catalog,
+ *   lint rules, a build's own scripts.
+ *
+ * Documentation does not count.
+ */
+export function inheritsChange(changes: ChangeSet, unitRoot: string, surroundings?: UnitSurroundings): boolean {
   if (unitRoot === ".") return false;
   const parts = unitRoot.split("/");
   const above = new Set(parts.map((_, index) => parts.slice(0, index).join("/")));
+  const shared = (surroundings?.languages ?? []).flatMap((language) => sharedDirectories[language] ?? []);
+  const source = (surroundings?.languages ?? []).flatMap((language) => sourceFiles[language] ?? []);
+  const within = (path: string, root: string) => root === "." || path.startsWith(`${root}/`);
+  const owners = (surroundings?.above ?? []).filter((root) => root !== unitRoot && within(`${unitRoot}/`, root));
+  const others = (root: string) => (surroundings?.units ?? []).filter((unit) => unit !== root && within(`${unit}/`, root));
   return [...changes.files.keys(), ...changes.deleted].some((path) => {
+    if (documentation.test(path)) return false;
     const slash = path.lastIndexOf("/");
-    return above.has(slash < 0 ? "" : path.slice(0, slash)) && !/(?:\.(?:md|mdx|txt|rst|adoc)|(?:^|\/)(?:LICENSE[^/]*|\.gitignore|\.gitattributes))$/u.test(path);
+    if (above.has(slash < 0 ? "" : path.slice(0, slash))) return true;
+    if (shared.some((name) => [...above].some((directory) => path.startsWith(`${directory === "" ? "" : `${directory}/`}${name}/`)))) return true;
+    if (source.some((pattern) => pattern.test(path))) return false;
+    return owners.some((root) => within(path, root)
+      && !others(root).some((unit) => within(path, unit))
+      && !(root === "." ? path : path.slice(root.length + 1)).split("/").slice(0, -1).some((segment) => segment.startsWith(".")));
   });
 }
 

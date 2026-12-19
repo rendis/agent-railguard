@@ -152,6 +152,40 @@ describe("Stack adapter contract", () => {
     }
   });
 
+  it("takes a Gradle settings file as a build root, and records the parent POM beside a unit and the builds it includes", async () => {
+    const parent = (path?: string) => `<project><parent><artifactId>p</artifactId>${path === undefined ? "" : `<relativePath>${path}</relativePath>`}</parent></project>\n`;
+    const repository = await createTempRepository({
+      "g/settings.gradle.kts": 'include("app")\nincludeBuild("../shared")\nincludeBuild(file("build-logic"))\n',
+      "g/app/build.gradle.kts": "plugins { java }\n",
+      "g/build-logic/settings.gradle.kts": "",
+      "shared/settings.gradle": "",
+      "shared/build.gradle": "plugins { id 'java' }\n",
+      "m/parent/pom.xml": "<project><modules><module>../a</module></modules></project>\n",
+      "m/a/pom.xml": parent("../parent"),
+      "m/b/pom.xml": parent("../parent/pom.xml"),
+      "m/b/c/pom.xml": parent(),
+      "m/alone/pom.xml": parent(""),
+    });
+    try {
+      const assessment = await new DefaultRepositoryAssessment(registeredStackAdapters()).assess(await new NodeRepositoryInventory().snapshot(repository.root));
+      const dependsOn = Object.fromEntries(assessment.projectUnits.map((unit) => [unit.root, unit.dependsOn ?? []]));
+
+      expect(dependsOn).toEqual({
+        "g": ["g/build-logic", "shared"],
+        "g/app": [],
+        "g/build-logic": [],
+        "m/a": ["m/parent"],
+        "m/alone": [],
+        "m/b": ["m/parent"],
+        "m/b/c": [],
+        "m/parent": [],
+        "shared": [],
+      });
+    } finally {
+      await repository.cleanup();
+    }
+  });
+
   it("combines a mixed monorepo and reports lockfile ambiguity as non-blocking evidence", async () => {
     const repository = await createTempRepository({
       "services/api/go.mod": "module example.com/api\n",

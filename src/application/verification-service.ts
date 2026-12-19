@@ -215,6 +215,7 @@ export class VerificationService {
     const exclusive: (() => Promise<void>)[] = [];
     // How each result's check judges another checkout of the repository, for earlier approvals.
     const reruns = new Map<CheckResult, (root: string) => Promise<CheckOutcome>>();
+    const allRoots = projectUnits.map((unit) => unit.root as string);
     for (const profile of profiles()) {
       const inputs = profileInputs(profile, selectedInputs.get(profile.ref));
       const checks = profile.checks.filter(
@@ -251,9 +252,10 @@ export class VerificationService {
           const scoped = (judged: ChangeSet) => changesForUnit(judged, unit, unitRoots);
           // A unit inherits a change above it, and one in a unit it depends on, directly or not:
           // its own tests may break on what it uses.
-          const reaches = (judged: ChangeSet, root: string) => !unitUnchanged(changesForUnit(judged, root, unitRoots), root) || inheritsChange(judged, root);
+          const surroundings = { above: unitRoots, units: allRoots, languages: profile.applies?.languages ?? [] };
+          const reaches = (judged: ChangeSet, root: string) => !unitUnchanged(changesForUnit(judged, root, unitRoots), root) || inheritsChange(judged, root, surroundings);
           const inherits = (judged: ChangeSet) => unitRoots.length > 0
-            && (inheritsChange(judged, unit) || (closures.get(unit) ?? []).some((root) => reaches(judged, root)));
+            && (inheritsChange(judged, unit, surroundings) || (closures.get(unit) ?? []).some((root) => reaches(judged, root)));
           const untouched = (judged: ChangeSet) => unitUnchanged(scoped(judged), unit) && !inherits(judged);
           const checkRequest = (repositoryRoot: string, judged: ChangeSet): CheckRequest => ({
             repositoryRoot,

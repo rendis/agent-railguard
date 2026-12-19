@@ -599,14 +599,16 @@ catalog:
     java-quality:
       version: 0.1.0
       description: "Run `railguard check --changed` while developing and `railguard verify --changed` before delivery for Java changes."
-      details: "Run the project's own build tool, judged by its exit status: Maven when the unit has a pom.xml, else Gradle. Each runs through the build's wrapper (`mvnw`, `gradlew`), found from the unit up to the repository root as Maven and Gradle recommend, or the installed `mvn` or `gradle` without one. Spotless checks the formatting (`mvn -q com.diffplug.spotless:spotless-maven-plugin:check` or `spotlessCheck`, which need the plugin configured in the build) and the build compiles and runs the unit tests of the module and, when judging a change, of the modules that depend on it (the verify script runs every unit, so each tests itself): a Maven module runs from its reactor's root (`mvn -q -pl <module> -am -amd test`, from the outermost pom.xml above it that lists it as a module, through any aggregators between them; a project no pom lists runs on its own), which also resolves its sibling modules, and Gradle runs the `test` of the projects its own `buildDependents` plan names; the coverage, end-to-end and mutation commands run a Maven module the same way with `-am`. The tests run with the compiler checks the build configures (Error Prone with NullAway is the common choice). A build tool that is not installed makes its check unavailable, never a pass. Each command can be replaced or set to disabled."
+      details: "Run the project's own build tool, judged by its exit status: Maven when the unit has a pom.xml, else Gradle. Each runs through the build's wrapper (`mvnw`, `gradlew`), found from the unit up to the repository root as Maven and Gradle recommend, or the installed `mvn` or `gradle` without one. Spotless checks the formatting (`mvn -q com.diffplug.spotless:spotless-maven-plugin:check` or `spotlessCheck`, which need the plugin configured in the build) and the build compiles and runs the unit tests of the module and, when judging a change, of the modules that depend on it when the change touches the module itself: a Maven module runs from its reactor's root (`mvn -q -pl <module> -am -amd test`, from the outermost pom.xml that lists it as a module, above it through any aggregators between them or as its `<relativePath>` parent in a sibling directory; a project no pom lists runs on its own), which also resolves its sibling modules, and Gradle runs the `test` of the projects its own `buildDependents` plan names. The verify script runs every unit, so there each module is tested once: a reactor's root runs its modules, and a module is left to it once Maven confirms (`validate`) that it sits in that reactor; when judging a change the root runs alone (`-N`). Gradle skips there, as up to date, the tests its build already ran; the coverage, end-to-end and mutation commands run a Maven module the same way with `-am`. The tests run with the compiler checks the build configures (Error Prone with NullAway is the common choice). A build tool that is not installed makes its check unavailable, never a pass. Each command can be replaced or set to disabled."
       applies:
         languages: [java]
       executables: [java]
       inputs:
         format_command:
           type: string-list
-          default: ["if [ -f pom.xml ]; then {nearest:mvnw|mvn} -q com.diffplug.spotless:spotless-maven-plugin:check; else {nearest:gradlew|gradle} -q spotlessCheck; fi"]
+          default:
+            - >-
+              if [ -f pom.xml ]; then "$mvn" -q -N com.diffplug.spotless:spotless-maven-plugin:check; else "$gradle" -q spotlessCheck; fi
           max_items: 1
           item_pattern: "^[^\\n]+$"
         test_command:
@@ -614,14 +616,11 @@ catalog:
           default:
             - >-
               if [ -f pom.xml ]; then
-              rel=$(git rev-parse --show-prefix 2>/dev/null); rel=${rel%/}; top=.; mod=; up=; down=; t=;
-              while [ -n "$rel" ]; do seg=${rel##*/}; rel=${rel%"$seg"}; rel=${rel%/}; up=../$up; down=$seg${down:+/$down}; t=$seg${t:+/$t};
-              if [ -f "${up}pom.xml" ] && tr -d ' \t\r\n' < "${up}pom.xml" | grep -qF -e "<module>$t</module>" -e "<subproject>$t</subproject>";
-              then top=${up%/}; mod=$down; t=; fi; done;
-              {nearest:mvnw|mvn} -q -f "$top/pom.xml" ${mod:+-pl "$mod" -am ${RAILGUARD_CHANGED:+-amd}} test;
+              if [ -n "$mod" ] && [ -z "$RAILGUARD_CHANGED" ] && "$mvn" -q -f "$top/pom.xml" -pl "$mod" validate >/dev/null 2>&1; then skip "The reactor at $top runs this module with the rest of its build"; fi;
+              "$mvn" -q -f "$top/pom.xml" ${mod:+-pl "$mod" -am $amd} $alone test;
               else
-              tasks=${RAILGUARD_CHANGED:+$({nearest:gradlew|gradle} -q buildDependents --dry-run 2>/dev/null | tr -d '\r' | sed -n 's/^\(.*\):buildDependents SKIPPED$/\1:test/p' | tr '\n' ' ')};
-              {nearest:gradlew|gradle} -q ${tasks:-test};
+              tasks=; [ -z "$amd" ] || tasks=$("$gradle" -q buildDependents --dry-run 2>/dev/null | tr -d '\r' | sed -n 's/^\(.*\):buildDependents SKIPPED$/\1:test/p' | tr '\n' ' ');
+              "$gradle" -q ${tasks:-test};
               fi
           max_items: 1
           item_pattern: "^[^\\n]+$"
@@ -631,11 +630,39 @@ catalog:
           stage: check
           params:
             input: "format_command"
+            prelude: >-
+              mvn={nearest:mvnw|mvn}; gradle={nearest:gradlew|gradle}; top=.; mod=;
+              if [ -f pom.xml ]; then
+              rel=$(git rev-parse --show-prefix 2>/dev/null); rel=${rel%/}; up=; down=; t=;
+              while [ -n "$rel" ]; do seg=${rel##*/}; rel=${rel%"$seg"}; rel=${rel%/}; up=../$up; down=$seg${down:+/$down}; t=$seg${t:+/$t};
+              if [ -f "${up}pom.xml" ] && tr -d ' \t\r\n' < "${up}pom.xml" | grep -qF -e "<module>$t</module>" -e "<subproject>$t</subproject>";
+              then top=${up%/}; mod=$down; t=; fi; done;
+              if [ -z "$mod" ]; then
+              parent=$(tr -d ' \t\r\n' < pom.xml | sed -n 's/.*<parent>.*<relativePath>\([^<]*\)<\/relativePath>.*<\/parent>.*/\1/p'); parent=${parent%pom.xml}; parent=${parent%/};
+              if [ -n "$parent" ] && [ -f "$parent/pom.xml" ]; then
+              for m in $(tr -d ' \t\r\n' < "$parent/pom.xml" | grep -oE '<(module|subproject)>[^<]*</' | sed 's/<[^>]*>//; s/<\/$//'); do
+              if [ "$(cd "$parent/$m" 2>/dev/null && pwd -P)" = "$(pwd -P)" ]; then top=$parent; mod=$m; fi; done;
+              fi; fi; fi;
+              alone=; amd=; if [ -n "$RAILGUARD_CHANGED" ]; then amd=-amd; [ -n "$mod" ] || alone=-N; fi
         - id: test
           kind: command
           stage: check
           params:
             input: "test_command"
+            prelude: >-
+              mvn={nearest:mvnw|mvn}; gradle={nearest:gradlew|gradle}; top=.; mod=;
+              if [ -f pom.xml ]; then
+              rel=$(git rev-parse --show-prefix 2>/dev/null); rel=${rel%/}; up=; down=; t=;
+              while [ -n "$rel" ]; do seg=${rel##*/}; rel=${rel%"$seg"}; rel=${rel%/}; up=../$up; down=$seg${down:+/$down}; t=$seg${t:+/$t};
+              if [ -f "${up}pom.xml" ] && tr -d ' \t\r\n' < "${up}pom.xml" | grep -qF -e "<module>$t</module>" -e "<subproject>$t</subproject>";
+              then top=${up%/}; mod=$down; t=; fi; done;
+              if [ -z "$mod" ]; then
+              parent=$(tr -d ' \t\r\n' < pom.xml | sed -n 's/.*<parent>.*<relativePath>\([^<]*\)<\/relativePath>.*<\/parent>.*/\1/p'); parent=${parent%pom.xml}; parent=${parent%/};
+              if [ -n "$parent" ] && [ -f "$parent/pom.xml" ]; then
+              for m in $(tr -d ' \t\r\n' < "$parent/pom.xml" | grep -oE '<(module|subproject)>[^<]*</' | sed 's/<[^>]*>//; s/<\/$//'); do
+              if [ "$(cd "$parent/$m" 2>/dev/null && pwd -P)" = "$(pwd -P)" ]; then top=$parent; mod=$m; fi; done;
+              fi; fi; fi;
+              alone=; amd=; if [ -n "$RAILGUARD_CHANGED" ]; then amd=-amd; [ -n "$mod" ] || alone=-N; fi
             # Maven builds share target/ and hold no lock on it; Gradle builds share build/.
             exclusive: true
 
@@ -652,16 +679,13 @@ catalog:
           default:
             - >-
               if [ -f pom.xml ]; then
-              rel=$(git rev-parse --show-prefix 2>/dev/null); rel=${rel%/}; top=.; mod=; up=; down=; t=;
-              while [ -n "$rel" ]; do seg=${rel##*/}; rel=${rel%"$seg"}; rel=${rel%/}; up=../$up; down=$seg${down:+/$down}; t=$seg${t:+/$t};
-              if [ -f "${up}pom.xml" ] && tr -d ' \t\r\n' < "${up}pom.xml" | grep -qF -e "<module>$t</module>" -e "<subproject>$t</subproject>";
-              then top=${up%/}; mod=$down; t=; fi; done;
-              rm -rf target/site/jacoco target/jacoco.exec &&
-              {nearest:mvnw|mvn} -q -f "$top/pom.xml" ${mod:+-pl "$mod" -am} org.jacoco:jacoco-maven-plugin:prepare-agent test org.jacoco:jacoco-maven-plugin:report &&
-              cp target/site/jacoco/jacoco.xml {reports}/jacoco.xml;
+              if [ -n "$mod" ] && [ -z "$RAILGUARD_CHANGED" ] && "$mvn" -q -f "$top/pom.xml" -pl "$mod" validate >/dev/null 2>&1; then skip "The reactor at $top runs this module with the rest of its build"; fi;
+              rm -rf target/site/jacoco target/jacoco.exec
+              && "$mvn" -q -f "$top/pom.xml" ${mod:+-pl "$mod" -am} $alone org.jacoco:jacoco-maven-plugin:prepare-agent test org.jacoco:jacoco-maven-plugin:report
+              && { cp target/site/jacoco/jacoco.xml {reports}/jacoco.xml 2>/dev/null || :; };
               else
-              rm -rf build/reports/jacoco/test && {nearest:gradlew|gradle} -q test jacocoTestReport &&
-              cp build/reports/jacoco/test/jacocoTestReport.xml {reports}/jacoco.xml;
+              rm -rf build/reports/jacoco/test && "$gradle" -q test jacocoTestReport
+              && { cp build/reports/jacoco/test/jacocoTestReport.xml {reports}/jacoco.xml 2>/dev/null || :; };
               fi
           max_items: 1
           item_pattern: "^[^\\n]+$"
@@ -675,6 +699,20 @@ catalog:
           stage: verify
           params:
             input: "coverage_command"
+            prelude: >-
+              mvn={nearest:mvnw|mvn}; gradle={nearest:gradlew|gradle}; top=.; mod=;
+              if [ -f pom.xml ]; then
+              rel=$(git rev-parse --show-prefix 2>/dev/null); rel=${rel%/}; up=; down=; t=;
+              while [ -n "$rel" ]; do seg=${rel##*/}; rel=${rel%"$seg"}; rel=${rel%/}; up=../$up; down=$seg${down:+/$down}; t=$seg${t:+/$t};
+              if [ -f "${up}pom.xml" ] && tr -d ' \t\r\n' < "${up}pom.xml" | grep -qF -e "<module>$t</module>" -e "<subproject>$t</subproject>";
+              then top=${up%/}; mod=$down; t=; fi; done;
+              if [ -z "$mod" ]; then
+              parent=$(tr -d ' \t\r\n' < pom.xml | sed -n 's/.*<parent>.*<relativePath>\([^<]*\)<\/relativePath>.*<\/parent>.*/\1/p'); parent=${parent%pom.xml}; parent=${parent%/};
+              if [ -n "$parent" ] && [ -f "$parent/pom.xml" ]; then
+              for m in $(tr -d ' \t\r\n' < "$parent/pom.xml" | grep -oE '<(module|subproject)>[^<]*</' | sed 's/<[^>]*>//; s/<\/$//'); do
+              if [ "$(cd "$parent/$m" 2>/dev/null && pwd -P)" = "$(pwd -P)" ]; then top=$parent; mod=$m; fi; done;
+              fi; fi; fi;
+              alone=; amd=; if [ -n "$RAILGUARD_CHANGED" ]; then amd=-amd; [ -n "$mod" ] || alone=-N; fi
             format: "jacoco"
             source_root: "src/main/java"
             report: "{reports}/jacoco.xml"
@@ -696,15 +734,9 @@ catalog:
           default:
             - >-
               if [ -f pom.xml ]; then
-              rel=$(git rev-parse --show-prefix 2>/dev/null); rel=${rel%/}; top=.; mod=; up=; down=; t=;
-              while [ -n "$rel" ]; do seg=${rel##*/}; rel=${rel%"$seg"}; rel=${rel%/}; up=../$up; down=$seg${down:+/$down}; t=$seg${t:+/$t};
-              if [ -f "${up}pom.xml" ] && tr -d ' \t\r\n' < "${up}pom.xml" | grep -qF -e "<module>$t</module>" -e "<subproject>$t</subproject>";
-              then top=${up%/}; mod=$down; t=; fi; done;
-              rm -rf target/failsafe-reports && {nearest:mvnw|mvn} -q -f "$top/pom.xml" ${mod:+-pl "$mod" -am} verify &&
-              cp -R target/failsafe-reports {reports}/junit;
+              rm -rf target/failsafe-reports && "$mvn" -q -f "$top/pom.xml" ${mod:+-pl "$mod" -am} verify && cp -R target/failsafe-reports {reports}/junit;
               else
-              rm -rf build/test-results/integrationTest && {nearest:gradlew|gradle} -q integrationTest &&
-              cp -R build/test-results/integrationTest {reports}/junit;
+              rm -rf build/test-results/integrationTest && "$gradle" -q integrationTest && cp -R build/test-results/integrationTest {reports}/junit;
               fi
           max_items: 1
           item_pattern: "^[^\\n]+$"
@@ -714,6 +746,20 @@ catalog:
           stage: verify
           params:
             input: "e2e_command"
+            prelude: >-
+              mvn={nearest:mvnw|mvn}; gradle={nearest:gradlew|gradle}; top=.; mod=;
+              if [ -f pom.xml ]; then
+              rel=$(git rev-parse --show-prefix 2>/dev/null); rel=${rel%/}; up=; down=; t=;
+              while [ -n "$rel" ]; do seg=${rel##*/}; rel=${rel%"$seg"}; rel=${rel%/}; up=../$up; down=$seg${down:+/$down}; t=$seg${t:+/$t};
+              if [ -f "${up}pom.xml" ] && tr -d ' \t\r\n' < "${up}pom.xml" | grep -qF -e "<module>$t</module>" -e "<subproject>$t</subproject>";
+              then top=${up%/}; mod=$down; t=; fi; done;
+              if [ -z "$mod" ]; then
+              parent=$(tr -d ' \t\r\n' < pom.xml | sed -n 's/.*<parent>.*<relativePath>\([^<]*\)<\/relativePath>.*<\/parent>.*/\1/p'); parent=${parent%pom.xml}; parent=${parent%/};
+              if [ -n "$parent" ] && [ -f "$parent/pom.xml" ]; then
+              for m in $(tr -d ' \t\r\n' < "$parent/pom.xml" | grep -oE '<(module|subproject)>[^<]*</' | sed 's/<[^>]*>//; s/<\/$//'); do
+              if [ "$(cd "$parent/$m" 2>/dev/null && pwd -P)" = "$(pwd -P)" ]; then top=$parent; mod=$m; fi; done;
+              fi; fi; fi;
+              alone=; amd=; if [ -n "$RAILGUARD_CHANGED" ]; then amd=-amd; [ -n "$mod" ] || alone=-N; fi
             report: "{reports}/junit"
             exclusive: true
 
@@ -730,19 +776,12 @@ catalog:
           default:
             - >-
               if [ -f pom.xml ]; then
-              rel=$(git rev-parse --show-prefix 2>/dev/null); rel=${rel%/}; top=.; mod=; up=; down=; t=;
-              while [ -n "$rel" ]; do seg=${rel##*/}; rel=${rel%"$seg"}; rel=${rel%/}; up=../$up; down=$seg${down:+/$down}; t=$seg${t:+/$t};
-              if [ -f "${up}pom.xml" ] && tr -d ' \t\r\n' < "${up}pom.xml" | grep -qF -e "<module>$t</module>" -e "<subproject>$t</subproject>";
-              then top=${up%/}; mod=$down; t=; fi; done;
-              {nearest:mvnw|mvn} -q -f "$top/pom.xml" ${mod:+-pl "$mod" -am} test-compile org.pitest:pitest-maven:mutationCoverage
-              -DtargetClasses={changed_classes} -DfailWhenNoMutations=false -DoutputFormats=XML
-              -DtimestampedReports=false -DreportsDirectory={reports} > {reports}/pit.log 2>&1;
+              "$mvn" -q -f "$top/pom.xml" ${mod:+-pl "$mod" -am} test-compile org.pitest:pitest-maven:mutationCoverage -DtargetClasses={changed_classes} -DfailWhenNoMutations=false -DoutputFormats=XML -DtimestampedReports=false -DreportsDirectory={reports} > {reports}/pit.log 2>&1;
               status=$?; cat {reports}/pit.log;
-              if [ "$status" -eq 0 ] && [ ! -f {reports}/mutations.xml ] && grep -q 'No mutations found' {reports}/pit.log;
-              then echo '<mutations/>' > {reports}/mutations.xml; fi;
+              if [ "$status" -eq 0 ] && [ ! -f {reports}/mutations.xml ] && grep -q 'No mutations found' {reports}/pit.log; then echo '<mutations/>' > {reports}/mutations.xml; fi;
               [ "$status" -eq 0 ];
               else
-              rm -rf build/reports/pitest && {nearest:gradlew|gradle} -q pitest && cp build/reports/pitest/mutations.xml {reports}/mutations.xml;
+              rm -rf build/reports/pitest && "$gradle" -q pitest && cp build/reports/pitest/mutations.xml {reports}/mutations.xml;
               fi
           max_items: 1
           item_pattern: "^[^\\n]+$"
@@ -752,6 +791,20 @@ catalog:
           stage: verify
           params:
             input: mutation_command
+            prelude: >-
+              mvn={nearest:mvnw|mvn}; gradle={nearest:gradlew|gradle}; top=.; mod=;
+              if [ -f pom.xml ]; then
+              rel=$(git rev-parse --show-prefix 2>/dev/null); rel=${rel%/}; up=; down=; t=;
+              while [ -n "$rel" ]; do seg=${rel##*/}; rel=${rel%"$seg"}; rel=${rel%/}; up=../$up; down=$seg${down:+/$down}; t=$seg${t:+/$t};
+              if [ -f "${up}pom.xml" ] && tr -d ' \t\r\n' < "${up}pom.xml" | grep -qF -e "<module>$t</module>" -e "<subproject>$t</subproject>";
+              then top=${up%/}; mod=$down; t=; fi; done;
+              if [ -z "$mod" ]; then
+              parent=$(tr -d ' \t\r\n' < pom.xml | sed -n 's/.*<parent>.*<relativePath>\([^<]*\)<\/relativePath>.*<\/parent>.*/\1/p'); parent=${parent%pom.xml}; parent=${parent%/};
+              if [ -n "$parent" ] && [ -f "$parent/pom.xml" ]; then
+              for m in $(tr -d ' \t\r\n' < "$parent/pom.xml" | grep -oE '<(module|subproject)>[^<]*</' | sed 's/<[^>]*>//; s/<\/$//'); do
+              if [ "$(cd "$parent/$m" 2>/dev/null && pwd -P)" = "$(pwd -P)" ]; then top=$parent; mod=$m; fi; done;
+              fi; fi; fi;
+              alone=; amd=; if [ -n "$RAILGUARD_CHANGED" ]; then amd=-amd; [ -n "$mod" ] || alone=-N; fi
             format: pit
             report: "{reports}/mutations.xml"
             source_root: "src/main/java"
@@ -762,26 +815,35 @@ catalog:
     rust-quality:
       version: 0.1.0
       description: "Run `railguard check --changed` while developing and `railguard verify --changed` before delivery for Rust changes."
-      details: "Run Cargo's own tools, each judged by its exit status: rustfmt (`cargo fmt --check`), Clippy with warnings as errors (`cargo clippy --all-targets -- -D warnings`) and the tests of the crate and, when judging a change, of the workspace crates that depend on it, as `cargo tree -i` lists them (`cargo test -p …`; projects with cargo-nextest set `cargo nextest run`, which fails when no test runs). The toolchain the project pins in rust-toolchain.toml runs here and in CI. Each command can be replaced or set to disabled."
+      details: "Run Cargo's own tools, each judged by its exit status: rustfmt (`cargo fmt --check`), Clippy with warnings as errors (`cargo clippy --all-targets -- -D warnings`) and the tests of the unit's own crate (`-p <crate>`, as Cargo names the package at the unit) and, when the change touches the crate itself, of the workspace crates that depend on it, as `cargo tree -i` lists them (`cargo test -p …`; a workspace root that holds no crate of its own skips, as its member crates are units; projects with cargo-nextest set `cargo nextest run`, which fails when no test runs). The toolchain the project pins in rust-toolchain.toml runs here and in CI. Each command can be replaced or set to disabled."
       applies:
         languages: [rust]
       executables: [cargo]
       inputs:
         format_command:
           type: string-list
-          default: ["cargo fmt --check"]
+          default:
+            - >-
+              [ -z "$virtual" ] || skip "$virtual"; cargo fmt --check ${crate:+-p "${crate%@*}"}
           max_items: 1
           item_pattern: "^[^\\n]+$"
         lint_command:
           type: string-list
-          default: ["cargo clippy --all-targets -- -D warnings"]
+          default:
+            - >-
+              [ -z "$virtual" ] || skip "$virtual"; cargo clippy ${crate:+-p "$crate"} --all-targets -- -D warnings
           max_items: 1
           item_pattern: "^[^\\n]+$"
         test_command:
           type: string-list
           default:
             - >-
-              cargo test ${RAILGUARD_CHANGED:+$(pkg=$(cargo pkgid 2>/dev/null) && cargo tree --workspace -i "$pkg" --prefix none -e normal,build,dev 2>/dev/null | awk '{print "-p", $1}' | sort -u)}
+              [ -z "$virtual" ] || skip "$virtual";
+              run=${crate:+-p $crate};
+              if [ -n "$crate" ] && [ -n "$RAILGUARD_CHANGED" ]; then
+              users=$(cargo tree --workspace -i "$crate" --prefix none -e normal,build,dev) || exit 1;
+              run=$(printf '%s\n' "$users" | awk '{print "-p", $1"@"substr($2,2)}' | sort -u); fi;
+              cargo test $run
           max_items: 1
           item_pattern: "^[^\\n]+$"
       checks:
@@ -790,18 +852,42 @@ catalog:
           stage: check
           params:
             input: "format_command"
+            prelude: >-
+              [ "$(cargo locate-project --message-format plain 2>/dev/null)" = "$(cargo locate-project --workspace --message-format plain 2>/dev/null)" ]
+              && meta=$(cargo metadata --no-deps --format-version 1 2>/dev/null)
+              && ws=$(printf '%s' "$meta" | sed -n 's/.*"workspace_root":"\([^"]*\)".*/\1/p') && [ -n "$ws" ]
+              && ! printf '%s' "$meta" | grep -qF -e "\"manifest_path\":\"$ws/Cargo.toml\"" -e "\"manifest_path\":\"$ws\\\\Cargo.toml\""
+              && virtual="A virtual manifest holds no crate of its own: its member crates are checked as units";
+              here=$(cargo locate-project --message-format plain 2>/dev/null);
+              crate=$(cargo tree --depth 0 --prefix none 2>/dev/null | grep -F "(${here%?Cargo.toml})" | awk 'NR==1{print $1"@"substr($2,2)}')
             requires: "cargo fmt --version"
         - id: lint
           kind: command
           stage: check
           params:
             input: "lint_command"
+            prelude: >-
+              [ "$(cargo locate-project --message-format plain 2>/dev/null)" = "$(cargo locate-project --workspace --message-format plain 2>/dev/null)" ]
+              && meta=$(cargo metadata --no-deps --format-version 1 2>/dev/null)
+              && ws=$(printf '%s' "$meta" | sed -n 's/.*"workspace_root":"\([^"]*\)".*/\1/p') && [ -n "$ws" ]
+              && ! printf '%s' "$meta" | grep -qF -e "\"manifest_path\":\"$ws/Cargo.toml\"" -e "\"manifest_path\":\"$ws\\\\Cargo.toml\""
+              && virtual="A virtual manifest holds no crate of its own: its member crates are checked as units";
+              here=$(cargo locate-project --message-format plain 2>/dev/null);
+              crate=$(cargo tree --depth 0 --prefix none 2>/dev/null | grep -F "(${here%?Cargo.toml})" | awk 'NR==1{print $1"@"substr($2,2)}')
             requires: "cargo clippy --version"
         - id: test
           kind: command
           stage: check
           params:
             input: "test_command"
+            prelude: >-
+              [ "$(cargo locate-project --message-format plain 2>/dev/null)" = "$(cargo locate-project --workspace --message-format plain 2>/dev/null)" ]
+              && meta=$(cargo metadata --no-deps --format-version 1 2>/dev/null)
+              && ws=$(printf '%s' "$meta" | sed -n 's/.*"workspace_root":"\([^"]*\)".*/\1/p') && [ -n "$ws" ]
+              && ! printf '%s' "$meta" | grep -qF -e "\"manifest_path\":\"$ws/Cargo.toml\"" -e "\"manifest_path\":\"$ws\\\\Cargo.toml\""
+              && virtual="A virtual manifest holds no crate of its own: its member crates are checked as units";
+              here=$(cargo locate-project --message-format plain 2>/dev/null);
+              crate=$(cargo tree --depth 0 --prefix none 2>/dev/null | grep -F "(${here%?Cargo.toml})" | awk 'NR==1{print $1"@"substr($2,2)}')
 
     rust-assurance:
       version: 0.1.0
@@ -813,7 +899,9 @@ catalog:
       inputs:
         coverage_command:
           type: string-list
-          default: ["cargo llvm-cov --lcov --output-path {reports}/lcov.info"]
+          default:
+            - >-
+              [ -z "$virtual" ] || skip "$virtual"; cargo llvm-cov ${crate:+-p "$crate"} --lcov --output-path {reports}/lcov.info
           max_items: 1
           item_pattern: "^[^\\n]+$"
         core_paths:
@@ -826,6 +914,14 @@ catalog:
           stage: verify
           params:
             input: "coverage_command"
+            prelude: >-
+              [ "$(cargo locate-project --message-format plain 2>/dev/null)" = "$(cargo locate-project --workspace --message-format plain 2>/dev/null)" ]
+              && meta=$(cargo metadata --no-deps --format-version 1 2>/dev/null)
+              && ws=$(printf '%s' "$meta" | sed -n 's/.*"workspace_root":"\([^"]*\)".*/\1/p') && [ -n "$ws" ]
+              && ! printf '%s' "$meta" | grep -qF -e "\"manifest_path\":\"$ws/Cargo.toml\"" -e "\"manifest_path\":\"$ws\\\\Cargo.toml\""
+              && virtual="A virtual manifest holds no crate of its own: its member crates are checked as units";
+              here=$(cargo locate-project --message-format plain 2>/dev/null);
+              crate=$(cargo tree --depth 0 --prefix none 2>/dev/null | grep -F "(${here%?Cargo.toml})" | awk 'NR==1{print $1"@"substr($2,2)}')
             requires: "cargo llvm-cov --version"
             format: "lcov"
             report: "{reports}/lcov.info"
@@ -845,9 +941,11 @@ catalog:
           type: string-list
           default:
             - >-
-              pkgs=$(pkg=$(cargo pkgid 2>/dev/null) && cargo tree --workspace -i "$pkg" --prefix none -e normal,build,dev 2>/dev/null | awk '{print $1}' | sort -u | paste -sd, -);
-              cargo test -q $(printf '%s' "$pkgs" | sed 's/[^,][^,]*/-p &/g; s/,/ /g') &&
-              cargo mutants --in-diff {changed_diff} ${pkgs:+--test-package "$pkgs"} --output {reports} --no-shuffle
+              [ -z "$virtual" ] || skip "$virtual";
+              users=$(cargo tree --workspace -i "$crate" --prefix none -e normal,build,dev) || exit 1;
+              pkgs=$(printf '%s\n' "$users" | awk '{print $1}' | sort -u | paste -sd, -);
+              cargo test -q $(printf '%s' "$pkgs" | sed 's/[^,][^,]*/-p &/g; s/,/ /g')
+              && cargo mutants --in-diff {changed_diff} ${pkgs:+--test-package "$pkgs"} --output {reports} --no-shuffle
           max_items: 1
           item_pattern: "^[^\\n]+$"
       checks:
@@ -856,6 +954,14 @@ catalog:
           stage: verify
           params:
             input: mutation_command
+            prelude: >-
+              [ "$(cargo locate-project --message-format plain 2>/dev/null)" = "$(cargo locate-project --workspace --message-format plain 2>/dev/null)" ]
+              && meta=$(cargo metadata --no-deps --format-version 1 2>/dev/null)
+              && ws=$(printf '%s' "$meta" | sed -n 's/.*"workspace_root":"\([^"]*\)".*/\1/p') && [ -n "$ws" ]
+              && ! printf '%s' "$meta" | grep -qF -e "\"manifest_path\":\"$ws/Cargo.toml\"" -e "\"manifest_path\":\"$ws\\\\Cargo.toml\""
+              && virtual="A virtual manifest holds no crate of its own: its member crates are checked as units";
+              here=$(cargo locate-project --message-format plain 2>/dev/null);
+              crate=$(cargo tree --depth 0 --prefix none 2>/dev/null | grep -F "(${here%?Cargo.toml})" | awk 'NR==1{print $1"@"substr($2,2)}')
             requires: "cargo mutants --version"
             diff_root: "cargo locate-project --workspace --message-format plain"
             sources: "^(?!(?:.*/)?(?:target|tests|benches|examples)/)(?!(?:.*/)?build\\.rs$).*\\.rs$"

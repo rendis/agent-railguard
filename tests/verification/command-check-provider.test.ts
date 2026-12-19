@@ -300,6 +300,22 @@ describe("mutation of changed lines", () => {
     expect(await script(set)).toMatchObject({ code: 1 });
   });
 
+  it("runs a check's prelude before its command, and reads a step it skips as skipped with its reason", async () => {
+    const check = (prelude: string, command = '[ "$found" = yes ]') => ({ params: { input: "test_command", prelude }, inputs: { test_command: [command] } });
+    const changed = (prelude: string, command?: string) => provider.run("command", { ...request({ input: "test_command" }), ...check(prelude, command) });
+    const script = (prelude: string, command?: string) => runFullCheck(join(root, "packages/web"), provider, "command", check(prelude, command));
+
+    await expect(changed("found=yes")).resolves.toMatchObject({ status: "passed" });
+    await expect(changed("found=no")).resolves.toMatchObject({ status: "failed" });
+    expect(await script("found=yes")).toMatchObject({ code: 0 });
+    expect(await script("found=no")).toMatchObject({ code: 1 });
+    // A skip ends the step before the command, which would fail here.
+    await expect(changed('skip "Nothing of its own to run"', "exit 1")).resolves.toMatchObject({ status: "skipped", summary: "Nothing of its own to run" });
+    const skipped = await script('skip "Nothing of its own to run"', "exit 1");
+    expect(skipped).toMatchObject({ code: 0 });
+    expect("output" in skipped ? skipped.output : "").toContain("Nothing of its own to run");
+  });
+
   it("writes the diff's paths from the directory where the tool reads them, such as a Cargo workspace's root", async () => {
     const mutation = (diffRoot: string) => provider.run("command-mutation", {
       ...request({ input: "mutation_command", sources, diff_root: diffRoot }, { "packages/web/src/sum.ts": new Set([2]) }),
