@@ -283,7 +283,7 @@ describe("QualityProjector", () => {
         ? Buffer.from(script.intent.bytes.copy()).toString("utf8")
         : "";
       expect(script).toMatchObject({ sources: [profiles[0]], intent: { path: ".railguard/verify.sh", mode: 0o755 } });
-      expect(text).toContain("    go-quality/race@svc) (\n      cd svc || exit 4\n      go test -count=1 -race -shuffle=on ./internal/... || exit 1\n");
+      expect(text).toContain("    go-quality/race@svc) (\n      cd svc || exit 4\n      set +u\n      go test -count=1 -race -shuffle=on ./internal/... || exit 1\n");
       expect(text).toContain("  check)\n    run go-quality/format@svc\n    run go-quality/vet@svc\n    run go-quality/test@svc\n    ;;");
       expect(text).not.toContain("change-guard");
     } finally {

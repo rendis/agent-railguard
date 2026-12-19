@@ -51,3 +51,54 @@ describe("NodeProcessRunner environment", () => {
     expect(await toplevel(new NodeProcessRunner(() => withoutGitRepository(hookEnvironment)))).toBe(worktree);
   });
 });
+
+describe.skipIf(process.platform === "win32")("NodeProcessRunner bounds", () => {
+  const alive = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  async function sleeper(): Promise<{ cwd: string; pid: () => Promise<number> }> {
+    const cwd = await realpath(await mkdtemp(join(tmpdir(), "railguard-runner-")));
+    cleanups.push(() => rm(cwd, { recursive: true, force: true }));
+    const { readFile } = await import("node:fs/promises");
+    return { cwd, pid: async () => Number((await readFile(join(cwd, "pid"), "utf8")).trim()) };
+  }
+
+  it("ends every process a timed-out command started, not only the shell", async () => {
+    const { cwd, pid } = await sleeper();
+    const started = Date.now();
+
+    const result = await new NodeProcessRunner().run("sh", ["-c", "sleep 30 & echo $! > pid; wait"], { cwd, timeoutMs: 500 });
+
+    expect(result).toMatchObject({ exitCode: null, timedOut: true });
+    expect(Date.now() - started).toBeLessThan(5_000);
+    await new Promise((done) => setTimeout(done, 100));
+    expect(alive(await pid())).toBe(false);
+  });
+
+  it("ends the whole command when the run is aborted", async () => {
+    const { cwd, pid } = await sleeper();
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 500);
+
+    const result = await new NodeProcessRunner().run("sh", ["-c", "sleep 30 & echo $! > pid; wait"], { cwd, signal: controller.signal });
+
+    expect(result.exitCode).toBeNull();
+    await new Promise((done) => setTimeout(done, 100));
+    expect(alive(await pid())).toBe(false);
+  });
+
+  it("keeps the end of a long output, where a tool reports its verdict", async () => {
+    const result = await new NodeProcessRunner().run("sh", ["-c", "yes noise | head -c 10000000; echo; echo FINAL"], { cwd: tmpdir() });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.endsWith("FINAL\n")).toBe(true);
+    expect(result.stdout.startsWith("noise\n")).toBe(true);
+    expect(result.stderr).toMatch(/^\[\d+ earlier bytes of output were left out\]\n$/u);
+  });
+});

@@ -271,8 +271,9 @@ will publish certified versions and capabilities; a combination with no evidence
 detected for diagnostics, but it is not configured by resemblance.
 
 Frameworks enter as facets of a stack, under D-044: React and CSS on TypeScript first, because
-monorepos with a React front and a Go or Java back are the demonstrated need. A facet is detected
-from the unit's own manifest, adds checks and skills to that unit, and stays independent of the
+monorepos with a React front and a Go or Java back are the demonstrated need. A facet adds checks
+and skills to the units of its stack, runs the project's own configuration (React's ESLint rules,
+Stylelint), has nothing to judge in a unit without its files, and stays independent of the
 harness.
 
 ### D-016 — Modular architecture on orthogonal axes
@@ -899,14 +900,19 @@ per language, and the copies would drift. Two levels replace that:
   units it touches.
 - *Pinning.* A stack's tools are pinned by the ecosystem's own mechanism and lockfile: the `tool`
   directive in `go.mod`, `devDependencies` with the package manager's lockfile, `uv.lock`, Maven
-  or Gradle plugin versions, `rust-toolchain.toml` and `Cargo.lock`. Railguard checks the pin and
-  runs the pinned tool; CI runs the same tool without the binary (the rule of the repository).
+  or Gradle plugin versions, `rust-toolchain.toml` and `Cargo.lock`. Railguard runs the tool the
+  project installed from its own tool directory and does not check the pin itself; a tool the
+  project lacks cannot run, never passes. CI runs the same tool without the binary (the rule of
+  the repository). Maven runs a plugin at the version the POM declares, and at the latest release
+  when the POM declares none, so a Java project pins Spotless and JaCoCo in its POM.
   A tool with no ecosystem of its own, such as Betterleaks, stays a pinned download (D-027).
 
 Each stack's default set is the one current adoption data and official guidance support, recorded
 with its evidence when the stack is added: for example ruff and mypy for Python, Vitest and
-Playwright for TypeScript, cargo-nextest and cargo-llvm-cov for Rust, JUnit with JaCoCo and PIT
-for Java. Skills follow the same split: a generic skill states the practice (TDD, end-to-end
+Playwright for TypeScript, `cargo test` and cargo-llvm-cov for Rust (cargo-nextest replaces
+`cargo test` through the profile's input where a project installs it), JUnit with JaCoCo for Java.
+Mutation is wired only where the tool can mutate the changed lines alone: StrykerJS and Gremlins;
+PIT, mutmut and cargo-mutants wait until they can. Skills follow the same split: a generic skill states the practice (TDD, end-to-end
 suites, hexagonal design, review) and keeps one reference per stack, the domain-specific
 organization Anthropic's skill guidance describes.
 

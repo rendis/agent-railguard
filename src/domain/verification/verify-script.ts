@@ -120,6 +120,8 @@ export function renderVerifyScript(steps: readonly FullStep[]): string | null {
     ...scripted.flatMap((step) => [
       `    ${shellQuote(step.id)}) (`,
       `      cd ${shellQuote(step.unit)} || exit ${scriptExit.unavailable}`,
+      // A project's own command runs as it would in its own shell, where an unset variable is empty.
+      "      set +u",
       ...step.full.body.split("\n").map((line) => (line.length === 0 ? "" : `      ${line}`)),
       "    ) ;;",
     ]),
