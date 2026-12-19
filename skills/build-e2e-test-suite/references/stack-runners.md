@@ -9,7 +9,7 @@ command must therefore write the report the profile reads. Read only the row of 
 | Go | `go test` with the suite's build tag, Godog for executable specifications | `go test -json` | `go-e2e` |
 | TypeScript, React | Playwright (`playwright test --reporter=junit`) | JUnit at `{reports}/junit.xml` (`PLAYWRIGHT_JUNIT_OUTPUT_FILE`) | `typescript-e2e` |
 | Python | pytest over `tests/e2e` | JUnit via `--junitxml={reports}/junit.xml` | `python-e2e` |
-| Java | Maven Failsafe, `*IT.java`, during `mvn verify` | `target/failsafe-reports`, copied into `{reports}/failsafe` | `java-e2e` |
+| Java | Maven Failsafe, `*IT.java`, during `mvn verify`; Gradle's `integrationTest` suite (JVM Test Suite plugin) | `target/failsafe-reports` or `build/test-results/integrationTest`, copied into `{reports}/junit` | `java-e2e` |
 | Rust | `cargo test` over `tests/` with the service started by the test | none yet: report the command and its output | — |
 
 - A web journey asserts what a user perceives: locate by role, label or text, and assert the

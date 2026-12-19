@@ -7,6 +7,7 @@ import { importCandidates, isVitestConfig, uniqueImports, vitestEdit } from "../
 import {
   changedLineCount,
   declaresSymbols,
+  declaresTests,
   isTestFile,
   justificationFor,
   matchesAnyGlob,
@@ -235,11 +236,6 @@ export class ChangeCheckProvider implements CheckProvider {
     };
   }
 
-  /**
-   * Files the change moved, by Git's rename detection (at least 50% similar to a file the change
-   * deleted), with the lines added relative to their old path. Untracked files are not paired.
-   */
-
   /** Changed and deleted test files as the base held them and as the change holds them now. */
   async #changedTests(
     root: string,
@@ -248,13 +244,13 @@ export class ChangeCheckProvider implements CheckProvider {
   ): Promise<{ path: string; before: string; after: string; deleted?: boolean }[]> {
     const tests: { path: string; before: string; after: string; deleted?: boolean }[] = [];
     for (const path of changes.deleted) {
-      if (!isTestFile(path)) continue;
+      if (!declaresTests(path)) continue;
       const before = changes.base === null ? "" : await this.#atBase(root, changes.base, path);
       tests.push({ path, before: Buffer.byteLength(before) > maxScannedBytes ? "" : before, after: "", deleted: true });
     }
     if (changes.base === null) return tests;
     for (const path of changes.files.keys()) {
-      if (!isTestFile(path)) continue;
+      if (!declaresTests(path)) continue;
       const content = await this.changeSets.content(root, path, changes.staged);
       if (content === null || isBinary(content) || content.length > maxScannedBytes) continue;
       tests.push({ path, before: await this.#atBase(root, changes.base, path), after: content.toString("utf8") });
@@ -368,7 +364,6 @@ function findingPath(text: string): string {
 function isBinary(content: Buffer): boolean {
   return content.subarray(0, 8000).includes(0);
 }
-
 
 function passed(summary: string): CheckOutcome {
   return { status: "passed", summary, details: [] };

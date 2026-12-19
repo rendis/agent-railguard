@@ -1,4 +1,5 @@
-import { readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { chmod, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NodeProcessRunner } from "../../src/adapters/platform/process/node-process-runner.js";
@@ -92,11 +93,11 @@ describe("command checks against real tools", () => {
   });
 
   it("reads a missing tool that another command dispatches to, such as a Cargo plugin, the same way", async () => {
-    const plugin = { input: "test_command", requires: "railguard-missing-plugin" };
+    const plugin = { input: "test_command", requires: "railguard-missing-plugin --version" };
 
     const outcome = await provider.run("command", request(plugin));
     expect(outcome).toMatchObject({ status: "unavailable" });
-    expect(outcome.details).toContain("railguard-missing-plugin is not installed");
+    expect(outcome.details).toContain("railguard-missing-plugin --version failed: the tool is not installed");
     await expect(runFullCheck(join(root, "packages/web"), provider, "command", { params: plugin, inputs: commands }))
       .resolves.toMatchObject({ code: 4 });
   });
@@ -132,6 +133,23 @@ describe("command checks against real tools", () => {
     const unset = { ...full, params: { input: "lint_command" }, inputs: { lint_command: ["test -z \"$RAILGUARD_UNSET_VARIABLE\""] } };
     await expect(provider.run("command", { ...request({ input: "lint_command" }), inputs: unset.inputs })).resolves.toMatchObject({ status: "passed" });
     await expect(runFullCheck(unit, provider, "command", unset)).resolves.toMatchObject({ code: 0 });
+  });
+
+  it("runs a build's wrapper from the root of a multi-project build, or the installed tool without one", async () => {
+    const unit = join(root, "packages/web");
+    const inputs = { build_command: ["if [ -f pom.xml ]; then exit 3; else {nearest:buildw|false} > used.txt; fi"] };
+    const build = { params: { input: "build_command" }, inputs };
+
+    await expect(provider.run("command", { ...request(build.params), inputs })).resolves.toMatchObject({ status: "failed", summary: "build_command failed" });
+    await writeFile(join(root, "buildw"), "#!/bin/sh\necho wrapper\n");
+    await chmod(join(root, "buildw"), 0o755);
+    await expect(provider.run("command", { ...request(build.params), inputs })).resolves.toMatchObject({ status: "passed", summary: "build_command passed" });
+    expect(await readFile(join(unit, "used.txt"), "utf8")).toBe("wrapper\n");
+    await rm(join(unit, "used.txt"));
+    // The verify script searches up to the top of the Git checkout CI runs it in.
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    await expect(runFullCheck(unit, provider, "command", build)).resolves.toMatchObject({ code: 0 });
+    expect(await readFile(join(unit, "used.txt"), "utf8")).toBe("wrapper\n");
   });
 });
 
@@ -254,6 +272,54 @@ describe("mutation of changed lines", () => {
     await expect(mutation({ "packages/web/src/sum.test.ts": "all" }))
       .resolves.toMatchObject({ status: "skipped", summary: "No changed source file" });
     expect(provider.full("command-mutation", { params: { input: "mutation_command" }, inputs })).toMatchObject({ kind: "skipped" });
+  });
+
+  it("hands a diff-taking tool the changed lines as a diff, and goes by its exit status without a report", async () => {
+    const mutation = (status: number, changed: Readonly<Record<string, ChangedLines>>) => provider.run("command-mutation", {
+      ...request({ input: "mutation_command", sources }, changed),
+      inputs: { mutation_command: [`cp {changed_diff} change.diff; exit ${status}`] },
+    });
+
+    await expect(mutation(2, { "packages/web/src/sum.ts": new Set([2, 3]) })).resolves.toMatchObject({ status: "failed" });
+    expect(await readFile(join(root, "packages/web/change.diff"), "utf8"))
+      .toBe("--- a/src/sum.ts\n+++ b/src/sum.ts\n@@ -1,0 +2,2 @@\n+  return a + b;\n+}\n");
+    await expect(mutation(0, { "packages/web/src/sum.ts": "all" }))
+      .resolves.toMatchObject({ status: "passed", summary: "Every mutant on changed lines was killed" });
+    expect(await readFile(join(root, "packages/web/change.diff"), "utf8")).toMatch(/^@@ -0,0 \+1,3 @@$/mu);
+  });
+
+  it("tells a command that it judges a change, and leaves the verify script without it", async () => {
+    const set = { test_command: ['[ "${RAILGUARD_CHANGED:-}" = 1 ]'] };
+    const unset = { test_command: ['[ -z "${RAILGUARD_CHANGED:-}" ]'] };
+    const changed = (inputs: typeof set) => provider.run("command", { ...request({ input: "test_command" }, { "packages/web/src/sum.ts": "all" }), inputs });
+    const script = (inputs: typeof set) => runFullCheck(join(root, "packages/web"), provider, "command", { params: { input: "test_command" }, inputs });
+
+    await expect(changed(set)).resolves.toMatchObject({ status: "passed" });
+    await expect(changed(unset)).resolves.toMatchObject({ status: "failed" });
+    expect(await script(unset)).toMatchObject({ code: 0 });
+    expect(await script(set)).toMatchObject({ code: 1 });
+  });
+
+  it("writes the diff's paths from the directory where the tool reads them, such as a Cargo workspace's root", async () => {
+    const mutation = (diffRoot: string) => provider.run("command-mutation", {
+      ...request({ input: "mutation_command", sources, diff_root: diffRoot }, { "packages/web/src/sum.ts": new Set([2]) }),
+      inputs: { mutation_command: ["cp {changed_diff} change.diff"] },
+    });
+
+    await expect(mutation("echo ../../package.json")).resolves.toMatchObject({ status: "passed" });
+    expect(await readFile(join(root, "packages/web/change.diff"), "utf8")).toMatch(/^\+\+\+ b\/packages\/web\/src\/sum\.ts$/mu);
+    await expect(mutation("exit 1")).resolves.toMatchObject({ status: "unavailable" });
+  });
+
+  it("names the classes of changed JVM sources for tools that take classes", async () => {
+    await expect(provider.run("command-mutation", {
+      ...request({ input: "mutation_command", sources: "\\.java$", source_root: "src/main/java" }, {
+        "packages/web/src/main/java/com/acme/Order.java": new Set([3]),
+        "packages/web/src/main/java/Root.java": "all",
+      }),
+      inputs: { mutation_command: ["printf '%s' {changed_classes} > classes.txt"] },
+    })).resolves.toMatchObject({ status: "passed" });
+    expect(await readFile(join(root, "packages/web/classes.txt"), "utf8")).toBe("Root*,com.acme.Order*");
   });
 
   it("escapes glob characters in changed paths and refuses a path the file list cannot hold", async () => {

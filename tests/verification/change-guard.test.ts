@@ -60,6 +60,8 @@ describe("change guard rules", () => {
     ]);
     expect(suppressionFindings("x.go", source, "all")).toHaveLength(2);
     expect(suppressionFindings("README.md", source, "all")).toEqual([]);
+    expect(suppressionFindings("src/lib.rs", "#[cfg(any())]\nmod tests {}\n", "all")).toHaveLength(1);
+    expect(suppressionFindings("src/lib.rs", "#[cfg(any(unix, windows))]\nfn os() {}\n", "all")).toEqual([]);
     expect(suppressionFindings("a.test.ts", "it.only('runs alone', () => {})", "all")[0]).toContain("focused test");
     for (const [path, line] of [
       ["a.test.ts", "it.todo('adds')"],
@@ -161,13 +163,83 @@ describe("change guard rules", () => {
       "#[test]",
       "fn after_strings() {}",
     ].join("\n"))).toEqual(["parses", "doubles", "empty_cart", "strings", "after_strings"]);
-    expect(testNames("src/orders.rs", tests)).toEqual([]);
+    expect(testNames("src/orders.rs", tests)).toEqual(["totals_include_tax", "refunds"]);
     expect(testChanges([{ path: "tests/orders.rs", before: tests, after: tests.replace("#[tokio::test]", "// #[tokio::test]") }]).removed)
       .toEqual(["tests/orders.rs: test refunds removed"]);
     expect(declaredSymbols("src/orders.rs", "pub struct Order;\npub(crate) async fn total<'a>(o: &'a Order) {}\nconst LIMIT: u32 = 3;\n// fn gone() {}\nimpl Order {\n    pub fn refund(&self) {}\n}\n"))
       .toEqual(["Order", "total", "LIMIT", "refund"]);
     expect(suppressionFindings("src/orders.rs", "#[allow(dead_code)]\nfn a() {}\n#[ignore]\n#[coverage(off)]\n", "all").join("\n"))
       .toMatch(/lint suppression[\s\S]*skipped test[\s\S]*coverage exclusion/u);
+  });
+
+  it("pairs a test that moved between files by what it tests, not only by its name", () => {
+    const test = (name: string, body: string) => `#[test]\nfn ${name}() {\n    ${body}\n}\n`;
+    const a = { path: "src/a.rs", before: `pub fn total() {}\n${test("it_works", "assert_eq!(total_of(2), 4);")}`, after: "pub fn total() {}\n" };
+    const unrelated = { path: "src/b.rs", before: "pub fn bar() {}\n", after: `pub fn bar() {}\n${test("it_works", "assert!(bar_ready());")}` };
+    const moved = { path: "src/b.rs", before: "pub fn bar() {}\n", after: `pub fn bar() {}\n${test("it_works", "assert_eq!(total_of(2), 4);")}` };
+
+    expect(testChanges([a, unrelated]).removed).toEqual(["src/a.rs: test it_works removed"]);
+    expect(testChanges([a, moved])).toMatchObject({ removed: [], deleted: [], renamed: [] });
+  });
+
+  it("pairs a moved test whose text changed a little, and crossing tests of one name each with its own", () => {
+    const test = (body: string) => `#[test]\nfn it_works() {\n    ${body}\n}\n`;
+    const gone = (path: string, body: string) => ({ path, before: test(body), after: "", deleted: true });
+    const arrived = (path: string, body: string) => ({ path, before: "", after: test(body) });
+
+    expect(testChanges([gone("tests/a.rs", "let old_input = seed();\n    assert_eq!(compute(old_input), expected());"),
+      arrived("tests/b.rs", "let new_input = seed();\n    assert_eq!(compute(new_input), expected());")]))
+      .toMatchObject({ removed: [], deleted: [] });
+    expect(testChanges([
+      gone("tests/a.rs", "check(alpha(), common());"), gone("tests/b.rs", "check(beta());"),
+      arrived("tests/c.rs", "check(beta(), common());"), arrived("tests/d.rs", "check(alpha());"),
+    ])).toMatchObject({ removed: [], deleted: [] });
+  });
+
+  it("pairs moved tests across many rewritten files in linear time", () => {
+    const file = (at: number, prefix: string) => Array.from({ length: 100 }, (_, index) => `#[test]\nfn ${prefix}_${at}_${index}() {\n    assert!(check_${at}_${index}());\n}\n`).join("");
+    const files = Array.from({ length: 40 }, (_, at) => ({ path: `tests/f${at}.rs`, before: file(at, "old"), after: file(at, "new") }));
+    const started = performance.now();
+    testChanges(files);
+    expect(performance.now() - started).toBeLessThan(3_000);
+  });
+
+  it("does not count a deleted Rust module without tests as a deleted test file", () => {
+    expect(testChanges([{ path: "src/legacy.rs", before: "pub fn old() {}\n", after: "", deleted: true }]).deleted).toEqual([]);
+    expect(testChanges([{ path: "tests/helpers_test.go", before: "package x\n", after: "", deleted: true }]).deleted)
+      .toEqual(["tests/helpers_test.go: test file deleted"]);
+  });
+
+  it("scans an unclosed Rust attribute or a body-less test in a large file in linear time", () => {
+    const started = performance.now();
+    testNames("src/lib.rs", "#[test\n".repeat(20_000));
+    testNames("src/lib.rs", "#[test]\nfn fxxx()\n".repeat(5_000));
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  it("reads the unit tests a Rust source declares beside its code", () => {
+    const source = [
+      "pub fn total(n: u32) -> u32 { n * 2 }",
+      "",
+      "#[cfg(test)]",
+      "mod tests {",
+      "    use super::*;",
+      "",
+      "    #[test]",
+      "    fn doubles() { assert_eq!(total(2), 4); }",
+      "",
+      "    #[test]",
+      "    fn zero() { assert_eq!(total(0), 0); }",
+      "}",
+    ].join("\n");
+    const kept = source.replace("    #[test]\n    fn zero() { assert_eq!(total(0), 0); }\n", "");
+    expect(testNames("src/lib.rs", source)).toEqual(["doubles", "zero"]);
+    expect(declaredSymbols("src/lib.rs", source)).toEqual(["total"]);
+    expect(testChanges([{ path: "src/lib.rs", before: source, after: kept }], new Set(["zero"])).removed)
+      .toEqual(["src/lib.rs: test zero removed"]);
+    expect(declaredSymbols("src/lib.rs", "pub fn total() {}\n#[cfg(all(test, unix))]\n#[allow(dead_code)]\nmod tests {\n    fn helper() {}\n}\n#[cfg(test)]\nfn fixture() {}\npub struct Order;\n"))
+      .toEqual(["total", "Order"]);
+    expect(declaredSymbols("src/fixtures.rs", "#![cfg(test)]\npub fn helper() {}\n")).toEqual([]);
   });
 
   it("reports tests the change removes but not tests it moves between changed files", () => {

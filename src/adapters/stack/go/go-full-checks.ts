@@ -126,22 +126,32 @@ export function goFullCheck(kind: string, request: FullCheckRequest): FullCheck 
         "export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE",
         // Go reports a package whose tests all skipped, or one without tests, as passing: at least
         // one leaf test (a parent passes when every subtest skips) must pass.
-        // Only tests in files that build with the e2e tag are the suite: an untagged unit test
-        // beside them would otherwise pass for it.
-        `dirs=$(go list -tags=e2e -f '{{.Dir}}' ${words(packages)}) || exit 4`,
-        "names=$(printf '%s\\n' \"$dirs\" | while IFS= read -r dir; do",
+        // Only tests in files that build with the e2e tag, in the packages that hold them, are the
+        // suite: an untagged unit test beside them, or of the same name in another package, would
+        // otherwise pass for it.
+        `listed=$(go list -tags=e2e -f '{{.ImportPath}}|{{.Dir}}' ${words(packages)}) || exit 4`,
+        "found=$(printf '%s\\n' \"$listed\" | while IFS='|' read -r pkg dir; do",
         '  for file in "$dir"/*_test.go; do',
         "    [ -f \"$file\" ] && grep -Eq '^//go:build(.*[^A-Za-z0-9_.])?e2e([^A-Za-z0-9_.].*)?$' \"$file\" || continue",
-        "    sed -n 's/^func[[:space:]][[:space:]]*\\(Test[A-Za-z0-9_]*\\)[[:space:]]*(.*/\\1/p' \"$file\"",
+        "    echo \"P $pkg\"",
+        "    sed -n 's/^func[[:space:]][[:space:]]*\\(Test[A-Za-z0-9_]*\\)[[:space:]]*(.*/N \\1/p' \"$file\"",
         "  done",
-        "done | grep -vx TestMain | sort -u | paste -sd '|' -)",
+        "done)",
+        "names=$(printf '%s\\n' \"$found\" | sed -n 's/^N //p' | grep -vx TestMain | sort -u | paste -sd '|' -)",
+        "tagged=$(printf '%s\\n' \"$found\" | sed -n 's/^P //p' | sort -u | tr '\\n' ' ')",
         'if [ -z "$names" ]; then',
         `  echo "railguard: no end-to-end test ran: no test file in these packages builds with the e2e tag; add the suite or set packages to disabled" >&2`,
         "  exit 1",
         "fi",
         "run=$(mktemp) || exit 4",
-        `go test -v -count=1 -tags=e2e -timeout=5m "-run=^(?:$names)$" ${words(packages)} >"$run" 2>&1`,
-        "status=$?",
+        // Each package runs the tests its own tagged files declare: a unit test there that shares
+        // its name with another package's end-to-end test is not one.
+        "status=0",
+        "for pkg in $tagged; do",
+        "  own=$(printf '%s\\n' \"$found\" | awk -v p=\"$pkg\" '$1 == \"P\" { on = ($2 == p) } $1 == \"N\" && on && $2 != \"TestMain\" { print $2 }' | sort -u | paste -sd '|' -)",
+        '  [ -n "$own" ] || continue',
+        '  go test -v -count=1 -tags=e2e -timeout=5m "-run=^(?:$own)$" "$pkg" >>"$run" 2>&1 || status=1',
+        "done",
         'cat "$run"',
         'if [ "$status" -ne 0 ]; then rm -f "$run"; exit 1; fi',
         "awk '",

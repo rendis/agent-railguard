@@ -7,8 +7,8 @@ import { readCoberturaReport } from "../../src/adapters/verification/reports/cob
 import { readJacocoReport } from "../../src/adapters/verification/reports/jacoco-report.js";
 import { readJunitReport } from "../../src/adapters/verification/reports/junit-report.js";
 import { readLcovReport } from "../../src/adapters/verification/reports/lcov-report.js";
+import { readPitReport } from "../../src/adapters/verification/reports/pit-report.js";
 import { UnreadableReportError } from "../../src/adapters/verification/reports/report-paths.js";
-import { readSarifReport } from "../../src/adapters/verification/reports/sarif-report.js";
 import type { ChangedLines } from "../../src/domain/verification/checks.js";
 import { changedLineCoverage } from "../../src/domain/verification/coverage.js";
 import { endToEndOutcome } from "../../src/domain/verification/test-run.js";
@@ -120,44 +120,6 @@ const coveragePyCobertura = (root: string) => `<?xml version="1.0" ?>
 </coverage>
 `;
 
-const ruffSarif = (root: string) => JSON.stringify({
-  $schema: "https://json.schemastore.org/sarif-2.1.0.json",
-  version: "2.1.0",
-  runs: [{
-    tool: { driver: { name: "ruff", informationUri: "https://github.com/astral-sh/ruff", version: "0.17.8" } },
-    results: [{
-      level: "error",
-      message: { text: "Missing docstring in public package" },
-      locations: [{
-        physicalLocation: {
-          artifactLocation: { uri: pathToFileURL(join(root, "app", "__init__.py")).href },
-          region: { startColumn: 1, startLine: 1, endColumn: 1, endLine: 1 },
-        },
-      }],
-      ruleId: "D104",
-    }],
-  }],
-});
-
-const golangciSarif = JSON.stringify({
-  version: "2.1.0",
-  $schema: "https://json.schemastore.org/sarif-2.1.0.json",
-  runs: [{
-    tool: { driver: { name: "golangci-lint" } },
-    results: [{
-      ruleId: "errcheck",
-      level: "error",
-      message: { text: "Error return value of `os.Open` is not checked" },
-      locations: [{ physicalLocation: { artifactLocation: { uri: "lint.go", index: 0 }, region: { startLine: 6, startColumn: 9 } } }],
-    }, {
-      ruleId: "unused",
-      message: { text: "func helper is unused" },
-      locations: [{ physicalLocation: { artifactLocation: { uri: "internal/a.go", uriBaseId: "SRCROOT" }, region: { startLine: 3 } } }],
-    }],
-    originalUriBaseIds: { SRCROOT: { uri: "file:///elsewhere/" } },
-  }],
-});
-
 // What JaCoCo 0.8.12 wrote for com/example/shop/Price.java after a run that called clamp(-1, 0, 5),
 // without its session line.
 const jacocoXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1.1//EN" "report.dtd"><report name="shop"><package name="com/example/shop"><class name="com/example/shop/Price" sourcefilename="Price.java"><method name="&lt;init&gt;" desc="()V" line="3"><counter type="INSTRUCTION" missed="3" covered="0"/><counter type="LINE" missed="1" covered="0"/><counter type="COMPLEXITY" missed="1" covered="0"/><counter type="METHOD" missed="1" covered="0"/></method><method name="clamp" desc="(III)I" line="5"><counter type="INSTRUCTION" missed="7" covered="5"/><counter type="BRANCH" missed="3" covered="1"/><counter type="LINE" missed="3" covered="2"/><counter type="COMPLEXITY" missed="2" covered="1"/><counter type="METHOD" missed="0" covered="1"/></method><method name="main" desc="([Ljava/lang/String;)V" line="15"><counter type="INSTRUCTION" missed="0" covered="7"/><counter type="LINE" missed="0" covered="2"/><counter type="COMPLEXITY" missed="0" covered="1"/><counter type="METHOD" missed="0" covered="1"/></method><counter type="INSTRUCTION" missed="10" covered="12"/><counter type="BRANCH" missed="3" covered="1"/><counter type="LINE" missed="4" covered="4"/><counter type="COMPLEXITY" missed="3" covered="2"/><counter type="METHOD" missed="1" covered="2"/><counter type="CLASS" missed="0" covered="1"/></class><sourcefile name="Price.java"><line nr="3" mi="3" ci="0" mb="0" cb="0"/><line nr="5" mi="0" ci="3" mb="1" cb="1"/><line nr="6" mi="0" ci="2" mb="0" cb="0"/><line nr="8" mi="3" ci="0" mb="2" cb="0"/><line nr="9" mi="2" ci="0" mb="0" cb="0"/><line nr="11" mi="2" ci="0" mb="0" cb="0"/><line nr="15" mi="0" ci="6" mb="0" cb="0"/><line nr="16" mi="0" ci="1" mb="0" cb="0"/><counter type="INSTRUCTION" missed="10" covered="12"/><counter type="BRANCH" missed="3" covered="1"/><counter type="LINE" missed="4" covered="4"/><counter type="COMPLEXITY" missed="3" covered="2"/><counter type="METHOD" missed="1" covered="2"/><counter type="CLASS" missed="0" covered="1"/></sourcefile><counter type="INSTRUCTION" missed="10" covered="12"/><counter type="BRANCH" missed="3" covered="1"/><counter type="LINE" missed="4" covered="4"/><counter type="COMPLEXITY" missed="3" covered="2"/><counter type="METHOD" missed="1" covered="2"/><counter type="CLASS" missed="0" covered="1"/></package><counter type="INSTRUCTION" missed="10" covered="12"/><counter type="BRANCH" missed="3" covered="1"/><counter type="LINE" missed="4" covered="4"/><counter type="COMPLEXITY" missed="3" covered="2"/><counter type="METHOD" missed="1" covered="2"/><counter type="CLASS" missed="0" covered="1"/></report>`;
@@ -252,19 +214,29 @@ describe("JaCoCo XML", () => {
   });
 });
 
-describe("SARIF", () => {
-  it("reads findings with unit-relative paths from file URIs and from paths relative to the unit", () => {
-    expect(readSarifReport(ruffSarif(unit), unit)).toEqual([{
-      tool: "ruff", rule: "D104", level: "error", message: "Missing docstring in public package", path: "app/__init__.py", line: 1,
-    }]);
-    expect(readSarifReport(golangciSarif, unit)).toEqual([
-      { tool: "golangci-lint", rule: "errcheck", level: "error", message: "Error return value of `os.Open` is not checked", path: "lint.go", line: 6 },
-      { tool: "golangci-lint", rule: "unused", level: "warning", message: "func helper is unused", line: 3 },
-    ]);
-  });
+describe("PIT XML", () => {
+  // Shaped like the mutations.xml PIT 1.31 writes: single-quoted attributes, one element per mutant.
+  const mutant = (status: string, owner: string, file: string, line: number, mutator: string) =>
+    `<mutation detected='${["KILLED", "TIMED_OUT", "RUN_ERROR"].includes(status)}' status='${status}' numberOfTestsRun='0'><sourceFile>${file}</sourceFile><mutatedClass>${owner}</mutatedClass><mutatedMethod>m</mutatedMethod><lineNumber>${line}</lineNumber><mutator>org.pitest.mutationtest.engine.gregor.mutators.${mutator}</mutator><killingTest/><description>${mutator} here</description></mutation>`;
 
-  it("refuses a log that is not SARIF 2.1.0", () => {
-    expect(() => readSarifReport("{", unit)).toThrow(UnreadableReportError);
-    expect(() => readSarifReport(JSON.stringify({ version: "2.0.0", runs: [] }), unit)).toThrow(/not a SARIF 2.1.0 log/);
+  it("places surviving and uncovered mutants under the source root by their class's package", () => {
+    const xml = [
+      "<?xml version=\"1.0\" encoding=\"UTF-8\"?>",
+      "<mutations partial=\"true\">",
+      mutant("KILLED", "demo.Library", "Library.java", 5, "MathMutator"),
+      mutant("SURVIVED", "demo.shop.Order$Line", "Order.java", 12, "NegateConditionalsMutator"),
+      mutant("NO_COVERAGE", "Root", "Root.java", 3, "VoidMethodCallMutator"),
+      mutant("TIMED_OUT", "demo.Library", "Library.java", 9, "IncrementsMutator"),
+      mutant("RUN_ERROR", "demo.Library", "Library.java", 10, "MathMutator"),
+      mutant("NOT_STARTED", "demo.Library", "Library.java", 11, "MathMutator"),
+      "</mutations>",
+    ].join("\n");
+
+    expect(readPitReport(xml, "src/main/java")).toEqual([
+      { path: "src/main/java/demo/Library.java", line: 11, mutator: "MathMutator", status: "Survived", replacement: "MathMutator here" },
+      { path: "src/main/java/demo/shop/Order.java", line: 12, mutator: "NegateConditionalsMutator", status: "Survived", replacement: "NegateConditionalsMutator here" },
+      { path: "src/main/java/Root.java", line: 3, mutator: "VoidMethodCallMutator", status: "NoCoverage", replacement: "VoidMethodCallMutator here" },
+    ]);
+    expect(() => readPitReport("<report/>", "src/main/java")).toThrow(UnreadableReportError);
   });
 });

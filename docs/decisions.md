@@ -890,7 +890,8 @@ per language, and the copies would drift. Two levels replace that:
   leaf end-to-end test that passed, the change guard and the secret scan. It knows no language.
 - *Stack tools.* A stack supplies the command that measures, and reads its output into the rule's
   terms. Where tools share a format the reading is shared too: test results as JUnit XML,
-  coverage as LCOV or Cobertura XML, findings as SARIF 2.1.0, the one formal standard among them.
+  coverage as LCOV or Cobertura XML. A linter's findings are judged by its exit status; SARIF 2.1.0,
+  the one formal standard for them, gets a reader when a check needs findings by line.
   Mutation has no common format (StrykerJS, PIT, cargo-mutants, mutmut and Gremlins each write
   their own), so each mutation tool keeps a reader of its own.
 - *Facets.* A framework such as React adds checks to the stack it builds on and never replaces
@@ -911,8 +912,11 @@ Each stack's default set is the one current adoption data and official guidance 
 with its evidence when the stack is added: for example ruff and mypy for Python, Vitest and
 Playwright for TypeScript, `cargo test` and cargo-llvm-cov for Rust (cargo-nextest replaces
 `cargo test` through the profile's input where a project installs it), JUnit with JaCoCo for Java.
-Mutation is wired only where the tool can mutate the changed lines alone: StrykerJS and Gremlins;
-PIT, mutmut and cargo-mutants wait until they can. Skills follow the same split: a generic skill states the practice (TDD, end-to-end
+Mutation is wired where the change can be handed to the tool and its result read per line:
+StrykerJS (`--mutate` line ranges), Gremlins, cargo-mutants (`--in-diff`) and PIT (the changed
+classes, its XML report filtered to the changed lines, as line-level PIT is a paid plugin).
+mutmut waits: it cannot be limited to a change, exits 0 with surviving mutants, and its mutant
+names are no documented contract. Skills follow the same split: a generic skill states the practice (TDD, end-to-end
 suites, hexagonal design, review) and keeps one reference per stack, the domain-specific
 organization Anthropic's skill guidance describes.
 

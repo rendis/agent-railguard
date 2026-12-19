@@ -437,6 +437,7 @@ catalog:
             tool_dir: node_modules/.bin
             report: reports/mutation/mutation.json
             sources: '^(?!(?:.*/)?(?:node_modules|dist|build|coverage|__tests__|__mocks__|tests?|e2e|playwright|fixtures)/)(?!(?:.*/)?[^/]*\.config\.[cm]?[jt]s$).*(?<!\.test|\.spec|\.d)\.[cm]?[jt]sx?$'
+            exclusive: true
 
     typescript-css:
       version: 0.1.0
@@ -568,19 +569,30 @@ catalog:
     java-quality:
       version: 0.1.0
       description: "Run `railguard check --changed` while developing and `railguard verify --changed` before delivery for Java changes."
-      details: "Run the project's own build tool, judged by its exit status: Spotless checks the formatting (`mvn -q com.diffplug.spotless:spotless-maven-plugin:check`, which needs the plugin configured in the pom) and Maven compiles and runs the unit tests (`mvn -q test`), with the compiler checks the build configures (Error Prone with NullAway is the common choice). Gradle projects set the commands to `./gradlew spotlessCheck` and `./gradlew test`; a project with a wrapper can call `./mvnw`. A build tool that is not installed makes its check unavailable, never a pass. Each command can be replaced or set to disabled."
+      details: "Run the project's own build tool, judged by its exit status: Maven when the unit has a pom.xml, else Gradle. Each runs through the build's wrapper (`mvnw`, `gradlew`), found from the unit up to the repository root as Maven and Gradle recommend, or the installed `mvn` or `gradle` without one. Spotless checks the formatting (`mvn -q com.diffplug.spotless:spotless-maven-plugin:check` or `spotlessCheck`, which need the plugin configured in the build) and the build compiles and runs the unit tests of the module and, when judging a change, of the modules that depend on it (the verify script runs every unit, so each tests itself): a Maven module runs from its reactor's root (`mvn -q -pl <module> -am -amd test`, from the outermost pom.xml above it that lists it as a module, through any aggregators between them; a project no pom lists runs on its own), which also resolves its sibling modules, and Gradle runs the `test` of the projects its own `buildDependents` plan names; the coverage, end-to-end and mutation commands run a Maven module the same way with `-am`. The tests run with the compiler checks the build configures (Error Prone with NullAway is the common choice). A build tool that is not installed makes its check unavailable, never a pass. Each command can be replaced or set to disabled."
       applies:
         languages: [java]
       executables: [java]
       inputs:
         format_command:
           type: string-list
-          default: ["mvn -q com.diffplug.spotless:spotless-maven-plugin:check"]
+          default: ["if [ -f pom.xml ]; then {nearest:mvnw|mvn} -q com.diffplug.spotless:spotless-maven-plugin:check; else {nearest:gradlew|gradle} -q spotlessCheck; fi"]
           max_items: 1
           item_pattern: "^[^\\n]+$"
         test_command:
           type: string-list
-          default: ["mvn -q test"]
+          default:
+            - >-
+              if [ -f pom.xml ]; then
+              rel=$(git rev-parse --show-prefix 2>/dev/null); rel=${rel%/}; top=.; mod=; up=; down=; t=;
+              while [ -n "$rel" ]; do seg=${rel##*/}; rel=${rel%"$seg"}; rel=${rel%/}; up=../$up; down=$seg${down:+/$down}; t=$seg${t:+/$t};
+              if [ -f "${up}pom.xml" ] && tr -d ' \t\r\n' < "${up}pom.xml" | grep -qF -e "<module>$t</module>" -e "<subproject>$t</subproject>";
+              then top=${up%/}; mod=$down; t=; fi; done;
+              {nearest:mvnw|mvn} -q -f "$top/pom.xml" ${mod:+-pl "$mod" -am ${RAILGUARD_CHANGED:+-amd}} test;
+              else
+              tasks=${RAILGUARD_CHANGED:+$({nearest:gradlew|gradle} -q buildDependents --dry-run 2>/dev/null | tr -d '\r' | sed -n 's/^\(.*\):buildDependents SKIPPED$/\1:test/p' | tr '\n' ' ')};
+              {nearest:gradlew|gradle} -q ${tasks:-test};
+              fi
           max_items: 1
           item_pattern: "^[^\\n]+$"
       checks:
@@ -594,20 +606,33 @@ catalog:
           stage: check
           params:
             input: "test_command"
-            # Maven builds share target/ and hold no lock on it.
+            # Maven builds share target/ and hold no lock on it; Gradle builds share build/.
             exclusive: true
 
     java-assurance:
       version: 0.1.0
       description: "Hold changed Java lines to coverage thresholds measured by JaCoCo."
-      details: "Verify runs the tests with the JaCoCo agent (`mvn -q org.jacoco:jacoco-maven-plugin:prepare-agent test org.jacoco:jacoco-maven-plugin:report`), after removing any report and execution data an earlier build left, and reads target/site/jacoco/jacoco.xml: changed lines under src/main/java must be covered at core_min (100%) in core_paths and changed_min (80%) elsewhere; a changed source the report leaves out fails. Gradle projects run `./gradlew test jacocoTestReport` and point the report at build/reports/jacoco/test/jacocoTestReport.xml by overriding the command to copy it into {reports}. The command can be replaced or set to disabled."
+      details: "Verify runs the tests with the JaCoCo agent (`mvn -q org.jacoco:jacoco-maven-plugin:prepare-agent test org.jacoco:jacoco-maven-plugin:report`, a module from its reactor's root with `-pl <module> -am`), after removing any report and execution data an earlier build left, and reads target/site/jacoco/jacoco.xml: changed lines under src/main/java must be covered at core_min (100%) in core_paths and changed_min (80%) elsewhere; a changed source the report leaves out fails. A unit without a pom.xml runs Gradle (`./gradlew test jacocoTestReport`, or `gradle` without a wrapper) and reads build/reports/jacoco/test/jacocoTestReport.xml, which needs the jacoco plugin and `reports { xml.required = true }` in the build, since Gradle writes only HTML by default. The command can be replaced by the project's own if it copies JaCoCo's XML to {reports}/jacoco.xml, or set to disabled."
       applies:
         languages: [java]
       executables: [java]
       inputs:
         coverage_command:
           type: string-list
-          default: ["rm -rf target/site/jacoco target/jacoco.exec && mvn -q org.jacoco:jacoco-maven-plugin:prepare-agent test org.jacoco:jacoco-maven-plugin:report && cp target/site/jacoco/jacoco.xml {reports}/jacoco.xml"]
+          default:
+            - >-
+              if [ -f pom.xml ]; then
+              rel=$(git rev-parse --show-prefix 2>/dev/null); rel=${rel%/}; top=.; mod=; up=; down=; t=;
+              while [ -n "$rel" ]; do seg=${rel##*/}; rel=${rel%"$seg"}; rel=${rel%/}; up=../$up; down=$seg${down:+/$down}; t=$seg${t:+/$t};
+              if [ -f "${up}pom.xml" ] && tr -d ' \t\r\n' < "${up}pom.xml" | grep -qF -e "<module>$t</module>" -e "<subproject>$t</subproject>";
+              then top=${up%/}; mod=$down; t=; fi; done;
+              rm -rf target/site/jacoco target/jacoco.exec &&
+              {nearest:mvnw|mvn} -q -f "$top/pom.xml" ${mod:+-pl "$mod" -am} org.jacoco:jacoco-maven-plugin:prepare-agent test org.jacoco:jacoco-maven-plugin:report &&
+              cp target/site/jacoco/jacoco.xml {reports}/jacoco.xml;
+              else
+              rm -rf build/reports/jacoco/test && {nearest:gradlew|gradle} -q test jacocoTestReport &&
+              cp build/reports/jacoco/test/jacocoTestReport.xml {reports}/jacoco.xml;
+              fi
           max_items: 1
           item_pattern: "^[^\\n]+$"
         core_paths:
@@ -623,7 +648,7 @@ catalog:
             format: "jacoco"
             source_root: "src/main/java"
             report: "{reports}/jacoco.xml"
-            sources: "^src/main/java/.*\\.java$"
+            sources: "(?:^|/)src/main/java/(?:.*/)?(?!(?:package|module)-info\\.java$)[^/]+\\.java$"
             exclusive: true
             core_min: 100
             changed_min: 80
@@ -631,14 +656,26 @@ catalog:
     java-e2e:
       version: 0.1.0
       description: "Require the project's integration suite to pass at least one test for Java changes."
-      details: "Verify runs the integration tests with Maven Failsafe (`mvn -q verify`, then reads target/failsafe-reports): at least one test must pass, and a run whose every test skipped (a missing container, say) cannot count. Failsafe's reports are copied into {reports} so a stale directory from an earlier run never counts. The command can be replaced by the project's own if it leaves JUnit XML in {reports}/failsafe, or set to disabled."
+      details: "Verify runs the integration tests and reads their JUnit reports: at least one test must pass, and a run whose every test skipped (a missing container, say) cannot count. Maven runs them with Failsafe (`mvn -q verify`, reports in target/failsafe-reports); a unit without a pom.xml runs Gradle's `integrationTest` suite (`./gradlew integrationTest`, reports in build/test-results/integrationTest), which the build declares with the JVM Test Suite plugin, as Gradle documents. The reports are copied into {reports} so a stale directory from an earlier run never counts. The command can be replaced by the project's own if it leaves JUnit XML in {reports}/junit, or set to disabled."
       applies:
         languages: [java]
       executables: [java]
       inputs:
         e2e_command:
           type: string-list
-          default: ["rm -rf target/failsafe-reports && mvn -q verify && cp -R target/failsafe-reports {reports}/failsafe"]
+          default:
+            - >-
+              if [ -f pom.xml ]; then
+              rel=$(git rev-parse --show-prefix 2>/dev/null); rel=${rel%/}; top=.; mod=; up=; down=; t=;
+              while [ -n "$rel" ]; do seg=${rel##*/}; rel=${rel%"$seg"}; rel=${rel%/}; up=../$up; down=$seg${down:+/$down}; t=$seg${t:+/$t};
+              if [ -f "${up}pom.xml" ] && tr -d ' \t\r\n' < "${up}pom.xml" | grep -qF -e "<module>$t</module>" -e "<subproject>$t</subproject>";
+              then top=${up%/}; mod=$down; t=; fi; done;
+              rm -rf target/failsafe-reports && {nearest:mvnw|mvn} -q -f "$top/pom.xml" ${mod:+-pl "$mod" -am} verify &&
+              cp -R target/failsafe-reports {reports}/junit;
+              else
+              rm -rf build/test-results/integrationTest && {nearest:gradlew|gradle} -q integrationTest &&
+              cp -R build/test-results/integrationTest {reports}/junit;
+              fi
           max_items: 1
           item_pattern: "^[^\\n]+$"
       checks:
@@ -647,13 +684,55 @@ catalog:
           stage: verify
           params:
             input: "e2e_command"
-            report: "{reports}/failsafe"
+            report: "{reports}/junit"
+            exclusive: true
+
+    java-mutation:
+      version: 0.1.0
+      description: Require every mutant on changed Java lines to be killed.
+      details: "Verify runs PIT on the classes of changed sources (`mvn test-compile org.pitest:pitest-maven:mutationCoverage -DtargetClasses={changed_classes}`, with its XML report written to {reports}) and fails on each mutant that survives or that no test runs on a changed line; PIT itself mutates whole classes, as limiting it to lines needs a paid plugin. The build declares pitest-maven and the plugin of its test library (pitest-junit5-plugin for JUnit 5), which only the pom can name; without it PIT stops and says so. A unit without a pom.xml runs the gradle-pitest-plugin's `pitest` task, which the build configures with `outputFormats = ['XML']`, and reads build/reports/pitest/mutations.xml. Builds run through their wrapper when there is one. The command can be replaced by the project's own if it copies PIT's mutations.xml to {reports}/mutations.xml, or set to disabled. Mutation judges a change, so .railguard/verify.sh leaves it out."
+      applies:
+        languages: [java]
+      executables: [java]
+      inputs:
+        mutation_command:
+          type: string-list
+          default:
+            - >-
+              if [ -f pom.xml ]; then
+              rel=$(git rev-parse --show-prefix 2>/dev/null); rel=${rel%/}; top=.; mod=; up=; down=; t=;
+              while [ -n "$rel" ]; do seg=${rel##*/}; rel=${rel%"$seg"}; rel=${rel%/}; up=../$up; down=$seg${down:+/$down}; t=$seg${t:+/$t};
+              if [ -f "${up}pom.xml" ] && tr -d ' \t\r\n' < "${up}pom.xml" | grep -qF -e "<module>$t</module>" -e "<subproject>$t</subproject>";
+              then top=${up%/}; mod=$down; t=; fi; done;
+              {nearest:mvnw|mvn} -q -f "$top/pom.xml" ${mod:+-pl "$mod" -am} test-compile org.pitest:pitest-maven:mutationCoverage
+              -DtargetClasses={changed_classes} -DfailWhenNoMutations=false -DoutputFormats=XML
+              -DtimestampedReports=false -DreportsDirectory={reports} > {reports}/pit.log 2>&1;
+              status=$?; cat {reports}/pit.log;
+              if [ "$status" -eq 0 ] && [ ! -f {reports}/mutations.xml ] && grep -q 'No mutations found' {reports}/pit.log;
+              then echo '<mutations/>' > {reports}/mutations.xml; fi;
+              [ "$status" -eq 0 ];
+              else
+              rm -rf build/reports/pitest && {nearest:gradlew|gradle} -q pitest && cp build/reports/pitest/mutations.xml {reports}/mutations.xml;
+              fi
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+      checks:
+        - id: mutation
+          kind: command-mutation
+          stage: verify
+          params:
+            input: mutation_command
+            format: pit
+            report: "{reports}/mutations.xml"
+            source_root: "src/main/java"
+            sources: "(?:^|/)src/main/java/(?:.*/)?(?!(?:package|module)-info\\.java$)[^/]+\\.java$"
+            # Maven builds share target/ and hold no lock on it; Gradle builds share build/.
             exclusive: true
 
     rust-quality:
       version: 0.1.0
       description: "Run `railguard check --changed` while developing and `railguard verify --changed` before delivery for Rust changes."
-      details: "Run Cargo's own tools, each judged by its exit status: rustfmt (`cargo fmt --check`), Clippy with warnings as errors (`cargo clippy --all-targets -- -D warnings`) and the tests (`cargo test`; projects with cargo-nextest set `cargo nextest run`, which fails when no test runs). The toolchain the project pins in rust-toolchain.toml runs here and in CI. Each command can be replaced or set to disabled."
+      details: "Run Cargo's own tools, each judged by its exit status: rustfmt (`cargo fmt --check`), Clippy with warnings as errors (`cargo clippy --all-targets -- -D warnings`) and the tests of the crate and, when judging a change, of the workspace crates that depend on it, as `cargo tree -i` lists them (`cargo test -p …`; projects with cargo-nextest set `cargo nextest run`, which fails when no test runs). The toolchain the project pins in rust-toolchain.toml runs here and in CI. Each command can be replaced or set to disabled."
       applies:
         languages: [rust]
       executables: [cargo]
@@ -670,7 +749,9 @@ catalog:
           item_pattern: "^[^\\n]+$"
         test_command:
           type: string-list
-          default: ["cargo test"]
+          default:
+            - >-
+              cargo test ${RAILGUARD_CHANGED:+$(pkg=$(cargo pkgid 2>/dev/null) && cargo tree --workspace -i "$pkg" --prefix none -e normal,build,dev 2>/dev/null | awk '{print "-p", $1}' | sort -u)}
           max_items: 1
           item_pattern: "^[^\\n]+$"
       checks:
@@ -679,13 +760,13 @@ catalog:
           stage: check
           params:
             input: "format_command"
-            requires: "cargo-fmt"
+            requires: "cargo fmt --version"
         - id: lint
           kind: command
           stage: check
           params:
             input: "lint_command"
-            requires: "cargo-clippy"
+            requires: "cargo clippy --version"
         - id: test
           kind: command
           stage: check
@@ -715,17 +796,44 @@ catalog:
           stage: verify
           params:
             input: "coverage_command"
-            requires: "cargo-llvm-cov"
+            requires: "cargo llvm-cov --version"
             format: "lcov"
             report: "{reports}/lcov.info"
             sources: "^(?!(?:.*/)?(?:target|tests|benches|examples)/)(?!(?:.*/)?build\\.rs$).*\\.rs$"
             core_min: 100
             changed_min: 80
 
+    rust-mutation:
+      version: 0.1.0
+      description: Require every mutant on changed Rust lines to be killed.
+      details: "Verify runs cargo-mutants on the changed lines of changed sources only (`cargo mutants --in-diff {changed_diff} --test-package <the crate and its dependents>`, after their tests pass unmutated, as cargo-mutants' own baseline runs only the mutated crate's): {changed_diff} holds those lines as a diff with paths from the Cargo workspace's root, where cargo-mutants reads them, and cargo-mutants mutates a copy of the tree, so the project's files stay untouched. A missed mutant, a timeout or failing baseline tests fail the check, by cargo-mutants' exit status. Integration tests, benches, examples, build.rs and target/ are not sources; a change that only touches tests mutates nothing. Projects with cargo-nextest add `--test-tool=nextest`, which does not run doctests. The command can be replaced by the project's own or set to disabled. Mutation judges a change, so .railguard/verify.sh leaves it out."
+      applies:
+        languages: [rust]
+      executables: [cargo]
+      inputs:
+        mutation_command:
+          type: string-list
+          default:
+            - >-
+              pkgs=$(pkg=$(cargo pkgid 2>/dev/null) && cargo tree --workspace -i "$pkg" --prefix none -e normal,build,dev 2>/dev/null | awk '{print $1}' | sort -u | paste -sd, -);
+              cargo test -q $(printf '%s' "$pkgs" | sed 's/[^,][^,]*/-p &/g; s/,/ /g') &&
+              cargo mutants --in-diff {changed_diff} ${pkgs:+--test-package "$pkgs"} --output {reports} --no-shuffle
+          max_items: 1
+          item_pattern: "^[^\\n]+$"
+      checks:
+        - id: mutation
+          kind: command-mutation
+          stage: verify
+          params:
+            input: mutation_command
+            requires: "cargo mutants --version"
+            diff_root: "cargo locate-project --workspace --message-format plain"
+            sources: "^(?!(?:.*/)?(?:target|tests|benches|examples)/)(?!(?:.*/)?build\\.rs$).*\\.rs$"
+
     change-guard:
       version: 0.1.0
       description: Block changes that silence checks, delete tests or grow past a reviewable size; the agent justifies a removed test with a reason, and only a person accepts the rest, with a Railguard-Allow trailer or by approving the pull request.
-      details: "Check fails when the change adds a suppression marker (nolint, nosec, NOSONAR, skipped or focused tests, lint or coverage exclusions) to a source file, edits or deletes a protected quality configuration, deletes a test file, or removes a test declaration (Go Test/Benchmark/Fuzz/Example functions, it/test calls, Python test functions, JUnit test methods, Rust #[test] functions in tests/, Gherkin scenarios) that a changed test file held at the base; a test moved to another changed test file keeps its name and is not reported. A test whose name disappears while a new one takes its place in the same file, after the same surviving declaration and with as many tests arriving there as leaving, is renamed rather than removed; so is a test of more than one line whose text, up to whitespace and the swap of its old file's subject for its new one's, reappears under a new name in its file or another changed test file. A removed test, or a deleted test file whose tests all left, is obsolete when its text at the base mentions a function, type, class, constant or variable that the change removed from a production file, not merely renamed with the same text (or, for a constant or variable, the same value), and that no file left in the repository mentions anymore, or when its code calls a helper of its file that the change removed and whose every statement uses such code; a helper that also did something else keeps its tests removed, one level only, and a local of a test is not a helper. finding_policy sets each relaxable kind of finding (suppression, test-deleted, test-removed, test-renamed, test-obsolete) to block, justify or report: a reported finding is shown and does not fail, and a justified one passes once a commit of the branch carries a `Railguard-Justify: <kind>: <reason>` trailer, which the coding agent may write, naming the finding kind or change-integrity; `Railguard-Justify: <kind> <path>: <reason>` keeps the reason with that file's findings, and every reason a kind received is kept; the reasons are shown and recorded by `railguard report`. By default the four test kinds are justify and suppression blocks; a protected configuration change blocks unless Railguard verifies a Vitest formatting edit, unambiguous sibling import extension, stricter literal coverage percentages, a lower explicit max_changed_lines or a supported Go complexity threshold edit. Only the base revision can grant go_complexity_ranges (for example cyclop=4..6). Other edits to .railguard/project.yaml stay protected. A test file moved with its tests is no finding. Changed text over max_scanned_bytes (16777216 by default) blocks integrity checks. Set a positive byte count or `unlimited` to scan larger files in full. Verify also fails when the change adds or modifies more than max_changed_lines lines outside tests (a file Git detects as moved counts only the lines the move changed), generated code, lockfiles, harness configuration and data files (size_excluded_data, `*.jsonl`, `*.csv`, `*.tsv` and `*.parquet` by default; `none` counts them). A person, never the coding agent, may accept what the branch holds at one commit with a `Railguard-Allow: <check-kind>: <reason>` trailer; later changes are still judged. A coding agent may instead ask for that acceptance with a `Railguard-Request: <check-kind>: <reason>` trailer: the finding then stays pending, which does not block locally, and `railguard gate --pull-request` in CI passes it only when one of the approvers approved the pull request's head commit, or an earlier commit whose findings for the check include every finding of the head, so a rebase keeps the approval and a new finding needs a new one. It judges only changes; a full run skips it."
+      details: "Check fails when the change adds a suppression marker (nolint, nosec, NOSONAR, skipped or focused tests, lint or coverage exclusions) to a source file, edits or deletes a protected quality configuration, deletes a test file, or removes a test declaration (Go Test/Benchmark/Fuzz/Example functions, it/test calls, Python test functions, JUnit test methods, Rust #[test], #[rstest] and #[test_case] functions in any Rust source, Gherkin scenarios) that a changed test file held at the base; a test moved to another changed file under its name is not reported when it still mostly uses the same identifiers; a same-named but unrelated test there does not stand in for it. A test whose name disappears while a new one takes its place in the same file, after the same surviving declaration and with as many tests arriving there as leaving, is renamed rather than removed; so is a test of more than one line whose text, up to whitespace and the swap of its old file's subject for its new one's, reappears under a new name in its file or another changed test file. A removed test, or a deleted test file whose tests all left, is obsolete when its text at the base mentions a function, type, class, constant or variable that the change removed from a production file, not merely renamed with the same text (or, for a constant or variable, the same value), and that no file left in the repository mentions anymore, or when its code calls a helper of its file that the change removed and whose every statement uses such code; a helper that also did something else keeps its tests removed, one level only, and a local of a test is not a helper. finding_policy sets each relaxable kind of finding (suppression, test-deleted, test-removed, test-renamed, test-obsolete) to block, justify or report: a reported finding is shown and does not fail, and a justified one passes once a commit of the branch carries a `Railguard-Justify: <kind>: <reason>` trailer, which the coding agent may write, naming the finding kind or change-integrity; `Railguard-Justify: <kind> <path>: <reason>` keeps the reason with that file's findings, and every reason a kind received is kept; the reasons are shown and recorded by `railguard report`. By default the four test kinds are justify and suppression blocks; a protected configuration change blocks unless Railguard verifies a Vitest formatting edit, unambiguous sibling import extension, stricter literal coverage percentages, a lower explicit max_changed_lines or a supported Go complexity threshold edit. Only the base revision can grant go_complexity_ranges (for example cyclop=4..6). Other edits to .railguard/project.yaml stay protected. A test file moved with its tests is no finding. Changed text over max_scanned_bytes (16777216 by default) blocks integrity checks. Set a positive byte count or `unlimited` to scan larger files in full. Verify also fails when the change adds or modifies more than max_changed_lines lines outside tests (a file Git detects as moved counts only the lines the move changed), generated code, lockfiles, harness configuration and data files (size_excluded_data, `*.jsonl`, `*.csv`, `*.tsv` and `*.parquet` by default; `none` counts them). A person, never the coding agent, may accept what the branch holds at one commit with a `Railguard-Allow: <check-kind>: <reason>` trailer; later changes are still judged. A coding agent may instead ask for that acceptance with a `Railguard-Request: <check-kind>: <reason>` trailer: the finding then stays pending, which does not block locally, and `railguard gate --pull-request` in CI passes it only when one of the approvers approved the pull request's head commit, or an earlier commit whose findings for the check include every finding of the head, so a rebase keeps the approval and a new finding needs a new one. It judges only changes; a full run skips it."
       executables: [git]
       inputs:
         approvers:

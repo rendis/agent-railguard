@@ -202,6 +202,17 @@ describe("VerificationService", () => {
     expect(report.results.some((result) => result.unit === "svc/b" && result.outcome.status === "skipped")).toBe(false);
   });
 
+  it("leaves a unit the files of its language that sit in a nested unit of another language", async () => {
+    const provider = recordingProvider(() => passed());
+    const changes: ChangeSet = { base: "a".repeat(40), baseRef: "main", files: new Map([["web/embed.go", "all"]]), deleted: [], staged: false };
+    const { service } = await serviceFor(provider, ["verification-profile:go-quality"], {}, [".", { root: "web", language: "typescript" }], changes);
+
+    await service.run({ root: "/repo", stage: "check", changed: true });
+
+    expect(provider.requests.length).toBeGreaterThan(0);
+    expect(provider.requests.every((request) => request.unitRoot === "." && request.changes.files.has("web/embed.go"))).toBe(true);
+  });
+
   it("does not run a unit for a documentation change above it", async () => {
     const provider = recordingProvider(() => passed());
     const changes: ChangeSet = { base: "a".repeat(40), baseRef: "main", files: new Map([["README.md", "all"], ["LICENSE", "all"]]), deleted: [], staged: false };
@@ -354,14 +365,16 @@ async function serviceFor(
   provider: CheckProvider,
   selections: readonly string[] | null,
   inputs: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {},
-  units: readonly string[] = ["."],
+  units: readonly (string | { readonly root: string; readonly language: string })[] = ["."],
   changes?: ChangeSet,
   script: ScriptFake = {},
   baseProject: string | null = null,
   concurrency?: number,
 ): Promise<{ service: VerificationService; steps: string[] }> {
   const catalog = await loadCatalog();
-  const projectUnits = units.map((root) => ({ id: root, root, languages: [languageId("go")] }));
+  const projectUnits = units.map((unit) => typeof unit === "string"
+    ? { id: unit, root: unit, languages: [languageId("go")] }
+    : { id: unit.root, root: unit.root, languages: [languageId(unit.language)] });
   const scan = {
     kind: "ready",
     snapshot: { realRoot: "/repo" },

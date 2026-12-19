@@ -38,7 +38,7 @@ let forwarding = false;
 
 function killGroup(pid: number): void {
   try {
-    if (process.platform === "win32") spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    if (process.platform === "win32") spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }).on("error", () => undefined);
     else process.kill(-pid, "SIGKILL");
   } catch {
     // The group already ended.

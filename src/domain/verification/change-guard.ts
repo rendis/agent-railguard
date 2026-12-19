@@ -35,7 +35,7 @@ export function matchesAnyGlob(path: string, globs: readonly string[]): boolean 
 const suppressionRules: readonly { readonly label: string; readonly pattern: RegExp }[] = [
   { label: "lint suppression", pattern: /\/\/\s*nolint\b|eslint-disable|@ts-(?:ignore|nocheck|expect-error)\b|#\s*noqa\b|#\s*type:\s*ignore\b|#\s*pylint:\s*disable\b|@SuppressWarnings\(|#!?\[(?:allow|expect)\(|#!?\[cfg_attr\([^\]]*\b(?:allow|expect)\(/u },
   { label: "security suppression", pattern: /#nosec\b|\bNOSONAR\b/u },
-  { label: "skipped test", pattern: /\bt\.Skip(?:f|Now)?\(|\b(?:it|describe|test)\.(?:skip|skipIf|runIf|todo|fails|failing)\b|\bx(?:it|describe|test)\(|@pytest\.mark\.(?:skip|skipif|xfail)\b|\bpytest\.(?:skip|xfail)\(|@unittest\.skip|\.skipTest\(|@Disabled\w*|@Ignore\b|#\[ignore\b|#\[cfg_attr\([^\]]*\bignore\b/u },
+  { label: "skipped test", pattern: /\bt\.Skip(?:f|Now)?\(|\b(?:it|describe|test)\.(?:skip|skipIf|runIf|todo|fails|failing)\b|\bx(?:it|describe|test)\(|@pytest\.mark\.(?:skip|skipif|xfail)\b|\bpytest\.(?:skip|xfail)\(|@unittest\.skip|\.skipTest\(|@Disabled\w*|@Ignore\b|#\[ignore\b|#\[cfg_attr\([^\]]*\bignore\b|#\[cfg\((?:any\(\s*\)|not\(\s*all\(\s*\)\s*\))\)\]/u },
   { label: "focused test", pattern: /\b(?:it|describe|test)\.only\(|\bf(?:it|describe)\(/u },
   { label: "coverage exclusion", pattern: /istanbul ignore|\b[cv]8 ignore\b|pragma:\s*no cover|coverage:ignore|#\[coverage\(off\)\]/u },
 ];
@@ -47,14 +47,23 @@ export function isTestFile(path: string): boolean {
   return testFile.test(path);
 }
 
+/**
+ * Whether a file can declare tests: a test file, or a Rust source, whose unit tests live beside the
+ * code (by convention in a `#[cfg(test)] mod tests`, though `#[test]` may mark a function anywhere).
+ */
+export function declaresTests(path: string): boolean {
+  return testFile.test(path) || /\.rs$/u.test(path);
+}
+
 /** How each kind of test file declares a single test; the first capture group is its name. */
 const testDeclarations: readonly { readonly file: RegExp; readonly declaration: RegExp }[] = [
   { file: /_test\.go$/u, declaration: /^func[ \t]+(?:\([^)]*\)[ \t]*)?((?:Test|Benchmark|Fuzz|Example)\w*)[ \t]*(?:\[[^\]]*\][ \t]*)?\(/gmu },
   { file: /\.(?:test|spec)\.[cm]?[jt]sx?$/u, declaration: /(?<![.\w$])(?:it|test)(?:\.(?:only|skip|concurrent|sequential|failing|fails))*\s*\(\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|`((?:\\.|[^`\\])*)`)/gmu },
   { file: /(?:(?:^|\/)test_[^/]*|_test)\.py$/u, declaration: /^[ \t]*(?:async[ \t]+)?def[ \t]+(test\w*)[ \t]*\(/gmu },
   { file: /(?:Test|Tests|IT)\.java$/u, declaration: /@(?:Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate)\b(?:\([^)]*\))?(?:\s*@[\w.]+(?:\([^)]*\))?)*\s+[^(;{@]*?\b(\w+)\s*\(/gmu },
-  // Cargo's integration tests; a unit test inside a source file's `mod tests` is not read.
-  { file: /(?:^|\/)tests\/.*\.rs$/u, declaration: /#\[(?:(?:\w+::)*test|rstest|test_case)\b(?:[^[\]]|\[[^\]]*\])*\](?:\s*#\[(?:[^[\]]|\[[^\]]*\])*\])*\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:async|unsafe)\s+)*fn\s+(\w+)[^{;]*\{/gmu },
+  // Cargo's integration tests, and the unit tests a source file declares; bounded, so an unclosed
+  // attribute or a body-less function in a large file cannot make the scan quadratic.
+  { file: /\.rs$/u, declaration: /#\[(?:(?:\w+::)*test|rstest|test_case|wasm_bindgen_test)\b(?:[^[\]]|\[[^\]]{0,1000}\]){0,1000}\](?:\s*#\[(?:[^[\]]|\[[^\]]{0,1000}\]){0,1000}\])*\s*(?:pub(?:\([^)]{0,100}\))?\s+)?(?:(?:async|unsafe)\s+)*fn\s+(\w+)[^{;]{0,2000}\{/gmu },
   { file: /\.feature$/u, declaration: /^[ \t]*(?:Scenario(?: Outline| Template)?|Example):[ \t]*(.*?)[ \t]*$/gmu },
 ];
 
@@ -318,7 +327,19 @@ function symbolDeclarationsIn(path: string, content: string): readonly SymbolDec
   if (isTestFile(path)) return [];
   const rule = symbolDeclarations.find((candidate) => candidate.file.test(path));
   if (rule === undefined) return [];
-  return declarationsIn(path, content, rule.declarations);
+  const declarations = declarationsIn(path, content, rule.declarations);
+  if (syntaxOf(path) !== "rust") return declarations;
+  // A Rust source's tests and its test-only items (`#[cfg(test)]`, also inside `all`/`any`, with any
+  // attributes after it) are test code, not symbols of the program; `#![cfg(test)]` makes the whole
+  // file test code.
+  const code = blankLiterals(content, "rust");
+  if (/#!\[cfg\((?:test|(?:all|any)\([^()]*\btest\b[^()]*\))\)\]/u.test(code)) return [];
+  const testCode = [
+    ...testDeclarationsIn(path, content),
+    ...[...code.matchAll(/#\[cfg\((?:test|(?:all|any)\([^()]*\btest\b[^()]*\))\)\](?:\s*#\[(?:[^[\]]|\[[^\]]*\])*\])*/gu)]
+      .map((match) => ({ start: match.index, end: statementEnd(code, match.index + match[0].length, 0) ?? content.length })),
+  ];
+  return declarations.filter(({ start }) => !testCode.some((span) => start >= span.start && start < span.end));
 }
 
 /**
@@ -581,17 +602,43 @@ export function testChanges(
     const afterTests = testDeclarationsIn(file.path, file.after);
     return { ...file, content: file.after, tests: testDeclarationsIn(file.path, file.before), afterTests, after: afterTests.map(({ name }) => name) };
   });
-  const net = new Map<string, number>();
-  for (const { tests, after } of declared) {
-    for (const { name } of tests) net.set(name, (net.get(name) ?? 0) + 1);
-    for (const name of after) net.set(name, (net.get(name) ?? 0) - 1);
-  }
   const findings = { deleted: new Set<string>(), removed: new Set<string>(), renamed: new Set<string>(), obsolete: new Set<string>() };
-  // A name that left every changed file is gone; one no changed file had before is new.
   const changed = declared.map((file) => ({
-    gone: slotted(file.tests.map(({ name }) => name), file.after).filter(({ name }) => (net.get(name) ?? 0) > 0),
-    added: slotted(file.after, file.tests.map(({ name }) => name)).filter(({ name }) => (net.get(name) ?? 0) < 0),
+    gone: slotted(file.tests.map(({ name }) => name), file.after),
+    added: slotted(file.after, file.tests.map(({ name }) => name)),
   }));
+  // A test that left one changed file and arrived under its name in another moved, when the two
+  // mostly use the same identifiers: names such as `it_works` or `TestNew` repeat across files.
+  // Identifiers every test of the change uses (its framework's) tell none apart; the closest
+  // pairs are taken first, so two same-named tests crossing files each find their own.
+  const everyTest = declared.flatMap((file) => [...file.tests, ...file.afterTests]);
+  const noise = everyTest.length >= 3 ? sharedIdentifiers(everyTest) : new Set<string>();
+  const distinct = new Map<Declaration, readonly string[]>();
+  const own = (test: Declaration) => {
+    if (!distinct.has(test)) distinct.set(test, [...identifiers(test)].filter((identifier) => !noise.has(identifier)));
+    return distinct.get(test)!;
+  };
+  const arrivingByName = new Map<string, { other: number; candidate: (typeof changed)[number]["added"][number] }[]>();
+  changed.forEach(({ added }, other) => {
+    for (const candidate of added) arrivingByName.set(candidate.name, [...(arrivingByName.get(candidate.name) ?? []), { other, candidate }]);
+  });
+  const moves = declared.flatMap((file, at) => changed[at]!.gone.flatMap((entry) =>
+    (arrivingByName.get(entry.name) ?? []).filter(({ other }) => other !== at).map(({ other, candidate }) => {
+      const from = own(file.tests[entry.index]!);
+      const to = new Set(own(declared[other]!.afterTests[candidate.index]!));
+      const common = from.filter((identifier) => to.has(identifier)).length;
+      const union = from.length + to.size - common;
+      return { at, entry, other, candidate, likeness: union === 0 ? 1 : common / union };
+    })))
+    .filter(({ likeness }) => likeness >= 0.5)
+    .sort((left, right) => right.likeness - left.likeness);
+  const paired = new Set<object>();
+  for (const { at, entry, other, candidate } of moves) {
+    if (paired.has(entry) || paired.has(candidate)) continue;
+    paired.add(entry).add(candidate);
+    changed[at]!.gone = changed[at]!.gone.filter((gone) => gone !== entry);
+    changed[other]!.added = changed[other]!.added.filter((added) => added !== candidate);
+  }
   // The same text under a new name, in its own file or another changed one, is a rename or a move;
   // a test moved to another file may name that file's subject instead of its old file's. A one-line test says too little.
   // Each arriving test is indexed by its text, as is and without its file's subject, so a large
@@ -647,8 +694,10 @@ export function testChanges(
     };
     let { gone, added } = changed[at]!;
     if (deleted === true) {
-      // Every test it declared lives on in another changed file: the file moved.
+      // Every test it declared lives on in another changed file: the file moved. A deleted source
+      // that declared no test (a Rust module) deleted none.
       if (gone.length === 0 && tests.length > 0) continue;
+      if (tests.length === 0 && !testFile.test(path)) continue;
       const obsolete = gone.length > 0 && gone.every(({ index }) => isObsolete(tests[index]!));
       const through = [...new Set(gone.map(({ index }) => obsoleteThrough(tests[index]!)).filter((helper) => helper))].sort();
       const via = through.length === 0 ? "" : ` (through helper ${through.join(", ")})`;

@@ -241,8 +241,10 @@ export class VerificationService {
             continue;
           }
           const slot = slots.push(undefined) - 1;
-          // A language profile judges a unit's own files; one without languages judges the repository.
-          const unitRoots = profile.applies?.languages === undefined ? [] : projectUnits.map((candidate) => candidate.root as string);
+          // A language profile judges a unit's own files, leaving those of a nested unit of the same
+          // language to it; a unit of another language (a web package inside a Go module) leaves the
+          // files of this language with this unit. One without languages judges the repository.
+          const unitRoots = profile.applies?.languages === undefined ? [] : profileUnits(profile, projectUnits);
           const scoped = (judged: ChangeSet) => changesForUnit(judged, unit, unitRoots);
           const untouched = (judged: ChangeSet) => unitUnchanged(scoped(judged), unit) && !(unitRoots.length > 0 && inheritsChange(judged, unit));
           const checkRequest = (repositoryRoot: string, judged: ChangeSet): CheckRequest => ({
