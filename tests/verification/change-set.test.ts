@@ -277,6 +277,9 @@ describe("inherited changes", () => {
     expect(inheritsChange(changed(".github/workflows/ci.yml"), "packages/a")).toBe(false);
     expect(inheritsChange(changed("services/api/main.go"), "packages/a")).toBe(false);
     expect(inheritsChange(changed("README.md"), "packages/a")).toBe(false);
+    // A requirements file is read by the build; other text files are notes.
+    expect(inheritsChange(changed("requirements-dev.txt"), "packages/a")).toBe(true);
+    expect(inheritsChange(changed("notes.txt"), "packages/a")).toBe(false);
   });
 
   it("inherits what a build shares from above: its tool directories and the build files of the unit that holds it", () => {

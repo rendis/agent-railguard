@@ -196,11 +196,8 @@ export class CommandCheckProvider implements CheckProvider {
     const toolDir = request.params.tool_dir;
     // RAILGUARD_CHANGED tells a command it judges a change, where only the touched units run: it
     // then takes in the modules that depend on its own. The verify script runs every unit.
-    // RAILGUARD_INHERITED adds that the unit's own files are untouched: it runs for a file it
-    // inherits or a unit it depends on, as every unit that shares them does, so it runs alone.
     const env = {
       RAILGUARD_CHANGED: "1",
-      ...(request.inheritedChange === true ? { RAILGUARD_INHERITED: "1" } : {}),
       ...(typeof toolDir === "string"
         ? { PATH: [...toolDirectories(request.repositoryRoot, cwd, toolDir), process.env.PATH ?? ""].join(delimiter) }
         : {}),

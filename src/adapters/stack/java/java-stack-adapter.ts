@@ -54,7 +54,9 @@ export class JavaStackAdapter implements StackAdapter {
       const targets = (name === "pom.xml" ? parentPoms(source) : includedBuilds(source))
         .map((path) => posix.normalize(posix.join(root, path)).replace(/\/$/u, "") || ".")
         .map((path) => (roots.has(path as RelativePosixPath) ? path : posix.dirname(path)) as RelativePosixPath)
-        .filter((target) => target !== root && roots.has(target));
+        // A build above the unit already reaches it through the files it inherits; depending on that
+        // whole directory would re-run the unit for its documentation and its other code.
+        .filter((target) => target !== root && roots.has(target) && target !== "." && !root.startsWith(`${target}/`));
       if (targets.length > 0) dependsOn.set(root, [...(dependsOn.get(root) ?? []), ...targets]);
     }
     for (const root of [...roots].sort(compareUtf8)) {
@@ -120,7 +122,7 @@ function parentPoms(source: string): string[] {
 
 /** The builds a settings file includes by a literal path: `includeBuild("../lib")`, `includeBuild 'build-logic'`. */
 function includedBuilds(source: string): string[] {
-  return [...source.matchAll(/\bincludeBuild\s*\(?\s*["']([^"'$\n]+)["']/gu)].map((match) => match[1]!);
+  return [...source.matchAll(/\bincludeBuild\s*\(?\s*(?:file\s*\(\s*)?["']([^"'$\n]+)["']/gu)].map((match) => match[1]!);
 }
 
 function rootOf(path: RelativePosixPath): RelativePosixPath {

@@ -135,12 +135,10 @@ under `params.source_root` as `com.acme.Order*` globs. `{nearest:WRAPPER|TOOL}` 
 wrapper (`gradlew`, `mvnw`) found from the unit up to the repository root, else the installed tool. A command
 runs with `RAILGUARD_CHANGED=1` when it judges a change, where only the touched units run, so it can take
 in the modules that depend on its own (`${RAILGUARD_CHANGED:+-amd}` for Maven); the verify script, which
-runs every unit, leaves it unset; `RAILGUARD_INHERITED=1` adds that the change reached the unit only
-through files it shares from above, where every unit that shares them runs, so the command runs its
-own module alone. `params.prelude` is shell that runs before the command in the same shell, for what
+runs every unit, leaves it unset. `params.prelude` is shell that runs before the command in the same shell, for what
 several commands of a profile ask the build tool first (where the unit sits in its build); it and the
 command can end the step with `skip <reason>`, which reads as skipped with that reason, for a unit
-with nothing of its own to run (a Cargo virtual manifest). With `--changed` checks run concurrently; `params.exclusive: true` runs a
+with nothing of its own to run (a Cargo virtual manifest, which the default commands skip and a project's own command does not). With `--changed` checks run concurrently; `params.exclusive: true` runs a
 check afterwards, alone, for tools that share a build directory without a lock (Maven's `target/`)
 or whose timing other load would skew (mutation timeouts). A rule the tools do not decide, such as coverage of
 changed lines, is a `CheckProvider` with its `kinds`, and profiles declare checks that use them;

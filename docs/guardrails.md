@@ -68,7 +68,7 @@ own, so there a unit's checks run when a package it depends on changed, directly
 another: a workspace package named in its package.json, or a sibling project its pyproject.toml
 requires (`[project]` dependencies, optional dependencies and dependency groups, uv dev
 dependencies, Poetry dependencies) or a requirements file installs as editable (`-e ../shared`).
-A Java unit likewise follows the builds it is made from: its parent POM, and the builds a Gradle
+A Java unit likewise follows the builds it is made from: a parent POM kept beside it, and the builds a Gradle
 settings file brings in with `includeBuild`, such as a `build-logic` directory or a library kept
 beside the build.
 
@@ -76,7 +76,7 @@ A unit also runs when the change touches what its build shares from above, since
 lists those files: a file directly in a directory above it (a lockfile, `rust-toolchain.toml`, a
 root `pom.xml`), the directories its tool reads there (`.cargo/`, `.mvn/`, `buildSrc/`), and any
 file that is not source code, such as a version catalog, in the unit of its language that holds
-it. Such a unit runs alone, without its dependents, as every unit that shares the file runs too.
+it.
 
 The verify script runs every unit, so there each module is tested once, by itself: a crate runs
 with `-p <crate>`, and a Cargo workspace root that holds no crate of its own skips with that

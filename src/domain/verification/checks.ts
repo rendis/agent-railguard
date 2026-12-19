@@ -180,7 +180,8 @@ export interface UnitSurroundings {
   readonly languages: readonly string[];
 }
 
-const documentation = /(?:\.(?:md|mdx|txt|rst|adoc)|(?:^|\/)(?:LICENSE[^/]*|\.gitignore|\.gitattributes))$/u;
+// A requirements or constraints file is a text file a Python build reads.
+const documentation = /(?:\.(?:md|mdx|rst|adoc)|(?<!(?:^|\/)(?:requirements|constraints)[^/]*)\.txt|(?:^|\/)(?:LICENSE[^/]*|\.gitignore|\.gitattributes))$/u;
 
 /** Source files by language: one changes the unit that holds it and the units that use it, no other. */
 const sourceFiles: Readonly<Record<string, RegExp>> = {

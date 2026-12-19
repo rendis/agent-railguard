@@ -58,11 +58,11 @@ async function catalogProfile(profile: string): Promise<CatalogProfile> {
   return find(catalog)![profile]!;
 }
 
-type Mode = "changed" | "inherited" | "script";
+type Mode = "changed" | "script";
 
 /**
  * Runs a profile's default test command in `unit` and returns how the stand-in tools were called:
- * for a change to the unit's own files, for one it only inherits, or in the verify script.
+ * for a change, or in the verify script.
  */
 async function calls(
   files: Readonly<Record<string, string>>,
@@ -70,6 +70,7 @@ async function calls(
   profile: string,
   mode: Mode = "changed",
   answers: Readonly<Record<string, string>> = {},
+  command?: string,
 ): Promise<string[]> {
   const repository = await createTempRepository({ ...tools, ...files });
   cleanup = repository.cleanup;
@@ -81,7 +82,7 @@ async function calls(
     PATH: `${join(root, "bin")}${delimiter}${process.env.PATH ?? ""}`, RAILGUARD_TEST_LOG: log, RAILGUARD_TEST_WORKSPACE: root, ...answers,
   };
   const { inputs: declared, checks } = await catalogProfile(profile);
-  const inputs = { test_command: [declared.test_command!.default[0]!] };
+  const inputs = { test_command: [command ?? declared.test_command!.default[0]!] };
   const params = checks.find((check) => check.params.input === "test_command")!.params;
   if (mode === "script") {
     await runFullCheck(join(root, unit), new CommandCheckProvider(new NodeProcessRunner()), "command", { params, inputs }, environment);
@@ -89,7 +90,6 @@ async function calls(
     const request: CheckRequest = {
       repositoryRoot: root, unitRoot: unit, params, inputs,
       changes: { base: null, baseRef: null, files: new Map([[`${unit}/pom.xml`, "all" as const]]), deleted: [], staged: false },
-      ...(mode === "inherited" ? { inheritedChange: true } : {}),
     };
     await new CommandCheckProvider(new NodeProcessRunner(() => ({ ...process.env, ...environment }))).run("command", request);
   }
@@ -101,12 +101,10 @@ const pom = (...modules: string[]) => `<project><modules>${modules.map((module) 
 const child = (parent: string) => `<project>\n  <parent>\n    <relativePath>${parent}</relativePath>\n  </parent>\n</project>\n`;
 
 describe.skipIf(process.platform === "win32")("default commands of the Java and Rust profiles", () => {
-  it("runs a Maven module from the reactor that lists it, with its dependents when its own files changed", async () => {
+  it("runs a Maven module from the reactor that lists it, with its dependents when judging a change", async () => {
     const reactor = { "pom.xml": pom("a", "b"), "a/pom.xml": pom(), "b/pom.xml": pom() };
 
     expect(await calls(reactor, "b", "java-quality")).toEqual(["-q -f ../pom.xml -pl b -am -amd test"]);
-    // Every module that shares an inherited file runs, so none takes in its dependents.
-    expect(await calls(reactor, "b", "java-quality", "inherited")).toEqual(["-q -f ../pom.xml -pl b -am test"]);
   });
 
   it("leaves a module to its reactor in the verify script only once Maven confirms it sits there", async () => {
@@ -142,15 +140,13 @@ describe.skipIf(process.platform === "win32")("default commands of the Java and 
     const build = { "settings.gradle": "", "lib/build.gradle": "" };
 
     expect(await calls(build, "lib", "java-quality")).toEqual(["-q :app:test :lib:test"]);
-    expect(await calls(build, "lib", "java-quality", "inherited")).toEqual(["-q test"]);
     expect(await calls(build, "lib", "java-quality", "script")).toEqual(["-q test"]);
   });
 
-  it("tests a crate alone, and with the workspace crates that Cargo lists as depending on it when its own files changed", async () => {
+  it("tests a crate alone, and with the workspace crates that Cargo lists as depending on it when judging a change", async () => {
     const workspace = { "Cargo.toml": "", "crates/foo/Cargo.toml": "" };
 
     expect(await calls(workspace, "crates/foo", "rust-quality")).toEqual(["test -p bar@0.1.0 -p foo@0.1.0"]);
-    expect(await calls(workspace, "crates/foo", "rust-quality", "inherited")).toEqual(["test -p foo@0.1.0"]);
     expect(await calls(workspace, "crates/foo", "rust-quality", "script")).toEqual(["test -p foo@0.1.0"]);
   });
 
@@ -161,5 +157,7 @@ describe.skipIf(process.platform === "win32")("default commands of the Java and 
     expect(await calls(workspace, ".", "rust-quality")).toEqual([""]);
     expect(await calls(workspace, ".", "rust-quality", "script")).toEqual([""]);
     expect(await calls(workspace, ".", "rust-quality", "script", rootPackage)).toEqual(["test -p foo@0.1.0"]);
+    // The skip belongs to the default command: a project's own command still runs at that root.
+    expect(await calls(workspace, ".", "rust-quality", "script", {}, "cargo deny check")).toEqual(["deny check"]);
   });
 });

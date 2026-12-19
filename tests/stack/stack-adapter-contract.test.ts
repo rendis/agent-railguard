@@ -152,10 +152,10 @@ describe("Stack adapter contract", () => {
     }
   });
 
-  it("takes a Gradle settings file as a build root, and records the parent POM and included builds a unit builds on", async () => {
+  it("takes a Gradle settings file as a build root, and records the parent POM beside a unit and the builds it includes", async () => {
     const parent = (path?: string) => `<project><parent><artifactId>p</artifactId>${path === undefined ? "" : `<relativePath>${path}</relativePath>`}</parent></project>\n`;
     const repository = await createTempRepository({
-      "g/settings.gradle.kts": 'include("app")\nincludeBuild("../shared")\nincludeBuild("build-logic")\n',
+      "g/settings.gradle.kts": 'include("app")\nincludeBuild("../shared")\nincludeBuild(file("build-logic"))\n',
       "g/app/build.gradle.kts": "plugins { java }\n",
       "g/build-logic/settings.gradle.kts": "",
       "shared/settings.gradle": "",
@@ -177,7 +177,7 @@ describe("Stack adapter contract", () => {
         "m/a": ["m/parent"],
         "m/alone": [],
         "m/b": ["m/parent"],
-        "m/b/c": ["m/b"],
+        "m/b/c": [],
         "m/parent": [],
         "shared": [],
       });

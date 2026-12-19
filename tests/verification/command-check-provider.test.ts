@@ -316,14 +316,6 @@ describe("mutation of changed lines", () => {
     expect("output" in skipped ? skipped.output : "").toContain("Nothing of its own to run");
   });
 
-  it("tells a command that the change reached the unit only through files it inherits", async () => {
-    const inputs = { test_command: ['[ "${RAILGUARD_INHERITED:-}" = 1 ]'] };
-
-    await expect(provider.run("command", { ...request({ input: "test_command" }, { "package.json": "all" }), inputs, inheritedChange: true }))
-      .resolves.toMatchObject({ status: "passed" });
-    await expect(provider.run("command", { ...request({ input: "test_command" }), inputs })).resolves.toMatchObject({ status: "failed" });
-  });
-
   it("writes the diff's paths from the directory where the tool reads them, such as a Cargo workspace's root", async () => {
     const mutation = (diffRoot: string) => provider.run("command-mutation", {
       ...request({ input: "mutation_command", sources, diff_root: diffRoot }, { "packages/web/src/sum.ts": new Set([2]) }),

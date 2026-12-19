@@ -643,7 +643,7 @@ catalog:
               for m in $(tr -d ' \t\r\n' < "$parent/pom.xml" | grep -oE '<(module|subproject)>[^<]*</' | sed 's/<[^>]*>//; s/<\/$//'); do
               if [ "$(cd "$parent/$m" 2>/dev/null && pwd -P)" = "$(pwd -P)" ]; then top=$parent; mod=$m; fi; done;
               fi; fi; fi;
-              alone=; amd=; if [ -n "$RAILGUARD_CHANGED" ]; then [ -n "$mod" ] || alone=-N; [ -n "$RAILGUARD_INHERITED" ] || amd=-amd; fi
+              alone=; amd=; if [ -n "$RAILGUARD_CHANGED" ]; then amd=-amd; [ -n "$mod" ] || alone=-N; fi
         - id: test
           kind: command
           stage: check
@@ -662,7 +662,7 @@ catalog:
               for m in $(tr -d ' \t\r\n' < "$parent/pom.xml" | grep -oE '<(module|subproject)>[^<]*</' | sed 's/<[^>]*>//; s/<\/$//'); do
               if [ "$(cd "$parent/$m" 2>/dev/null && pwd -P)" = "$(pwd -P)" ]; then top=$parent; mod=$m; fi; done;
               fi; fi; fi;
-              alone=; amd=; if [ -n "$RAILGUARD_CHANGED" ]; then [ -n "$mod" ] || alone=-N; [ -n "$RAILGUARD_INHERITED" ] || amd=-amd; fi
+              alone=; amd=; if [ -n "$RAILGUARD_CHANGED" ]; then amd=-amd; [ -n "$mod" ] || alone=-N; fi
             # Maven builds share target/ and hold no lock on it; Gradle builds share build/.
             exclusive: true
 
@@ -712,7 +712,7 @@ catalog:
               for m in $(tr -d ' \t\r\n' < "$parent/pom.xml" | grep -oE '<(module|subproject)>[^<]*</' | sed 's/<[^>]*>//; s/<\/$//'); do
               if [ "$(cd "$parent/$m" 2>/dev/null && pwd -P)" = "$(pwd -P)" ]; then top=$parent; mod=$m; fi; done;
               fi; fi; fi;
-              alone=; amd=; if [ -n "$RAILGUARD_CHANGED" ]; then [ -n "$mod" ] || alone=-N; [ -n "$RAILGUARD_INHERITED" ] || amd=-amd; fi
+              alone=; amd=; if [ -n "$RAILGUARD_CHANGED" ]; then amd=-amd; [ -n "$mod" ] || alone=-N; fi
             format: "jacoco"
             source_root: "src/main/java"
             report: "{reports}/jacoco.xml"
@@ -759,7 +759,7 @@ catalog:
               for m in $(tr -d ' \t\r\n' < "$parent/pom.xml" | grep -oE '<(module|subproject)>[^<]*</' | sed 's/<[^>]*>//; s/<\/$//'); do
               if [ "$(cd "$parent/$m" 2>/dev/null && pwd -P)" = "$(pwd -P)" ]; then top=$parent; mod=$m; fi; done;
               fi; fi; fi;
-              alone=; amd=; if [ -n "$RAILGUARD_CHANGED" ]; then [ -n "$mod" ] || alone=-N; [ -n "$RAILGUARD_INHERITED" ] || amd=-amd; fi
+              alone=; amd=; if [ -n "$RAILGUARD_CHANGED" ]; then amd=-amd; [ -n "$mod" ] || alone=-N; fi
             report: "{reports}/junit"
             exclusive: true
 
@@ -804,7 +804,7 @@ catalog:
               for m in $(tr -d ' \t\r\n' < "$parent/pom.xml" | grep -oE '<(module|subproject)>[^<]*</' | sed 's/<[^>]*>//; s/<\/$//'); do
               if [ "$(cd "$parent/$m" 2>/dev/null && pwd -P)" = "$(pwd -P)" ]; then top=$parent; mod=$m; fi; done;
               fi; fi; fi;
-              alone=; amd=; if [ -n "$RAILGUARD_CHANGED" ]; then [ -n "$mod" ] || alone=-N; [ -n "$RAILGUARD_INHERITED" ] || amd=-amd; fi
+              alone=; amd=; if [ -n "$RAILGUARD_CHANGED" ]; then amd=-amd; [ -n "$mod" ] || alone=-N; fi
             format: pit
             report: "{reports}/mutations.xml"
             source_root: "src/main/java"
@@ -824,23 +824,25 @@ catalog:
           type: string-list
           default:
             - >-
-              cargo fmt --check ${crate:+-p "${crate%@*}"}
+              [ -z "$virtual" ] || skip "$virtual"; cargo fmt --check ${crate:+-p "${crate%@*}"}
           max_items: 1
           item_pattern: "^[^\\n]+$"
         lint_command:
           type: string-list
           default:
             - >-
-              cargo clippy ${crate:+-p "$crate"} --all-targets -- -D warnings
+              [ -z "$virtual" ] || skip "$virtual"; cargo clippy ${crate:+-p "$crate"} --all-targets -- -D warnings
           max_items: 1
           item_pattern: "^[^\\n]+$"
         test_command:
           type: string-list
           default:
             - >-
+              [ -z "$virtual" ] || skip "$virtual";
               run=${crate:+-p $crate};
-              if [ -n "$crate" ] && [ -n "$RAILGUARD_CHANGED" ] && [ -z "$RAILGUARD_INHERITED" ]; then
-              users=$(cargo tree --workspace -i "$crate" --prefix none -e normal,build,dev 2>/dev/null | awk '{print "-p", $1"@"substr($2,2)}' | sort -u); run=${users:-$run}; fi;
+              if [ -n "$crate" ] && [ -n "$RAILGUARD_CHANGED" ]; then
+              users=$(cargo tree --workspace -i "$crate" --prefix none -e normal,build,dev) || exit 1;
+              run=$(printf '%s\n' "$users" | awk '{print "-p", $1"@"substr($2,2)}' | sort -u); fi;
               cargo test $run
           max_items: 1
           item_pattern: "^[^\\n]+$"
@@ -855,7 +857,7 @@ catalog:
               && meta=$(cargo metadata --no-deps --format-version 1 2>/dev/null)
               && ws=$(printf '%s' "$meta" | sed -n 's/.*"workspace_root":"\([^"]*\)".*/\1/p') && [ -n "$ws" ]
               && ! printf '%s' "$meta" | grep -qF -e "\"manifest_path\":\"$ws/Cargo.toml\"" -e "\"manifest_path\":\"$ws\\\\Cargo.toml\""
-              && skip "A virtual manifest holds no crate of its own: its member crates are checked as units";
+              && virtual="A virtual manifest holds no crate of its own: its member crates are checked as units";
               here=$(cargo locate-project --message-format plain 2>/dev/null);
               crate=$(cargo tree --depth 0 --prefix none 2>/dev/null | grep -F "(${here%?Cargo.toml})" | awk 'NR==1{print $1"@"substr($2,2)}')
             requires: "cargo fmt --version"
@@ -869,7 +871,7 @@ catalog:
               && meta=$(cargo metadata --no-deps --format-version 1 2>/dev/null)
               && ws=$(printf '%s' "$meta" | sed -n 's/.*"workspace_root":"\([^"]*\)".*/\1/p') && [ -n "$ws" ]
               && ! printf '%s' "$meta" | grep -qF -e "\"manifest_path\":\"$ws/Cargo.toml\"" -e "\"manifest_path\":\"$ws\\\\Cargo.toml\""
-              && skip "A virtual manifest holds no crate of its own: its member crates are checked as units";
+              && virtual="A virtual manifest holds no crate of its own: its member crates are checked as units";
               here=$(cargo locate-project --message-format plain 2>/dev/null);
               crate=$(cargo tree --depth 0 --prefix none 2>/dev/null | grep -F "(${here%?Cargo.toml})" | awk 'NR==1{print $1"@"substr($2,2)}')
             requires: "cargo clippy --version"
@@ -883,7 +885,7 @@ catalog:
               && meta=$(cargo metadata --no-deps --format-version 1 2>/dev/null)
               && ws=$(printf '%s' "$meta" | sed -n 's/.*"workspace_root":"\([^"]*\)".*/\1/p') && [ -n "$ws" ]
               && ! printf '%s' "$meta" | grep -qF -e "\"manifest_path\":\"$ws/Cargo.toml\"" -e "\"manifest_path\":\"$ws\\\\Cargo.toml\""
-              && skip "A virtual manifest holds no crate of its own: its member crates are checked as units";
+              && virtual="A virtual manifest holds no crate of its own: its member crates are checked as units";
               here=$(cargo locate-project --message-format plain 2>/dev/null);
               crate=$(cargo tree --depth 0 --prefix none 2>/dev/null | grep -F "(${here%?Cargo.toml})" | awk 'NR==1{print $1"@"substr($2,2)}')
 
@@ -899,7 +901,7 @@ catalog:
           type: string-list
           default:
             - >-
-              cargo llvm-cov ${crate:+-p "$crate"} --lcov --output-path {reports}/lcov.info
+              [ -z "$virtual" ] || skip "$virtual"; cargo llvm-cov ${crate:+-p "$crate"} --lcov --output-path {reports}/lcov.info
           max_items: 1
           item_pattern: "^[^\\n]+$"
         core_paths:
@@ -917,7 +919,7 @@ catalog:
               && meta=$(cargo metadata --no-deps --format-version 1 2>/dev/null)
               && ws=$(printf '%s' "$meta" | sed -n 's/.*"workspace_root":"\([^"]*\)".*/\1/p') && [ -n "$ws" ]
               && ! printf '%s' "$meta" | grep -qF -e "\"manifest_path\":\"$ws/Cargo.toml\"" -e "\"manifest_path\":\"$ws\\\\Cargo.toml\""
-              && skip "A virtual manifest holds no crate of its own: its member crates are checked as units";
+              && virtual="A virtual manifest holds no crate of its own: its member crates are checked as units";
               here=$(cargo locate-project --message-format plain 2>/dev/null);
               crate=$(cargo tree --depth 0 --prefix none 2>/dev/null | grep -F "(${here%?Cargo.toml})" | awk 'NR==1{print $1"@"substr($2,2)}')
             requires: "cargo llvm-cov --version"
@@ -939,7 +941,9 @@ catalog:
           type: string-list
           default:
             - >-
-              pkgs=$(cargo tree --workspace -i "$crate" --prefix none -e normal,build,dev 2>/dev/null | awk '{print $1}' | sort -u | paste -sd, -);
+              [ -z "$virtual" ] || skip "$virtual";
+              users=$(cargo tree --workspace -i "$crate" --prefix none -e normal,build,dev) || exit 1;
+              pkgs=$(printf '%s\n' "$users" | awk '{print $1}' | sort -u | paste -sd, -);
               cargo test -q $(printf '%s' "$pkgs" | sed 's/[^,][^,]*/-p &/g; s/,/ /g')
               && cargo mutants --in-diff {changed_diff} ${pkgs:+--test-package "$pkgs"} --output {reports} --no-shuffle
           max_items: 1
@@ -955,7 +959,7 @@ catalog:
               && meta=$(cargo metadata --no-deps --format-version 1 2>/dev/null)
               && ws=$(printf '%s' "$meta" | sed -n 's/.*"workspace_root":"\([^"]*\)".*/\1/p') && [ -n "$ws" ]
               && ! printf '%s' "$meta" | grep -qF -e "\"manifest_path\":\"$ws/Cargo.toml\"" -e "\"manifest_path\":\"$ws\\\\Cargo.toml\""
-              && skip "A virtual manifest holds no crate of its own: its member crates are checked as units";
+              && virtual="A virtual manifest holds no crate of its own: its member crates are checked as units";
               here=$(cargo locate-project --message-format plain 2>/dev/null);
               crate=$(cargo tree --depth 0 --prefix none 2>/dev/null | grep -F "(${here%?Cargo.toml})" | awk 'NR==1{print $1"@"substr($2,2)}')
             requires: "cargo mutants --version"
