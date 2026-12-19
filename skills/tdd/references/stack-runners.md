@@ -13,8 +13,9 @@ so RED and GREEN read the same signal.
 | Java | `mvn -q test -Dtest='OrdersTest#total'` (Gradle: `./gradlew test --tests 'OrdersTest.total'`) | `src/test/java`, `*Test.java` | `java-quality`, `java-assurance` |
 | Rust | `cargo test --test orders total` for `tests/orders.rs`, or `cargo test total` for a unit test | `tests/*.rs`, or `mod tests` in the source file | `rust-quality`, `rust-assurance` |
 
-- A Vitest or pytest run that collects no test fails, so a misspelled filter reads as an error,
-  not a pass. `cargo test` and Maven do not: confirm the output names the test that ran.
+- pytest (`-k`) and Maven (`-Dtest`) fail when the filter matches no test, so a misspelled filter
+  reads as an error. Vitest's `-t` and `cargo test` exit 0 with nothing run: confirm the output
+  names the test that ran before reading a pass or a failure.
 - Rust unit tests inside a source file's `mod tests` are invisible to Railguard's change guard;
   prefer `tests/` for behavior a removal must not hide.
 - Mutation of the changed lines is verified for TypeScript (`typescript-mutation`, StrykerJS) and

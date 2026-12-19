@@ -206,9 +206,11 @@ export class VerificationService {
     }
 
     // Each check judges the same change on its own, so checks run concurrently; the report keeps
-    // their catalog order, whatever order they finish in.
+    // their catalog order, whatever order they finish in. A check marked exclusive (one that shares
+    // a build directory with others, or whose timing load would skew) runs afterwards, alone.
     const slots: (CheckResult | undefined)[] = [];
     const jobs: (() => Promise<void>)[] = [];
+    const exclusive: (() => Promise<void>)[] = [];
     // How each result's check judges another checkout of the repository, for earlier approvals.
     const reruns = new Map<CheckResult, (root: string) => Promise<CheckOutcome>>();
     for (const profile of profiles()) {
@@ -254,7 +256,7 @@ export class VerificationService {
             ...(request.commitMessage === undefined ? {} : { commitMessage: request.commitMessage }),
             ...(request.signal === undefined ? {} : { signal: request.signal }),
           });
-          jobs.push(async () => {
+          (check.params.exclusive === true ? exclusive : jobs).push(async () => {
             progress({ type: "started", profile: profile.ref, check: check.id, unit });
             const outcome = untouched(changes)
               ? Object.freeze({ status: "skipped" as const, summary: "No change in this project unit", details: [] })
@@ -273,6 +275,7 @@ export class VerificationService {
       }
     }
     await runConcurrently(jobs, this.#dependencies.concurrency ?? 1);
+    await runConcurrently(exclusive, 1);
     const results = slots.filter((result): result is CheckResult => result !== undefined);
     if (pullRequest === null) {
       return Object.freeze({

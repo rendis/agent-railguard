@@ -128,6 +128,10 @@ describe("command checks against real tools", () => {
       .resolves.toMatchObject({ code: 1 });
     expect(provider.full("command", { ...full, params: { input: "test_command" }, inputs: { test_command: ["disabled"] } }))
       .toEqual({ kind: "skipped", reason: "Disabled" });
+    // The project's command runs as in its own shell, where an unset variable is empty.
+    const unset = { ...full, params: { input: "lint_command" }, inputs: { lint_command: ["test -z \"$RAILGUARD_UNSET_VARIABLE\""] } };
+    await expect(provider.run("command", { ...request({ input: "lint_command" }), inputs: unset.inputs })).resolves.toMatchObject({ status: "passed" });
+    await expect(runFullCheck(unit, provider, "command", unset)).resolves.toMatchObject({ code: 0 });
   });
 });
 
