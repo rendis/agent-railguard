@@ -9,7 +9,7 @@ import { registeredLanguages } from "../helpers/languages.js";
 const supportedLanguages = registeredLanguages();
 
 describe("FilesystemCatalog", () => {
-  it("loads the seven real skills as one immutable canonical snapshot", async () => {
+  it("loads the nine real skills as one immutable canonical snapshot", async () => {
     const catalog = new FilesystemCatalog({
       catalogFile: resolve("railguard.yaml"),
       supportedLanguages,
@@ -32,8 +32,10 @@ describe("FilesystemCatalog", () => {
     ).toEqual([
       "skill:build-e2e-test-suite",
       "skill:configure-go-quality",
+      "skill:define-acceptance-criteria",
       "skill:design-tests",
       "skill:develop-go-hexagonal-service",
+      "skill:develop-hexagonal-service",
       "skill:review-go-quality",
       "skill:tdd",
       "skill:test-go-service",

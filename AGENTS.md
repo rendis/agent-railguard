@@ -6,6 +6,7 @@ Railguard (`railguard`) configures a Git repository so coding agents work with s
 
 - `src/`: TypeScript engine in layers, from the inside out: `shared`, `domain`, `adapters` and `catalog`, `application`, `interaction`, then the `cli` and `tui` front ends; `.dependency-cruiser.cjs` lets each layer import only the layers inside it.
 - `railguard.yaml` and `skills/`: the catalog and skill payloads, embedded in the binary. `railguard --source <checkout>` tries them without rebuilding.
+- `evals/`: at least three `claude plugin eval` cases per catalog skill (`evals/<skill>/<case>/`), shape-checked by `pnpm run check`; running them costs model calls (`claude plugin eval . --case '<skill>/*'`).
 - `schemas/`: the public contracts (catalog, project state, plan, event, result).
 - `tests/`: behavior tests on temporary repositories, never on a real checkout.
 - `docs/`: user documentation, [decisions](docs/decisions.md), the visual guide (`docs/guide/`) and the README banner (`docs/assets/`, rendered by `scripts/docs/render-banner.mjs`).
@@ -38,4 +39,4 @@ Everything mechanically decidable has a deterministic implementation and verdict
 
 ## Skills
 
-Keep `SKILL.md` concise and procedural, with branch-specific detail behind direct pointers to `references/`. Implement repeated or fragile operations as tested scripts inside the skill, and keep each skill self-contained: its dependencies are declared in `railguard.yaml`, never through links to other skills.
+Keep `SKILL.md` concise and procedural, with branch-specific detail behind direct pointers to `references/`. A practice that applies to every language lives in a generic skill with one reference per stack; a language skill holds only that language's specifics and `requires` the generic one. A new or changed skill comes with eval cases that test what it adds over a run without it. Implement repeated or fragile operations as tested scripts inside the skill, and keep each skill self-contained: its dependencies are declared in `railguard.yaml`, never through links to other skills.

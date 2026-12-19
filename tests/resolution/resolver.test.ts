@@ -33,6 +33,7 @@ describe("DefaultResolver", () => {
       "skill:design-tests",
       "skill:build-e2e-test-suite",
       "skill:tdd",
+      "skill:develop-hexagonal-service",
       "skill:test-go-service",
       "verification-profile:go-quality",
       "skill:configure-go-quality",
@@ -56,7 +57,7 @@ describe("DefaultResolver", () => {
         .sort(),
     ).toEqual([
       "skill:build-e2e-test-suite",
-      "skill:develop-go-hexagonal-service",
+      "skill:develop-hexagonal-service",
       "skill:tdd",
       "skill:test-go-service",
     ]);
@@ -98,8 +99,8 @@ describe("DefaultResolver", () => {
     ]);
     expect(
       result.blockers.filter((blocker) => blocker.kind === "unsupported-capability"),
-    ).toHaveLength(7);
-    expect(result.components).toHaveLength(8);
+    ).toHaveLength(8);
+    expect(result.components).toHaveLength(9);
   });
 
   it("accepts an empty desired state", async () => {
@@ -211,6 +212,7 @@ describe("DefaultResolver", () => {
       catalog,
       directSelections: [
         componentRef("skill:build-e2e-test-suite"),
+        componentRef("skill:define-acceptance-criteria"),
         componentRef("skill:tdd"),
       ],
       projectUnits: [],
