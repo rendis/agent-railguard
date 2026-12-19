@@ -117,6 +117,41 @@ describe("Stack adapter contract", () => {
     }
   });
 
+  it("records which TypeScript and Python units depend on others", async () => {
+    const repository = await createTempRepository({
+      "package.json": '{"private":true,"workspaces":["packages/*"]}\n',
+      "packages/core/package.json": '{"name":"@acme/core","devDependencies":{"typescript":"6.0.3"}}\n',
+      "packages/core/tsconfig.json": "{}\n",
+      "packages/api/package.json": '{"name":"@acme/api","dependencies":{"@acme/core":"workspace:*","zod":"4.0.0"}}\n',
+      "packages/api/tsconfig.json": "{}\n",
+      "packages/web/package.json": '{"name":"web","devDependencies":{"@acme/api":"^1.0.0"}}\n',
+      "packages/web/tsconfig.json": "{}\n",
+      "py/shared/pyproject.toml": "[project]\nname = \"Shared_Lib\"\n",
+      "py/service/pyproject.toml": "[project]\nname = \"service\"\ndependencies = [\n  # the shared code\n  \"shared-lib>=1.0; python_version >= '3.12'\",\n  \"httpx\",\n]\n\n[dependency-groups]\ntest = [\"pytest\"]\n",
+      "py/poetry-app/pyproject.toml": "[tool.poetry]\nname = \"poetry-app\"\n\n[tool.poetry.group.dev.dependencies]\nshared_lib = { path = \"../shared\", develop = true }\n",
+      "py/legacy/requirements.txt": "-e ../poetry-app\nrequests==2.32.0\n",
+      "py/tools/pyproject.toml": "[project]\nname = \"tools\"\n",
+      "py/tools/requirements-dev.txt": "--editable legacy-copy\n-e ../legacy\n-e git+https://example.com/x.git#egg=x\n",
+    });
+    try {
+      const assessment = await new DefaultRepositoryAssessment(registeredStackAdapters()).assess(await new NodeRepositoryInventory().snapshot(repository.root));
+      const dependsOn = Object.fromEntries(assessment.projectUnits.map((unit) => [unit.root, unit.dependsOn ?? []]));
+
+      expect(dependsOn).toEqual({
+        "packages/api": ["packages/core"],
+        "packages/core": [],
+        "packages/web": ["packages/api"],
+        "py/legacy": ["py/poetry-app"],
+        "py/poetry-app": ["py/shared"],
+        "py/service": ["py/shared"],
+        "py/shared": [],
+        "py/tools": ["py/legacy"],
+      });
+    } finally {
+      await repository.cleanup();
+    }
+  });
+
   it("combines a mixed monorepo and reports lockfile ambiguity as non-blocking evidence", async () => {
     const repository = await createTempRepository({
       "services/api/go.mod": "module example.com/api\n",
