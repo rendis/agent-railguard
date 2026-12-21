@@ -29,8 +29,7 @@ export function compileGlobs(globs: readonly string[]): (path: string) => boolea
 
 /** Count text lines in whole-file fallbacks without allocating one string per line. */
 export function textLineCount(content: Uint8Array): number {
-  // Git treats a NUL in the first 8000 bytes as binary.
-  if (!content.length || content.subarray(0, 8000).includes(0)) return 0;
+  if (!content.length) return 0;
   let count = content.at(-1) === 10 ? 0 : 1;
   for (const byte of content) if (byte === 10) count++;
   return count;

@@ -1,4 +1,4 @@
-import { findingPolicy, compileGlobs, textLineCount } from "../../domain/verification/change-guard.js";
+import { findingPolicy, compileGlobs } from "../../domain/verification/change-guard.js";
 import type { ChangeSetReader, CheckOutcome, CheckProvider, CheckRequest, FullCheck } from "../../domain/verification/checks.js";
 
 const project = ".railguard/project.yaml";
@@ -71,13 +71,10 @@ export class ChangeCheckProvider implements CheckProvider {
     const counted: { path: string; lines: number }[] = [];
     for (const [path, lines] of changes.files) {
       if (changes.renamed?.has(path) || excluded(path)) continue;
-      if (lines !== "all") {
-        if (lines.size) counted.push({ path, lines: lines.size });
-        continue;
-      }
-      const content = await this.changeSets.content(repositoryRoot, path, changes.staged).catch(() => null);
-      if (content === null) return { status: "unavailable", summary: `Cannot read changed file ${path}`, details: [] };
-      const count = textLineCount(content);
+      const count = lines === "all"
+        ? await this.changeSets.addedLines(repositoryRoot, path, changes).catch(() => null)
+        : lines.size;
+      if (count === null) return { status: "unavailable", summary: `Cannot read changed file ${path}`, details: [] };
       if (count) counted.push({ path, lines: count });
     }
     const total = counted.reduce((sum, file) => sum + file.lines, 0);

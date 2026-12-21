@@ -227,6 +227,11 @@ them too, add their paths to `protected_paths` alongside the [defaults](../railg
 you want to keep. A project list replaces the default list. Set
 `change-size=block` in `finding_policy` to enforce the size limit.
 
+If Git omits the patch for a modified text file because of
+`core.bigFileThreshold` or a `-diff` attribute, Change Guard asks Git for a
+text diff of that file against the same base. Only added lines count toward
+the limit. New text files count in full. Binary files add no lines.
+
 When the base selects the guard, its rules apply. An unreadable base policy blocks
 verification. Initial adoption can add a new project file, generated script and
 two managed hooks when the base has no project configuration. Existing protected

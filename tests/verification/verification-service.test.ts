@@ -518,6 +518,7 @@ async function serviceFor(
       async read() {
         return changes ?? { base: null, baseRef: null, files: new Map(), deleted: [], staged: false };
       },
+      addedLines: async () => null,
       content: async () => null,
       show: async (_root, revision, path) => revision === changes?.base && path === ".railguard/project.yaml" ? baseProject : null,
     },

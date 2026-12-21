@@ -159,6 +159,35 @@ describe("change guard rules", () => {
     expect((await provider().run("change-size", await request(root, inputs))).details[0]).toBe("b.go: 4");
   });
 
+  it("counts only additions when Git omits the text patch", async () => {
+    const original = "old\n".repeat(3);
+    const { root, git } = await repository({ "example.txt": original });
+    const inputs = { max_changed_lines: ["1"], finding_policy: ["change-size=block"] };
+    await git("config", "core.bigFileThreshold", "10");
+    await writeFile(join(root, "example.txt"), original + "one\n");
+    await git("add", "example.txt");
+    await writeFile(join(root, "example.txt"), original + "one\ntwo\n");
+
+    const scope = await request(root, inputs, true);
+    const staged = await provider().run("change-size", scope);
+    expect.soft(staged).toMatchObject({ status: "passed", summary: expect.stringContaining("1 changed line") });
+    const working = await provider().run("change-size", await request(root, inputs));
+    expect(working).toMatchObject({ status: "failed", details: ["example.txt: 2", expect.any(String)] });
+
+    await git("commit", "-qm", "one added line");
+    const changes = await changeSets.read(root, "HEAD~1", { push: true });
+    expect(await provider().run("change-size", { ...scope, changes })).toEqual(staged);
+  });
+
+  it("counts additions in text marked -diff and ignores binary changes", async () => {
+    const { root, git } = await repository({ ".gitattributes": "opaque -diff\n", opaque: "old\n", image: "a\0" });
+    await writeFile(join(root, "opaque"), "old\nnew\n");
+    await writeFile(join(root, "image"), "b\0\nnew\n");
+    await git("add", ".");
+    const scope = await request(root, { max_changed_lines: ["1"] }, true);
+    expect((await provider().run("change-size", scope)).summary).toBe("1 changed line(s) outside tests, within 1");
+  });
+
   it("never treats missing size evidence as a warning", async () => {
     const { root } = await repository({ "a.go": "package a" });
     await writeFile(join(root, "b.go"), "a\nb");

@@ -12,6 +12,7 @@ import {
   type ChangeSetReader,
   type ProcessRunner,
 } from "../../../domain/verification/checks.js";
+import { textLineCount } from "../../../domain/verification/change-guard.js";
 import { withoutGitRepository } from "../process/node-process-runner.js";
 import { stagedDiff, stagedEntries } from "./staged-entries.js";
 
@@ -52,20 +53,18 @@ export class NodeChangeSetReader implements ChangeSetReader {
       : await this.#base(root, baseRef, push);
     const files = new Map<string, ChangedLines>();
     const deleted = new Set<string>();
+    let unpatched: ReadonlySet<string> | undefined;
     let renamed: ReadonlyMap<string, string> | undefined;
     if (base !== null) {
       const diff = await diffHeaders(root, [
-        "-c", "core.quotePath=true", ...(staged ? stagedDiff : ["diff"]),
-        "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=none", "--submodule=short",
-        "--src-prefix=a/", "--dst-prefix=b/", "--no-abbrev", "-M100%", "--raw", "--numstat", "--patch",
-        "--unified=0", "--inter-hunk-context=0", "--output-indicator-new=>", "--output-indicator-old=<", base.commit,
-        ...(push && head ? [head] : []), "--",
+        ...diffArgs(staged), "-M100%", "--raw", "--numstat", base.commit, ...(push && head ? [head] : []), "--",
       ]);
       if (diff === null) throw new Error(`Cannot diff ${push ? "HEAD" : staged ? "the index" : "the working tree"} against ${base.label}`);
       const parsed = parseUnifiedDiff(diff);
       for (const [path, lines] of parsed.files) files.set(path, lines);
       for (const path of parsed.deleted) deleted.add(path);
       renamed = parsed.renamed;
+      unpatched = parsed.unpatched;
     } else if (initial) {
       for (const entry of await this.#list(root, ["ls-tree", "-rz", head])) {
         files.set(entry.slice(entry.indexOf("\t") + 1), entry.startsWith("100") ? "all" : new Set());
@@ -91,9 +90,27 @@ export class NodeChangeSetReader implements ChangeSetReader {
       baseRef: base?.label ?? null,
       files,
       deleted: Object.freeze([...deleted].sort()),
+      ...(unpatched?.size ? { unpatched } : {}),
       ...(renamed?.size ? { renamed } : {}),
       staged,
     });
+  }
+
+  public async addedLines(root: string, path: string, changes: ChangeSet): Promise<number | null> {
+    const content = changes.push && changes.head
+      ? await this.#blob(root, path, changes.head)
+      : await this.content(root, path, changes.staged);
+    if (content === null) return null;
+    if (!content.length || content.subarray(0, 8000).includes(0)) return 0;
+    if (!changes.unpatched?.has(path)) return textLineCount(content);
+    // --text forces patch output even when --numstat still reports a binary file.
+    if (!changes.base) return null;
+    const diff = await diffHeaders(root, [
+      "--literal-pathspecs", ...diffArgs(changes.staged), "--text", changes.base,
+      ...(changes.push && changes.head ? [changes.head] : []), "--", path,
+    ]);
+    const lines = diff === null ? undefined : parseUnifiedDiff(diff).files.get(path);
+    return lines === "all" ? null : lines?.size ?? null;
   }
 
   public async content(root: string, path: string, staged: boolean): Promise<Buffer | null> {
@@ -187,6 +204,15 @@ async function gitOutput(root: string, args: readonly string[], maxBuffer = Infi
     cwd: root, encoding: "buffer", maxBuffer, timeout: 60_000, windowsHide: true,
   });
   return stdout;
+}
+
+function diffArgs(staged: boolean): string[] {
+  return [
+    "-c", "core.quotePath=true", ...(staged ? stagedDiff : ["diff"]),
+    "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=none", "--submodule=short",
+    "--src-prefix=a/", "--dst-prefix=b/", "--no-abbrev", "--patch", "--unified=0", "--inter-hunk-context=0",
+    "--output-indicator-new=>", "--output-indicator-old=<",
+  ];
 }
 
 /** Discard patch bodies as they arrive, even when a single added or removed line spans many chunks. */

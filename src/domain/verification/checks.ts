@@ -1,6 +1,6 @@
 export type CheckStage = "check" | "verify";
 
-/** Lines added or modified relative to the base, or `all` for a file that is entirely new. */
+/** Lines added or modified relative to the base, or `all` for a new file or an omitted patch. */
 export type ChangedLines = ReadonlySet<number> | "all";
 
 /**
@@ -19,6 +19,8 @@ export interface ChangeSet {
   readonly baseRef: string | null;
   readonly files: ReadonlyMap<string, ChangedLines>;
   readonly deleted: readonly string[];
+  /** Modified files for which Git emitted no text patch. */
+  readonly unpatched?: ReadonlySet<string>;
   /** Exact Git moves keyed by destination. Only the size check discounts them. */
   readonly renamed?: ReadonlyMap<string, string>;
   /**
@@ -30,6 +32,7 @@ export interface ChangeSet {
 
 export interface ChangeSetReader {
   read(root: string, baseRef?: string, options?: { readonly staged?: boolean; readonly push?: boolean }): Promise<ChangeSet>;
+  addedLines(root: string, path: string, changes: ChangeSet): Promise<number | null>;
   /** A changed file as the change holds it, or null when it is not a readable file. */
   content(root: string, path: string, staged: boolean): Promise<Buffer | null>;
   /** Null only for an absent file. Reject unreadable blobs and those exceeding maxBytes. */
@@ -246,11 +249,13 @@ export function parseUnifiedDiff(diff: string): {
   readonly files: ReadonlyMap<string, ChangedLines>;
   readonly deleted: readonly string[];
   readonly renamed: ReadonlyMap<string, string>;
+  readonly unpatched: ReadonlySet<string>;
 } {
   const files = new Map<string, Set<number> | "all">();
   const deleted = new Set<string>();
   const renamed = new Map<string, string>();
   const special = new Set<string>();
+  const unpatched = new Set<string>();
   const records: (string | undefined)[] = [];
   let statIndex = 0;
   let current: Set<number> | null = null;
@@ -272,6 +277,7 @@ export function parseUnifiedDiff(diff: string): {
       // Git emits --numstat in raw order, displaying renames as ambiguous "old => new" strings.
       // Match only modifications so a rename cannot erase the line count of another path.
       const path = records[statIndex++];
+      if (path && line.startsWith("-\t-\t")) unpatched.add(path);
       if (path && line.startsWith("0\t0\t") && unquote(line.slice(4)) === path) files.set(path, new Set());
     } else if (line.startsWith("diff --git ")) {
       current = null;
@@ -295,7 +301,7 @@ export function parseUnifiedDiff(diff: string): {
       for (let offset = 0; offset < count; offset += 1) current.add(start + offset);
     }
   }
-  return { files, deleted: [...deleted], renamed };
+  return { files, deleted: [...deleted], renamed, unpatched };
 }
 
 /**
