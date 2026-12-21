@@ -9,24 +9,31 @@ Railguard (`railguard`) configures a Git repository so coding agents work with s
 - `evals/`: at least three `claude plugin eval` cases per catalog skill (`evals/<skill>/<case>/`), shape-checked by `pnpm run check`; running them costs model calls (`claude plugin eval . --case '<skill>/*'`).
 - `schemas/`: the public contracts (catalog, project state, plan, event, result).
 - `tests/`: behavior tests on temporary repositories, never on a real checkout.
-- `docs/`: user documentation, [decisions](docs/decisions.md), the visual guide (`docs/guide/`) and the README banner (`docs/assets/`, rendered by `scripts/docs/render-banner.mjs`).
-- Everything in the repository is in English: code, CLI output, identifiers, documentation and commits. The visual guide also carries a Spanish translation.
+- `docs/`: user documentation, [decisions](docs/decisions.md) and the static GitHub Pages site (`docs/guide/`). Open `docs/guide/index.html` to preview the site locally.
+- Everything in the repository is in English: code, CLI output, identifiers, documentation and commits. The website also carries a Spanish translation.
 
 Before delivering, run `pnpm run check` (typecheck, tests with coverage thresholds, skill script tests, import boundaries, bundle smoke test). It needs Node 24, pnpm 11 and Go 1.26. `bash install.sh --local` builds and installs the binary of this machine with Bun. A release is the `package.json` version reaching `main`: the `Release` workflow tags it `vX.Y.Z` and publishes it.
 
 ## Rules
 
 - The project is public: no company, client, project or person data in code, docs, tests, fixtures or commits.
-- Railguard is a local tool. Consumer CI runs its own commands and must never depend on the binary or on access to its releases for the whole-repository checks (`.railguard/verify.sh`). The one exception is the optional `railguard gate`, which runs the pinned engine in a job of its own ([D-031](docs/decisions.md)).
-- Only a person adds a `Railguard-Allow` trailer; an agent never accepts its own guard finding. An agent may write a `Railguard-Request` trailer, which accepts nothing: a configured approver's approval of the pull request does, on its head or on an earlier commit with the same findings. An agent may also write a `Railguard-Justify` trailer, which passes only the findings whose `finding_policy` level is `justify`.
+- Railguard is a local tool. Consumer CI runs its own commands and must never depend on the binary or on access to its releases for the whole-repository checks (`.railguard/verify.sh`).
+- Agents must report failed or blocked checks and must never bypass Git hooks or loosen policy to make a change pass.
 - Conventional Commits, without AI attribution.
 - Replace obsolete paths atomically and remove the displaced code. Add compatibility or migrations only for an observed external contract the task requires.
 - Prefer maintained standard capabilities; keep custom code narrow and owned by the component that needs it.
-- Harness MCP files are shared: own each server entry, and migrate older file ownership from its recorded sources while preserving foreign servers.
+- Keep project guidance in AGENTS.md and versioned skills. Keep verification independent of agent providers.
 
 ## Deterministic core
 
-Everything mechanically decidable has a deterministic implementation and verdict: pinned tools, schemas, scripts, tests or explicit configuration, with a defined scope, reproducible inputs, actionable diagnostics and a non-zero failure result. Agent judgment is reserved for semantics, design tradeoffs and applicability. Generated reports, caches and temporary installations stay out of versioned source.
+Keep each promised check deterministic. Define its scope, reproducible inputs, actionable diagnostics and non-zero failure result. Delegate to native tools first. Add custom logic only for a demonstrated gap in a guarantee or a measurable simplification. Keep generated reports, caches and temporary installations out of versioned source.
+
+## Review and closure
+
+- Start every review with the [acceptance contract](docs/decisions.md#acceptance-contract), the user's requirements and the exact revision or working tree under review. Keep that scope fixed.
+- [Classify findings](docs/decisions.md#classifying-findings) as **defect**, **improvement**, **extension** or **out of scope**. Only a reproducible defect blocks acceptance. Cite the violated guarantee, minimal reproduction, expected result and observed result. Report unconfirmed observations as such.
+- For a defect, reproduce it in a regression test before fixing it. Keep the valid counterpart passing. When a guarantee changes, update its linked tests and the contract together.
+- Close when the agreed checks pass and no defect remains in scope. A review with no findings is a valid result. Report any required check that could not run as unverified. Reopen for new evidence of a violation or an explicitly agreed change in scope.
 
 ## Change workflow
 
@@ -34,7 +41,7 @@ Everything mechanically decidable has a deterministic implementation and verdict
 2. **Contract.** Define the behavior, success criteria and deterministic checks. Ask only when a decision changes public behavior, persistence, security, cost or external systems.
 3. **Implement.** Build the smallest end-to-end slice and preserve unrelated work.
 4. **Verify.** Run the narrowest discriminating check first, then `pnpm run check`.
-5. **Challenge.** Review the exact diff for correctness, simplicity, permissions, portability and false passes; a finding creates a new candidate.
+5. **Challenge.** Review the exact diff against the contract. Check permissions, portability, false positives and false passes. Recheck affected guarantees after a fix.
 6. **Deliver.** Report changed contracts, observed checks and remaining decisions. Publishing, installing into other repositories or changing remote systems requires explicit user authority.
 
 ## Skills

@@ -1,38 +1,32 @@
 # Interactive wizard
 
-`railguard` with no subcommand, in an interactive terminal, opens a linear wizard. It uses the
-same `InteractionSession` as the subcommands: the same repository, selection, and harnesses
-produce the same plan as `railguard init|plan`.
-
-`railguard --source /path/to/checkout` uses that checkout as the content source.
+Run `railguard` in a terminal at the Git root. The wizard scans the repository
+and shows detected languages, agent tools and current selections.
 
 ## Flow
 
-1. **Scan.** Live progress and a summary: path, stack, Railguard status, harnesses grouped by
-   state (configured, detected, not detected), and installed or recommended components grouped by
-   family. A real blocker shows the diagnostics and offers to scan again; missing Git, language,
-   or harness does not block the scan.
-2. **Menu.** Configure (or change components/harnesses if already managed), actions for installed
-   OAuth MCPs (check, log in, and log out), remove everything managed, view the scan detail, scan
-   again, remove cached Railguard versions this machine no longer needs, or exit.
-3. **Components.** List grouped by family (Packs, Skills, MCP, Agents, Quality, Git hooks, Agent
-   hooks) or search by text. Nothing is preselected: recommendations are indicated, not imposed.
-   Afterward the dependencies that come in as required and any blockers are shown; from there you
-   can read a component's detail or change the selection.
-4. **Harnesses.** Detected ones appear first; detected does not mean selected.
-5. **Plan.** Components, exact file changes, `core.hooksPath`, git hooks, MCP runtimes,
-   prerequisites, and what apply runs.
-6. **Apply.** Only after choosing "Apply." Ctrl+C during apply asks for a safe cancellation and
-   what was applied is restored. When it finishes, the receipt is shown and it scans again.
+1. Choose **Configure this repository** or **Change components or harnesses**.
+2. Pick components by family. Packs group related skills and checks. Review
+   the selection, search for more components or inspect their details.
+   Excluded components stay disabled until you select them again.
+3. Choose the harnesses your team uses. Check the selection even if Railguard
+   detected the tools.
+4. Review changes to `AGENTS.md`, skills, scripts and Git hooks, including
+   `core.hooksPath`. Choose **Apply**, **Change the selection** or **Cancel**.
+5. Read the receipt and the new scan. If you selected profiles, run
+   `railguard verify` to exercise the checks.
+
+The main menu also lets you inspect the scan, manage cached engines or remove
+managed content.
 
 ## Keys
 
-Arrows to move, Space to mark, Enter to confirm. Esc or Ctrl+C in a prompt goes back to the
-previous step; in the main menu, it exits, and so does `q`.
+Use the arrows to move, Space to select and Enter to confirm. Esc or Ctrl+C
+backs out of a prompt. At the main menu, press `q` to quit. During apply, Ctrl+C
+requests cancellation. If rollback fails, follow the [recovery steps](troubleshooting.md#interrupted-operation).
 
 ## Updating
 
-The content comes from the engine the repository pins (its launcher) or from `--source`. On
-exit, the TUI warns if there is a newer release; `railguard update --yes` moves the repository to
-it and `railguard self-update` updates the global command
-([Installation and updates](installation.md#updating)).
+The wizard uses the repository's pinned release. To preview a local catalog,
+run `railguard --source /path/to/checkout`. To change the pin, follow
+[Installation and updates](installation.md#updating).

@@ -1,49 +1,29 @@
 # Catalog authoring
 
-Every definition the CLI consumes lives in a single [`railguard.yaml`](../railguard.yaml).
-No per-language, per-framework or per-harness YAMLs are distributed. Code modules stay
-separated by responsibility, but the authoring contract is central.
+Edit [railguard.yaml](../railguard.yaml) to change the components Railguard ships.
+For one project's commands or thresholds, use
+[project settings](guardrails.md#configure-a-project) instead.
 
-The development engine uses this checkout by default. To try another checkout without
-installing or publishing:
+Try a local catalog and its skills against a disposable Git project before rebuilding.
 
 ```bash
 railguard --source /path/to/checkout catalog list --format json
-railguard --source /path/to/checkout scan --cwd /path/to/project --format ndjson
+railguard --source /path/to/checkout status --cwd /path/to/project --format ndjson
 ```
-
-When the binary is compiled, `railguard.yaml` and `skills/` are embedded with their file
-mode; a symlink inside the content fails the build.
 
 ## Component description
 
-Every component declares two levels of explanation. `description` is a short, one-line
-summary that answers what it does and what it is for in lists and when moving focus.
-`details` is mandatory, allows several lines and explains when to use the component, its
-result and the relevant considerations. For skills, `description` still comes from the
-`SKILL.md` front matter; `details` lives in the central entry in `railguard.yaml` as
-discovery metadata. The CLI, JSON/NDJSON and the TUI carry both values without
-generating or summarizing them dynamically.
-
-A skill's `description` allows at most 320 characters and contains only capability and
-activation triggers. Ownership, composition and procedure belong in the body of
-`SKILL.md`; the always-loaded routing guide uses `details`.
+Give each entry a one-line `description` for lists and a required `details` field
+explaining when to use it, what it does and what it needs. For a skill, put the
+description in `SKILL.md` front matter and details in the catalog.
 
 ## Identity and relations
 
-Each component has a local ID, an exact SemVer, and is referenced as `kind:id`:
-
-- `skill:*`
-- `mcp:*`
-- `verification-profile:*`
-- `git-gate:*`
-- `agent-hook:*`
-- `instruction-fragment:*` — internal identity reserved for grouped mappings; never a
-  direct selection;
-- `pack:*`
-- `agent:*`
-
-Dependencies use names, never paths or links to another `SKILL.md`:
+Give each component a local ID and an exact semantic version. Reference it by
+`kind:id` using `skill`, `verification-profile`, `git-gate` or `pack`. Use `requires`
+for a dependency and `includes` to compose a pack. A skill can suggest a profile
+with `recommends`. Include that profile explicitly in any pack that should enable
+its checks and default Git hooks.
 
 ```yaml
 relations:
@@ -52,157 +32,95 @@ relations:
     reason: The behavior requires a test-first cycle.
 ```
 
-`requires` expresses an inseparable need; `includes` composes a pack. The resolver
-computes a DAG, deduplicates shared dependencies and keeps every immediate cause for
-Review. Cycles, missing references, duplicates and unknown fields invalidate the whole
-catalog.
+The resolver selects shared dependencies once and records why each was selected.
+Cycles, missing targets, duplicates and unknown fields invalidate the catalog.
+See the [catalog schema](../schemas/railguard.v1.schema.json).
 
 ## Skills
 
-A skill points to a self-contained directory under `skills/` with `SKILL.md` and its
-assets/scripts. `applies.languages` is optional: omitting it makes the skill portable.
-In v0.1 only `go`, `python`, `typescript` and `java` exist; frameworks are not modeled.
-
-Every Markdown file under `references/` must be linked directly from the adjacent
-`SKILL.md` with a criterion that states when to read it. Links between reference files
-may add extra navigation, but they do not replace that first-level pointer.
-
-Applicability produces recommendations, not authorization. A user can install a Go
-skill in an empty repo or a monorepo; Review marks it as unverified when there is no
-matching evidence.
-
-## MCP
-
-`mcp:context7` pins the exact runtime:
-
-```yaml
-command: npx
-args: ["-y", "@upstash/context7-mcp@4.0.0"]
-network: runtime-required
-auth: none
-```
-
-Each harness renders its native configuration. Every resolved MCP automatically enters
-the single `mcps.mapping` block; no fragment or ID is declared per MCP. Its `details`
-field must explain when to use it and its network, authentication and write limits,
-because that text feeds the agent's guide. Apply configures files; it never runs
-Context7.
-
-`mcp:atlassian-rovo` uses `remote-http + oauth` with the official endpoint. Authoring
-declares connection, trust and impact, but no login commands or secrets: each session
-adapter delegates consent and the session to the harness's native mechanism.
-
-Adding another MCP with an already supported variant (`stdio + none` or
-`remote-http + oauth`) only requires an entry in `railguard.yaml`. The temporary
-onboarding contract tests loading, five projections, Review, no-op, repair and remove
-without editing production TypeScript. A new transport or authentication variant does
-require a schema, model, adapters and tests.
-
-When adding an MCP:
-
-- pin the official package or endpoint with an exact version, never `@latest`;
-- declare trust `third-party-network`, network, authentication and tools, and explain
-  in `details` when to use it and whether it offers write operations;
-- do not include credentials, cookies, OAuth callbacks or examples with tokens;
-- test the contract with `tests/catalog/mcp-onboarding-contract.test.ts` and
-  `tests/harness/harness-adapter-contract.test.ts`; if an already supported variant
-  forces editing production code, the MCP module must be fixed first;
-- certify the real login only with each harness's own native commands or UI, without
-  running remote write tools.
+- Point `source` at a self-contained directory under `skills/`. Keep scripts and
+  assets there. The release embeds the catalog and skill files with their modes.
+  Symlinks are rejected.
+- Match the front matter `name` to the directory. In at most 320 characters,
+  describe the capability and when to use it. Keep the procedure in the body.
+- Link every Markdown file under `references/` directly from `SKILL.md` and
+  state when to read it. Declare dependencies through catalog relations.
+- Omit `applies.languages` for portable skills. Use `go`, `python`, `typescript`,
+  `java` or `rust` to guide recommendations. Users can still select a skill
+  before the corresponding project exists.
+- Add cases under `evals/<skill>/<case>/` that distinguish the skill's contribution
+  from an unaided run. Each skill needs at least three cases.
 
 ## Quality and Git gates
 
-A `verification-profile` declares `checks`: each one has an `id`, a `kind` (implemented
-by a stack provider, for example `go-test` or `go-coverage`), a `stage` (`check` or
-`verify`) and optional `params`. The profile does not write files: `railguard
-check|verify` reads the selection from `.railguard/project.yaml` and runs its checks.
-With `--changed`, each check judges only what changed since the base. A tool that decides
-pass or fail by itself needs no code: the `command` kind runs the command held in the profile
-input named by `params.input`, from the unit's directory, with `params.tool_dir` (such as
-`node_modules/.bin`) searched from the unit up to the repository root; exit 0 passes, 127 (not
-installed) cannot run, anything else fails. `command-coverage`, `command-e2e` and
-`command-mutation` also read the report the command writes (LCOV, Cobertura or JaCoCo; JUnit XML,
-one file or a directory of them; or a mutation-testing-elements JSON, or PIT's XML with
-`params.format: pit`) and apply Railguard's common rule to it; a `command-mutation` without
-`params.report` goes by the exit status of a tool that limits itself to the change. A tool another
-command dispatches to is probed first by the command in `params.requires`
-(`cargo mutants --version`). `params.report` is that report's path in the unit; `{reports}`, there
-and in the command, is a fresh directory for reports. The command can also name the change:
-`{changed_ranges}` lists the changed source lines as `path:start-end`, `{changed_diff}` is a file
-holding them as a unified diff (its paths from the directory `params.diff_root` prints, such as
-a Cargo workspace's root, else from the unit), and `{changed_classes}` names the classes of changed JVM sources
-under `params.source_root` as `com.acme.Order*` globs. `{nearest:WRAPPER|TOOL}` runs a build's
-wrapper (`gradlew`, `mvnw`) found from the unit up to the repository root, else the installed tool. A command
-runs with `RAILGUARD_CHANGED=1` when it judges a change, where only the touched units run, so it can take
-in the modules that depend on its own (`${RAILGUARD_CHANGED:+-amd}` for Maven); the verify script, which
-runs every unit, leaves it unset. `params.prelude` is shell that runs before the command in the same shell, for what
-several commands of a profile ask the build tool first (where the unit sits in its build); it and the
-command can end the step with `skip <reason>`, which reads as skipped with that reason, for a unit
-with nothing of its own to run (a Cargo virtual manifest, which the default commands skip and a project's own command does not). With `--changed` checks run concurrently; `params.exclusive: true` runs a
-check afterwards, alone, for tools that share a build directory without a lock (Maven's `target/`)
-or whose timing other load would skew (mutation timeouts). A rule the tools do not decide, such as coverage of
-changed lines, is a `CheckProvider` with its `kinds`, and profiles declare checks that use them;
-hooks only invoke those commands. Installing a skill does not enable hooks
-and selecting hooks does not install skills. A gate does not declare which profile it
-runs: it runs the selected profiles, and the resolver blocks a selection with gates and
-no profile at all.
+For each check, declare an `id`, provider `kind`, `stage` and any `params`.
+Put fast checks in `check` and additional delivery checks in `verify`. A stack
+profile runs for matching project roots. Changed mode selects affected projects.
+A command can still test an entire package.
 
-The pre-commit/pre-push gates live in `.railguard/hooks`, and the plan only manages
-`core.hooksPath` when it is free or already belongs to Railguard. A foreign value
-blocks instead of being replaced.
+| Kind | How the check decides |
+| --- | --- |
+| `command` | Exit 0 passes, 127 means unavailable and other ordinary nonzero exits fail. |
+| `command-coverage` | Read LCOV, Cobertura or JaCoCo and apply coverage thresholds. |
+| `command-e2e` | Read a JUnit XML file or directory and require at least one passing test. |
+| `command-mutation` | Judge changed lines using mutation-testing-elements JSON or PIT XML (`params.format: pit`). Omit `params.report` only if the tool limits itself to the change and decides by exit status. |
 
-An `agent-hook` (today `stop-check`) declares `event: stop` and the `operation` that
-runs when the agent tries to finish. It requires the `project.agent-hooks` capability,
-which only Claude Code, Codex and Cursor declare; with another harness the plan blocks
-instead of skipping the hook. Hooks and gates call the repository's launcher
-(`.railguard/bin/railguard`), which pins the engine version.
+Use an existing kind when the command or report can express the rule. For a new
+decision, implement a `CheckProvider` and test its supported kinds.
 
-## Managed markers
+### Command parameters
 
-Blocks use a simple, deterministic shape. At most one exists per group:
+- `params.input` names the profile input holding the command. Commands run from
+  the project root. `params.tool_dir` adds tool directories such as
+  `node_modules/.bin` from there up to the Git root, nearest first.
+- `params.requires` probes a tool such as `cargo mutants --version`.
+  `params.prelude` runs shell code in the same shell before the command.
+  Built-ins `{java-build}` and `{cargo-package}` resolve the Java build and
+  Cargo package. Use `skip <reason>` when a root has no work of its own.
+- `params.report` names the report relative to the project. Use `{reports}`
+  in both command and path for a fresh directory.
+- `params.exclusive: true` runs a check alone after parallel change checks.
+  Use it for shared build directories or timing-sensitive mutation tests.
+- Set `params.includes_test` to `<profile>/<test>` only when the default coverage
+  command runs that entire suite. The planner keeps separate tests for custom
+  commands and when coverage has no eligible sources.
+- To split a default service suite from a broad test or coverage command, pair
+  `params.separate_suite` (for example, `python-e2e/e2e`) with `params.exclude_args`.
+  The planner appends the arguments only when both checks use their defaults
+  in the same project. Verify execution counts with the native runner.
 
-```text
-skills.mapping
-mcps.mapping
-agents.mapping
-automation.mapping
-quality.mapping
-```
+### Change inputs
 
-Installed components are added as entries inside their group's block. Packs do not
-generate a block: they only resolve components. Installing, removing or repairing a
-component only recomposes its group block.
+Changed commands receive `RAILGUARD_CHANGED=1`. The generated whole-repository
+script runs all configured roots. Use these substitutions in the catalog.
 
-The renderer turns that data into concise operational instructions in English. An
-entry must help the agent decide: it uses a verb proper to the kind (`read`/`use`,
-`delegate`, `query`, `run`), an observable criterion and only the limits that change
-the decision. When a durable workflow exists, it links a single canonical entry; the
-full procedure stays in `SKILL.md` or the native surface. Routing metadata must not
-narrate installation, concatenate `description` and `details`, list files, or use vague
-formulas like "when appropriate".
+| Expression | Expansion |
+| --- | --- |
+| `{changed_ranges}` | Changed source lines as `path:start-end` ranges. |
+| `{changed_diff}` | A unified diff file with paths relative to the project or the root located by `params.diff_root`. |
+| `{changed_classes}` | JVM class globs for changed sources under `params.source_root`. |
+| `{nearest:WRAPPER\|TOOL}` | Nearest executable wrapper up to the Git root, or the installed tool when absent. |
 
-These mappings are internal catalog infrastructure: they do not appear in the TUI and
-are not accepted as direct CLI selections. The contract only admits `catalog-index`,
-requires the canonical ID `<group>.mapping` and rejects more than one mapping for the
-same group.
+### Git hooks
 
-```text
-<!-- railguard:managed:start id="skills.mapping" -->
-...
-<!-- railguard:managed:end id="skills.mapping" -->
-```
+A gate requires a verification profile. Profiles enable `git-gate:pre-commit-check`
+and `git-gate:pre-push-verify` by default. Users can disable a default or select
+another gate for that event. Leave default gates out of a pack's `includes` so
+the user retains that choice. Review the plan for changes to `core.hooksPath`
+and `.railguard/hooks/`.
 
-TOML (such as `.codex/config.toml`) uses the equivalent `#`. The content inside the
-markers is owned by Railguard and is fully replaced on sync/repair; everything outside
-it is preserved.
+## Project instructions
+
+The engine writes one managed workflow block in `AGENTS.md`. Keep project standards
+outside that block, procedures in skills and repeatable checks in profiles.
 
 ## Validation
 
 ```bash
 pnpm exec vitest run tests/catalog tests/resolution tests/project
-pnpm run typecheck
-pnpm run check:boundaries
+pnpm run check
 ```
 
-A new variant or language requires its own adapter and independent contract test; no
-central switches are added per stack×harness combination.
+The full check includes skill script tests and evaluation structure checks.
+Running the model evaluations separately incurs model usage. Add an adapter and
+an independent contract test for each new stack or harness.

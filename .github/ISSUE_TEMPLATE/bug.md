@@ -4,11 +4,9 @@ about: Railguard fails, hangs, or gives an incorrect verdict
 labels: bug
 ---
 
-<!--
-Do not include names of companies, projects, repositories, modules, people or accounts;
-no paths, hosts, internal URLs, branches, commits, tokens or project code. Use
-placeholders such as <repo> or <module> and review the draft with railguard issue --check.
-Full guide: railguard issue bug.
+<!-- Use a synthetic example. Replace identifying details with placeholders.
+Keep names, private paths, secrets, logs and project code out of public issues.
+Review the full draft before publishing. Report vulnerabilities privately.
 -->
 
 ## What happened

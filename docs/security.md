@@ -2,85 +2,76 @@
 
 ## Trust boundaries
 
-Railguard only mutates the Git top-level pointed to by `--cwd`. Before planning writes it
-validates realpath, non-bare worktree, permissions, active locks, submodules, LFS
-attributes and relevant Git configuration. The presence of `.env`, `.npmrc`, certificates
-or other potentially sensitive names does not block installation. The inventory reads
-the regular files within its bounds to compute fingerprints; it does not load them as
-environment variables. Files outside the plan are not modified.
+**Review a repository before running its commands.** Checks execute project code
+with your permissions. The local launcher, hooks, generated script, profile
+commands and dependencies all affect what runs. Review skill scripts and any
+checkout you supply with `--source` as well.
 
-Detecting a language or harness only affects recommendations. The user's selection stays
-explicit, and Review exposes applicability, network, auth, executables and paths.
+Project setup targets the Git root selected by `--cwd`. Railguard checks the
+worktree, permissions, Git locks, submodules and tracked LFS attributes. Inventory
+can read regular files to compute fingerprints, including sensitive files such
+as `.env` or `.npmrc`. It does not load them as environment variables.
 
 ## Preflight, transaction and ownership
 
-All operations and dependencies are resolved before writing. The engine does a full
-preflight, mutation, verification and commit of desired/lock. On failure or cancellation
-it restores in reverse order from in-memory before-images. A process interruption is
-visible in `git status`.
+Review the plan before applying it. Railguard rechecks the planned conditions,
+verifies each write and checks the complete result. On failure or cancellation
+it attempts to restore prior contents in reverse order. Recovery uses in-memory
+copies. After an interruption or incomplete rollback, inspect `git status` and
+local Git configuration, especially `core.hooksPath`, before retrying.
 
-Railguard governs exclusively:
+`.railguard/lock.json` records managed artifacts. When Railguard sets
+`core.hooksPath`, it records the path in the clone's local `railguard.hooksPath`.
+Removal clears the setting only when the ownership record agrees. A matching
+path without that record stays in place, including after an older installation.
+In `AGENTS.md`,
+put your own guidance outside the `railguard:managed:start` and
+`railguard:managed:end` markers. Sync can replace the workflow inside them.
 
-- artifacts listed in `.railguard/lock.json`;
-- Git effects declared by that lock;
-- content inside `railguard:managed:start/end`.
+## Executing project commands
 
-Editing a managed block means accepting that repair/sync will replace it. Content outside
-the markers is neither adopted nor deleted. Unexpected symlinks, collisions and insecure
-permissions fail closed.
+Local hooks can be bypassed. Keep independent [service checks](guardrails.md#whole-repository-verification)
+in CI and protect changes to the workflow, `.railguard/project.yaml` and
+`.railguard/verify.sh`. The script's checksum catches stale settings. Anyone who
+can edit both files can also replace the checksum or change what runs.
 
-## MCP runtime and hooks
+The default hooks require the pinned engine. For pushes containing only new refs,
+the pre-push hook reads HEAD from the destination using Git. A write-only remote
+cannot supply that comparison. Updates to existing refs use the previous object
+IDs supplied by Git.
 
-Context7 uses a pinned npx package and only needs the network when an agent runs it. It
-requires no API key or login. Apply does not launch MCPs. Git gates and the agents'
-end-of-turn hook do run `railguard check` or `railguard verify` on commit/push or when the
-agent finishes; the review shows this local execution effect before installing it.
+The optional secret guard downloads pinned Betterleaks from GitHub into the
+Railguard tools cache. It checks the archive against a pinned SHA-256 digest and
+checks the executable on every use. Scanning runs locally with live validation
+disabled. Reports hide secret values but can identify files and commits.
+Only the base supplies ignore rules. Treat a committed credential as exposed
+even if a later commit removes it.
 
 ## Launcher and updates
 
-Hooks, agents and the global `railguard` run the engine through the repository's launcher
-(`.railguard/bin/railguard`). If the pinned version is not in the cache or in `PATH`, the
-launcher downloads the release from `rendis/agent-railguard` (with `gh`, or over HTTPS if
-the repository is public) and runs the binary only if it matches that release's
-`SHA256SUMS`; it stores it in `~/.cache/railguard/<version>/`. A launcher is a versioned
-file: changing it is a reviewable change to the repository.
+`.railguard/bin/railguard` runs the cached engine for the pinned version or a
+matching command on `PATH`. If neither is available, it downloads the release
+from GitHub, checks it against the release's `SHA256SUMS` and caches it under
+`$XDG_CACHE_HOME/railguard/<version>/` (normally `~/.cache/railguard/<version>/`).
+Protect this cache. The launcher executes a cached binary directly.
 
-`secret-guard` downloads the pinned Betterleaks release the same way, once, from GitHub
-into `~/.cache/railguard/tools/` and runs the binary only if the file and the executable
-match the SHA-256 values the engine pins; it re-verifies this on every use. The scan is
-local: Railguard never triggers secret validation against the network, and the report
-hides its values.
-
-`railguard gate` (the optional CI job) reads a pull request and its reviews from the GitHub API
-with read-only calls, using the job's `GITHUB_TOKEN` or the `gh` login. It sends no repository
-content, writes nothing to GitHub and trusts only what the API returns: an approval counts only
-from a configured approver, on the head commit, and never from the author or a bot. The approver
-list is read from the target branch, so a pull request cannot change who may accept it
-([D-031](decisions.md#d-031--an-agent-requests-a-person-accepts-by-approving-the-pull-request)).
-
-The update notice makes, at most once a day and in a separate process, a read-only query
-to the GitHub API about the latest release. It sends no repository data. `CI` or
-`RAILGUARD_NO_UPDATE_CHECK=1` disable it.
+The background update notice queries GitHub for release metadata when the daily
+cache expires. Set `RAILGUARD_NO_UPDATE_CHECK=1` to disable the notice. It is
+also disabled in CI. Project commands and missing tool downloads can still
+require network access.
 
 ## Supply chain
 
-- exact direct dependencies and transitive ones pinned by `pnpm-lock.yaml`;
-- the binary is built on GitHub Actions from a tag that must match `package.json`, after
-  `pnpm run check`;
-- engine and content (`railguard.yaml`, `skills/`) travel in the same binary, so there is
-  no separate content channel that could get out of sync;
-- workflow actions are pinned by SHA and each job has only the permissions it uses;
-- the release attests the provenance of each binary
-  (`actions/attest-build-provenance`) when the repository is public; GitHub does not
-  offer this on private repositories of a personal account;
-- `install.sh` verifies the SHA-256 against `SHA256SUMS`, verifies the attestation when
-  an authenticated `gh` is available, and replaces the binary atomically; `railguard
-  self-update` runs the same script, shipped inside the binary, so an update is verified
-  exactly like the first install;
-- the embedded content is materialized by digest and rejects paths that escape its root.
+The [release workflow](../.github/workflows/release.yml) takes the version from
+`package.json`, runs `pnpm run check` and builds the engine with the catalog
+and skills embedded. The public release includes build provenance attestations.
+
+For release downloads, [install.sh](../install.sh) and `railguard self-update`
+verify the checksum and, with authenticated `gh`, the public release's build
+provenance. A custom `RAILGUARD_DOWNLOAD_URL` supplies both the binary and the
+checksums and skips provenance verification. Only use a source you trust.
 
 ## Reporting issues
 
-Do not attach private repositories or `.env` files. Share the diagnostic code, version,
-plan ID and the redacted gate evidence in a repository issue; vulnerabilities are
-reported privately through GitHub Security Advisories.
+Report vulnerabilities privately through GitHub Security Advisories. For other
+issues, follow the [privacy and reporting guide](reporting-issues.md).

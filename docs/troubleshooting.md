@@ -1,131 +1,126 @@
 # Troubleshooting and recovery
 
-If a problem is not here or looks like a Railguard bug, report it with `railguard issue
-bug` ([guide](reporting-issues.md)).
-
-Always start with queries that do not mutate anything:
-
-```bash
-railguard scan --format json
-railguard status --format json
-railguard doctor --format json
-```
-
-Diagnostics include `code`, severity, `location`, `evidence`, impact, next action and the
-explicit resolutions available. There is no need to interpret free-form logs.
+Run `railguard status` to find missing or edited files and `railguard doctor`
+to check configuration. Add `--format json` for diagnostic codes, evidence
+and next steps. If you suspect a bug, see [Reporting issues](reporting-issues.md).
 
 ## Installation
 
-- `unsupported operating system/architecture`: the binary exists for macOS, Linux and
-  Windows on `arm64` and `x64`. On Windows, run the installer from Git Bash.
-- On Windows, the engine runs `sh` scripts with the `sh.exe` from Git for Windows, which
-  it locates from `git`. If Git is at another path, point to the shell with
-  `RAILGUARD_SH`.
-- `checksum mismatch`: the download does not match `SHA256SUMS`; nothing was installed.
-  Retry; if it persists, report it with `railguard issue bug`.
-- `railguard: command not found`: add `~/.local/bin` (or `RAILGUARD_INSTALL_DIR`) to
-  `PATH`.
-- `gh could not download` or `download failed …`: check the network and that the release exists
-  (`RAILGUARD_VERSION` without the `v`).
-- `build provenance of … did not verify`: the release has no attestation for this repository.
-  Releases before `v0.1.14` have none; install them from a shell without an authenticated `gh`.
+| Symptom | Action |
+| --- | --- |
+| Command missing | Add `~/.local/bin` or your `RAILGUARD_INSTALL_DIR` to `PATH`. |
+| Unsupported platform | Check the [supported systems](installation.md#install-or-update). On Windows use Git Bash. |
+| Shell missing on Windows | Set `RAILGUARD_SH` to Git for Windows' `sh.exe`. |
+| Download failed | Check connectivity, release access and `RAILGUARD_VERSION` without the `v` prefix. |
+| Checksum mismatch | Retry from a trusted release source. Report a repeated mismatch. |
+| Build provenance failed | Confirm the release and repository. Use a release with a valid attestation. |
 
 ## Engine not available in a repository
 
-`railguard 0.1.0 is not available: …` comes from the launcher
-(`.railguard/bin/railguard`): it did not find that version in `~/.cache/railguard/`, nor
-a `railguard` of that version in `PATH`, nor could it download it. It exits with code
-`127` and the hooks treat it as a missing engine: they warn (`Railguard is unavailable`)
-and let the process continue, so the change is not verified. Authenticate `gh` or install
-that version with `RAILGUARD_VERSION=<version>` and the installer.
-
-Once downloaded, the version stays in the cache and does not need the network again. A
-launcher `checksum mismatch` saves nothing to the cache.
+Exit 127 means the launcher could neither find nor download the pinned engine.
+Managed Git hooks block until it is available. Check release access, authenticate
+`gh` if needed or [install](installation.md) that exact version using
+`RAILGUARD_VERSION`. The launcher caches verified downloads for offline use.
 
 ## Updates
 
-- `railguard update` and `railguard self-update` exit with `4` if they cannot determine the
-  release. `--to X.Y.Z` avoids querying the latest release, but the download still needs network
-  access.
-- `railguard self-update` exits with `2` when it does not run from an installed binary, such as
-  `node dist/cli.js`; install with `install.sh` instead. A failed download or checksum keeps the
-  current binary.
-- The new-version notice is stored in `~/.cache/railguard/latest.json`; deleting it forces
-  a new query. `RAILGUARD_NO_UPDATE_CHECK=1` disables it.
+Exit 4 can mean the release lookup failed. `--to X.Y.Z` skips the latest
+version lookup. Downloads still need connectivity. If `self-update` exits
+with 2 when running from source, use the [installer](installation.md).
+A failed download or checksum leaves the installed binary intact.
+
+## Verification blocked
+
+- Select a verification profile with `railguard init` and supply any missing
+  inputs. Run `railguard verify` to exercise the tools.
+- For inactive hooks in a fresh clone or a stale `.railguard/verify.sh`, review
+  `railguard sync --plan-only`, then run `railguard sync --yes`.
+- For a partially staged project, stage or stash remaining edits to its inputs
+  and dependencies. Other edits can trigger a temporary checkout without
+  ignored dependencies. See [Git hook scope](guardrails.md).
+- Push the checked-out HEAD from a clean tree. Fetch missing destination history.
 
 ## `--changed` blocked
 
-`verification.change-set.unavailable` with `No merge-base with the default branch`
-indicates a clone without the default branch, typical of a shallow clone. Bring in the
-default branch with its history or pass `--base <ref>`; Railguard never compares the
-change against itself.
+If `verification.change-set.unavailable` reports a missing merge-base, fetch
+the default branch and enough history to reach a common ancestor. Use
+`--base <ref>` if you intend to compare against another branch.
 
 ## Project content
 
-`catalog.source.unavailable` blocks commands that need the catalog:
-
-- with `--source`, check that the path contains a regular `railguard.yaml`;
-- with the binary, the embedded content is materialized at
-  `${XDG_CACHE_HOME:-$HOME/.cache}/railguard/content/<digest>`; if that directory got
-  corrupted, delete it and it is rebuilt on the next run.
+For `catalog.source.unavailable`, check that the explicit `--source` directory
+contains a regular `railguard.yaml`. For corrupted embedded content, move the
+affected `${XDG_CACHE_HOME:-$HOME/.cache}/railguard/content/<digest>` directory
+aside. The next run recreates it.
 
 ## `partial` or drift
 
-This can happen if someone deletes a file manually or edits a managed block. The lock is
-not taken as proof of presence. Check first:
+Review local edits before restoring managed files or sections.
 
 ```bash
-railguard repair --plan-only
-railguard repair --yes
+railguard sync --repair --plan-only
+railguard sync --repair --yes
 ```
 
-Drift outside markers is not overwritten. Malformed, duplicated or nested markers block
-to avoid adopting ambiguous content.
+Repair preserves text outside managed sections. Malformed, duplicate or nested
+markers block repair. Compare with the committed file and resolve ambiguous
+markers before retrying.
 
 ## `core.hooksPath` already exists
 
-Railguard does not replace foreign hooks. The plan explains the conflicting value. The
-user decides whether to keep their own solution, call `railguard check --changed` or
-`railguard verify --changed` from it, or free `core.hooksPath` before replanning.
+Inspect the existing hook configuration with `git config --show-origin --get core.hooksPath`.
+Check this in the affected worktree. A worktree override can hide the setting
+in the shared clone, and an absolute path can point at a different checkout.
+Compare it with `git config --show-origin --get railguard.hooksPath` to check ownership.
+Railguard leaves foreign hooks in place. Keep the existing setup and integrate
+the [checks](cli.md#verification) there, or resolve the conflict before replanning.
+
+## Git worktrees
+
+Git normally shares hook settings across a clone. A worktree created later can
+inherit the setting and run scripts from its own branch. With multiple checkouts,
+Railguard leaves the shared setting in place, including during removal.
+
+For a new activation, use a separate clone or review
+[Git's worktree configuration](https://git-scm.com/docs/git-worktree#_configuration_file)
+and enable `extensions.worktreeConfig` yourself. Run `railguard sync --plan-only`
+in the intended checkout. Railguard records new activations and their ownership
+marker together in that worktree. Enabling the extension leaves earlier settings
+in their original scope.
 
 ## Stale plan
 
-An exported plan certifies fingerprints of the repo, catalog and state. Any later change
-invalidates it. Generate another plan outside the target repository:
-
-```bash
-railguard plan ... --out /tmp/railguard-plan.json
-```
+Recreate the [plan](cli.md#save-a-plan-for-later) with the intended selections
+and a fresh output path outside the repository. Review it again before applying.
+Changes to the repository, catalog or configuration can invalidate a saved plan.
 
 ## Interrupted operation
 
-Within the same process, a failure or a cancellation restores all applied units. If the
-process dies mid-apply, the partial changes remain in the worktree:
+A failure or cancellation during apply triggers rollback. A killed process can
+leave partial changes. For `RECOVERY_REQUIRED`, review the paths listed by
+`apply.rollback.incomplete`.
 
 ```bash
-git status                      # see what was left half-done
-railguard repair --plan-only   # reconcile against the lock, or else
-git restore <paths>             # discard the changes
+git status
+git diff
+git diff --cached
+railguard sync --repair --plan-only
 ```
 
-`RECOVERY_REQUIRED` indicates that an automatic restore failed; the
-`apply.rollback.incomplete` diagnostic lists the paths to review.
+Preserve unrelated edits. Apply repair only if the plan restores the intended
+state. If setup stopped before writing the lock, review affected paths against
+the last known good state before retrying setup.
 
 ## Uninstalling
 
-```bash
-railguard remove --all --plan-only
-railguard remove --all --yes
-```
+Review `railguard remove --all --plan-only`, then run `railguard remove --all --yes`.
+Removal uses ownership records and managed markers. If it blocks, inspect the
+reported edits before retrying.
 
-An exact remove restores owned files/sections and Git config. If a unit was altered
-outside ownership, it blocks so as not to delete someone else's work.
+To uninstall the global command, delete the installed executable (by default
+`~/.local/bin/railguard` or `railguard.exe` on Windows). Manage
+[cached versions](cli.md#cached-engine-versions) separately.
 
 ## Terminal without styling
 
-For a limited terminal or plain-text logs:
-
-```bash
-NO_COLOR=1 railguard
-railguard status --plain
-```
+Use `railguard status --plain` for text logs or `NO_COLOR=1 railguard` in a terminal.

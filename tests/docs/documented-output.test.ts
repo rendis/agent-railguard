@@ -1,16 +1,13 @@
-import { execFile, spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { cli, execute } from "../helpers/cli.js";
 import { createTempRepository } from "../helpers/temp-repository.js";
 
 // The visual guide and the README quote Railguard's real output. This replays the guide's session on a
 // synthetic Go service with the built binary and fails when a quoted message no longer matches.
 
-const execute = promisify(execFile);
-const cliPath = resolve("dist/cli.js");
 const guide = readFileSync(resolve("docs/guide/index.html"), "utf8");
 const readme = readFileSync(resolve("README.md"), "utf8");
 
@@ -58,10 +55,10 @@ func TestTotal(t *testing.T) {
 \t}
 }
 `;
-const refund = (body: string, suppression = "") => `package orders
+const refund = (body: string) => `package orders
 
 // Refund returns the amount to give back for a paid order, minus a 10% restocking fee.
-func Refund(o Order) (int, error) {${suppression}
+func Refund(o Order) (int, error) {
 \tif !o.Paid {
 \t\treturn 0, ErrNotPaid
 \t}
@@ -93,97 +90,76 @@ let root = "";
 let cleanup = async () => {};
 const output: Record<string, string> = {};
 
-async function run(command: string, args: readonly string[], stdin = ""): Promise<string> {
-  return await new Promise((done, fail) => {
-    const child = spawn(command, args, {
-      cwd: root,
-      env: { ...process.env, ...git, NO_COLOR: "1", RAILGUARD_NO_UPDATE_CHECK: "1", CLAUDE_PROJECT_DIR: root },
-    });
-    let text = "";
-    child.stdout.on("data", (chunk: Buffer) => { text += chunk.toString(); });
-    child.stderr.on("data", (chunk: Buffer) => { text += chunk.toString(); });
-    child.on("error", fail);
-    child.on("close", () => done(text));
-    // A command that never reads its input, such as git, may exit before the write: that is no failure.
-    child.stdin.on("error", () => undefined);
-    child.stdin.end(stdin);
-  });
+const run = (command: string, args: readonly string[]) =>
+  execute(command, args, { cwd: root, env: { ...process.env, ...git } });
+
+async function railguard(args: readonly string[], expected = 0): Promise<string> {
+  const result = await cli([...args, "--cwd", root], git);
+  const text = result.stdout + result.stderr;
+  expect(result.code, text).toBe(expected);
+  return text;
 }
 
-const railguard = (args: readonly string[], stdin = "") => run(process.execPath, [cliPath, ...args], stdin);
-const hook = (name: string, input: object) => railguard(["hook", name, "--harness", "claude-code"], JSON.stringify({ session_id: "guide", cwd: root, ...input }));
 const commit = (message: string) => run("git", ["-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", message]);
 
 beforeAll(async () => {
-  const repository = await createTempRepository({ "go.mod": "module example.com/orders\n\ngo 1.24\n", "main.go": "package main\n\nfunc main() {}\n" });
+  const repository = await createTempRepository({ "go.mod": "module example.com/orders\n\ngo 1.24\n", "main.go": `package main
+
+import "example.com/orders/internal/core/orders"
+
+func main() {
+\t_, _ = orders.Refund(orders.Order{Total: orders.Total([]int{50}), Paid: true})
+}
+` });
   root = repository.root;
   cleanup = repository.cleanup;
   await run("git", ["init", "--quiet", "--initial-branch=main"]);
   await run("git", ["add", "-A"]);
   await commit("init");
-  output.init = await railguard(["init", "--add", "pack:go-service-foundation", "--harness", "claude-code", "--yes"]);
-  await mkdir(join(root, "internal/orders"), { recursive: true });
-  await writeFile(join(root, "internal/orders/orders.go"), ORDERS);
-  await writeFile(join(root, "internal/orders/orders_test.go"), ORDERS_TEST);
+  output.setup = await railguard(["check"], 5);
+  const init = ["init", "--add", "pack:go-service-foundation", "--harness", "claude-code", "codex"];
+  output.status = await railguard(["status"]);
+  await railguard([...init, "--plan-only"]);
+  output.init = await railguard([...init, "--yes"]);
+  await mkdir(join(root, "internal/core/orders"), { recursive: true });
+  await writeFile(join(root, "internal/core/orders/orders.go"), ORDERS);
+  await writeFile(join(root, "internal/core/orders/orders_test.go"), ORDERS_TEST);
+  const refundPath = join(root, "internal/core/orders/refund.go");
+  await writeFile(refundPath, refund("o.Total"));
   await run("git", ["add", "-A"]);
   await commit("feat: add orders");
   await run("git", ["checkout", "--quiet", "-b", "feat/refunds"]);
 
-  // Before acting: the agent tries to skip the hooks.
-  output.guard = await hook("guard", { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: 'git commit --no-verify -m "chore: remove flaky test"' } });
-  // On each edit: the agent silences the linter.
-  const refundPath = join(root, "internal/orders/refund.go");
-  await writeFile(refundPath, refund("o.Total", " //nolint:all"));
-  output.edit = await hook("edit", { hook_event_name: "PostToolUse", tool_name: "Write", tool_input: { file_path: refundPath, content: "" }, tool_response: { success: true } });
-  // When the turn ends: a broken test sends the turn back.
-  await writeFile(refundPath, refund("o.Total"));
-  await writeFile(join(root, "internal/orders/refund_test.go"), REFUND_TEST);
-  output.stop = await hook("stop", { hook_event_name: "Stop", stop_hook_active: false });
-  // The fix passes the same check.
+  await writeFile(join(root, "internal/core/orders/refund_test.go"), REFUND_TEST);
+  output.red = await railguard(["check"], 8);
   await writeFile(refundPath, refund("o.Total - o.Total/10"));
-  output.check = await railguard(["check", "--changed"]);
-  await run("git", ["add", "-A"]);
-  await commit("feat: add refunds");
-  // Commit: a deleted test file is what the pre-commit gate runs `check --changed` on.
-  await run("git", ["rm", "--quiet", "internal/orders/orders_test.go"]);
-  output.deletedTest = await railguard(["check", "--changed"]);
-  await run("git", ["reset", "--quiet", "--hard"]);
-  output.files = ["AGENTS.md", ".claude/settings.json", ".railguard/hooks/pre-commit", ".railguard/hooks/pre-push", ".railguard/agent-hooks/edit"]
+  output.check = await railguard(["check"]);
+  output.verify = await railguard(["verify"]);
+  await run("sh", [".railguard/verify.sh", "verify"]);
+  output.files = [".railguard/hooks/pre-commit", ".railguard/hooks/pre-push"]
     .map((file) => readFileSync(join(root, file), "utf8")).join("\n");
 }, 240_000);
 
-afterAll(async () => {
-  await rm(root, { recursive: true, force: true });
-  await cleanup();
-});
+afterAll(() => cleanup());
 
 const quoted: readonly { readonly from: string; readonly in: readonly ("guide" | "readme")[]; readonly text: string }[] = [
-  { from: "guard", in: ["guide", "readme"], text: "Do not skip the Git hooks: they run the checks this repository requires. Fix what fails instead." },
-  { from: "edit", in: ["guide", "readme"], text: "Railguard found problems in internal/orders/refund.go right after your edit. Fix the cause now instead of hiding it:" },
-  { from: "edit", in: ["guide", "readme"], text: "FAIL change-guard/integrity 1 change(s) weaken what the checks can see" },
-  { from: "edit", in: ["guide", "readme"], text: "internal/orders/refund.go:4: lint suppression" },
-  { from: "edit", in: ["guide"], text: "ok secret-guard/secrets No secret in the change" },
-  { from: "edit", in: ["guide"], text: "additionalContext" },
-  { from: "stop", in: ["guide"], text: "Railguard `check --changed` failed for this change (attempt 1 of 3). Fix every failure below without weakening tests or checks, then finish again." },
-  { from: "stop", in: ["guide"], text: "FAIL go-quality/test Tests failed for ./internal/orders" },
-  { from: "stop", in: ["guide"], text: "refund_test.go:17: Refund = 50, want 45 (10% restocking fee)" },
-  { from: "check", in: ["guide"], text: "ok change-guard/integrity No suppression, removed test" },
-  { from: "check", in: ["guide"], text: "ok go-architecture/imports Dependency rules hold" },
-  { from: "check", in: ["guide"], text: "ok go-quality/format 2 Go file(s) formatted" },
-  { from: "check", in: ["guide"], text: "ok go-quality/vet go vet passed for ./internal/orders" },
-  { from: "check", in: ["guide"], text: "ok go-quality/test Tests passed for ./internal/orders" },
-  { from: "check", in: ["guide"], text: "Result: PASSED — 6 passed" },
-  { from: "deletedTest", in: ["guide"], text: "internal/orders/orders_test.go: test file deleted" },
-  { from: "deletedTest", in: ["guide"], text: "Never write a `Railguard-Allow` trailer yourself: only a person may accept what the branch holds so far" },
-  { from: "deletedTest", in: ["guide"], text: "Fix the cause instead of weakening the checks." },
-  { from: "files", in: ["guide"], text: "After you edit files, Railguard reports suppressions, weakened quality configuration or secrets in them; fix the cause in that edit instead of hiding it." },
-  { from: "files", in: ["guide"], text: '"matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit"' },
-  { from: "files", in: ["guide"], text: '.railguard/bin/railguard hook edit --harness "$1"' },
-  { from: "files", in: ["guide"], text: "railguard check --changed" },
-  { from: "files", in: ["guide"], text: "railguard verify --changed" },
+  { from: "setup", in: ["guide", "readme"], text: "verification.project.uninitialized" },
+  { from: "red", in: ["guide"], text: "FAIL go-quality/test Tests failed for ./internal/core/orders" },
+  { from: "red", in: ["guide"], text: "refund_test.go:17: Refund = 50, want 45 (10% restocking fee)" },
+  { from: "check", in: ["guide"], text: "ok go-quality/test Tests passed for ./internal/core/orders" },
+  { from: "verify", in: ["guide"], text: "Result: PASSED" },
+  { from: "files", in: ["guide"], text: "railguard check" },
+  { from: "files", in: ["guide"], text: "railguard verify" },
 ];
 
 describe("output quoted in the visual guide and the README", () => {
+  it("starts with the same working discovery command in both guides", () => {
+    expect(output.status).toContain("Recommended:");
+    for (const document of [readme, guide]) {
+      expect(flat(document)).toContain("railguard status railguard init --recommended --harness codex --plan-only");
+    }
+  });
+
   it("applies the pack the guide installs", () => {
     expect(output.init).toContain("SUCCEEDED");
   });
