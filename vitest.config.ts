@@ -10,6 +10,7 @@ export default defineConfig({
   }],
   test: {
     environment: "node",
+    tags: [{ name: "portable", description: "Run on macOS and Windows in addition to the complete Linux suite." }],
     globalSetup: ["tests/global-setup.ts"],
     include: ["tests/**/*.test.ts"],
     testTimeout: 30_000,

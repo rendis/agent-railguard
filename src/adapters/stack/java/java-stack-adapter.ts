@@ -1,8 +1,7 @@
 import { posix } from "node:path";
 import { XMLParser } from "fast-xml-parser";
 import type {
-  RepositoryFileEntry,
-  RepositorySnapshot,
+  StackSnapshot,
   StackAdapter,
   StackAssessment,
 } from "../../../domain/repository/model.js";
@@ -24,15 +23,12 @@ const decoder = new TextDecoder("utf-8", { fatal: true });
 export class JavaStackAdapter implements StackAdapter {
   public readonly id = java;
 
-  public async assess(snapshot: RepositorySnapshot): Promise<StackAssessment> {
-    const files = snapshot.entries.filter(
-      (entry): entry is RepositoryFileEntry => entry.kind === "file",
-    );
-    const roots = new Set(
-      files
-        .filter((entry) => buildMarkers.has(posix.basename(entry.path)))
-        .map((entry) => rootOf(entry.path)),
-    );
+  public async assess(snapshot: StackSnapshot): Promise<StackAssessment> {
+    const files = snapshot.entries.filter(entry => entry.kind === "file");
+    const buildFiles = files.filter((entry) => buildMarkers.has(posix.basename(entry.path)));
+    const roots = new Set(buildFiles.map((entry) => rootOf(entry.path)));
+    const gradleRoots = new Set(buildFiles.filter((entry) => posix.basename(entry.path) !== "pom.xml").map((entry) => rootOf(entry.path)));
+    const members = new Map<RelativePosixPath, RelativePosixPath[]>();
     const diagnostics: Diagnostic[] = [];
     const contributions: StackAssessment["contributions"][number][] = [];
     const read = async (path: RelativePosixPath) => {
@@ -45,19 +41,40 @@ export class JavaStackAdapter implements StackAdapter {
     // The builds a unit's own build reads from outside its directory: a Maven parent POM, which may
     // sit beside the module rather than above it, and the builds a Gradle settings file includes.
     const dependsOn = new Map<RelativePosixPath, RelativePosixPath[]>();
-    for (const entry of files) {
+    const includes = new Map<RelativePosixPath, RelativePosixPath[]>();
+    for (const entry of buildFiles) {
       const name = posix.basename(entry.path);
       if (name !== "pom.xml" && !settingsFiles.has(name)) continue;
+      const root = rootOf(entry.path);
+      if (settingsFiles.has(name)) members.set(root, []);
       const source = await read(entry.path);
       if (source === null) continue;
-      const root = rootOf(entry.path);
-      const targets = (name === "pom.xml" ? parentPoms(source) : includedBuilds(source))
-        .map((path) => posix.normalize(posix.join(root, path)).replace(/\/$/u, "") || ".")
-        .map((path) => (roots.has(path as RelativePosixPath) ? path : posix.dirname(path)) as RelativePosixPath)
-        // A build above the unit already reaches it through the files it inherits; depending on that
-        // whole directory would re-run the unit for its documentation and its other code.
-        .filter((target) => target !== root && roots.has(target) && target !== "." && !root.startsWith(`${target}/`));
-      if (targets.length > 0) dependsOn.set(root, [...(dependsOn.get(root) ?? []), ...targets]);
+      const resolve = (path: string) => (posix.join(root, path).replace(/\/$/u, "") || ".") as RelativePosixPath;
+      if (name === "pom.xml") {
+        // An ancestor POM already reaches the module through inherited files.
+        const parents = parentPoms(source).map(resolve)
+          .map((path) => (roots.has(path) ? path : posix.dirname(path)) as RelativePosixPath)
+          .filter((target) => target !== root && roots.has(target) && target !== "." && !root.startsWith(`${target}/`));
+        if (parents.length > 0) dependsOn.set(root, parents);
+        continue;
+      }
+      for (const target of includedBuilds(source).map(resolve)) {
+        if (target === root || !gradleRoots.has(target)) continue;
+        // An explicitly included single-project build need not have a settings file.
+        members.set(target, []);
+        if (!includes.has(root)) includes.set(root, []);
+        includes.get(root)!.push(target);
+      }
+    }
+    // Group units by their nearest build before expanding includeBuild. Sibling consumers
+    // of a common ancestor are independent builds, even when both include that ancestor.
+    for (const unit of gradleRoots) {
+      let build = unit;
+      while (build !== "." && !members.has(build)) build = rootOf(build);
+      members.get(build)?.push(unit);
+    }
+    for (const [root, targets] of includes) {
+      dependsOn.set(root, [...(dependsOn.get(root) ?? []), ...targets.flatMap((target) => members.get(target) ?? [])]);
     }
     for (const root of [...roots].sort(compareUtf8)) {
       const atRoot = files.filter((entry) => rootOf(entry.path) === root);

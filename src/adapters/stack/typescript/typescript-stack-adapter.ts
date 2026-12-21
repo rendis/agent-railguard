@@ -1,7 +1,6 @@
 import { posix } from "node:path";
 import type {
-  RepositoryFileEntry,
-  RepositorySnapshot,
+  StackSnapshot,
   StackAdapter,
   StackAssessment,
 } from "../../../domain/repository/model.js";
@@ -29,10 +28,8 @@ const lockfileNames = new Set([
 export class TypeScriptStackAdapter implements StackAdapter {
   public readonly id = typescript;
 
-  public async assess(snapshot: RepositorySnapshot): Promise<StackAssessment> {
-    const files = snapshot.entries.filter(
-      (entry): entry is RepositoryFileEntry => entry.kind === "file",
-    );
+  public async assess(snapshot: StackSnapshot): Promise<StackAssessment> {
+    const files = snapshot.entries.filter(entry => entry.kind === "file");
     const packages = files
       .filter((entry) => posix.basename(entry.path) === "package.json")
       .sort((left, right) => compareUtf8(left.path, right.path));

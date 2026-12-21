@@ -1,8 +1,7 @@
 import { posix } from "node:path";
 import { parse } from "smol-toml";
 import type {
-  RepositoryFileEntry,
-  RepositorySnapshot,
+  StackSnapshot,
   StackAdapter,
   StackAssessment,
 } from "../../../domain/repository/model.js";
@@ -22,10 +21,8 @@ const requirementsPattern = /^requirements(?:[-_.][A-Za-z0-9._-]+)?\.txt$/u;
 export class PythonStackAdapter implements StackAdapter {
   public readonly id = python;
 
-  public async assess(snapshot: RepositorySnapshot): Promise<StackAssessment> {
-    const files = snapshot.entries.filter(
-      (entry): entry is RepositoryFileEntry => entry.kind === "file",
-    );
+  public async assess(snapshot: StackSnapshot): Promise<StackAssessment> {
+    const files = snapshot.entries.filter(entry => entry.kind === "file");
     const pyprojects = files.filter((entry) => posix.basename(entry.path) === "pyproject.toml");
     const requirementFiles = files.filter((entry) => requirementsPattern.test(posix.basename(entry.path)));
     const roots = new Set<RelativePosixPath>();

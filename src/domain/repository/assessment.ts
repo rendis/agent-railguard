@@ -7,6 +7,8 @@ import type {
   RepositorySnapshot,
   StackAdapter,
   StackEvidence,
+  StackDiscovery,
+  StackSnapshot,
 } from "./model.js";
 import {
   compareDiagnostics,
@@ -30,6 +32,10 @@ export class DefaultRepositoryAssessment implements RepositoryAssessment {
   }
 
   public async assess(snapshot: RepositorySnapshot): Promise<RepositoryAssessmentResult> {
+    return Object.freeze({ snapshotFingerprint: snapshot.fingerprint, ...await this.detect(snapshot) });
+  }
+
+  public async detect(snapshot: StackSnapshot): Promise<StackDiscovery> {
     const assessments = await Promise.all(
       this.#adapters.map(async (adapter) => adapter.assess(snapshot)),
     );
@@ -67,7 +73,6 @@ export class DefaultRepositoryAssessment implements RepositoryAssessment {
       });
 
     return Object.freeze({
-      snapshotFingerprint: snapshot.fingerprint,
       projectUnits: Object.freeze(projectUnits),
       diagnostics: Object.freeze(diagnostics),
     });

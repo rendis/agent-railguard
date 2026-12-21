@@ -1,7 +1,6 @@
 import { posix } from "node:path";
 import type {
-  RepositoryFileEntry,
-  RepositorySnapshot,
+  StackSnapshot,
   StackAdapter,
   StackAssessment,
 } from "../../../domain/repository/model.js";
@@ -14,8 +13,8 @@ const manifestNames = new Set(["Cargo.toml", "Cargo.lock"]);
 export class RustStackAdapter implements StackAdapter {
   public readonly id = rust;
 
-  public assess(snapshot: RepositorySnapshot): Promise<StackAssessment> {
-    const files = snapshot.entries.filter((entry): entry is RepositoryFileEntry => entry.kind === "file");
+  public assess(snapshot: StackSnapshot): Promise<StackAssessment> {
+    const files = snapshot.entries.filter(entry => entry.kind === "file");
     const roots = new Set(files.filter((entry) => posix.basename(entry.path) === "Cargo.toml").map((entry) => rootOf(entry.path)));
     const contributions = [...roots].sort(compareUtf8).map((root) => {
       const manifests = files

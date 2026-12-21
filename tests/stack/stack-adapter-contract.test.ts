@@ -158,8 +158,10 @@ describe("Stack adapter contract", () => {
       "g/settings.gradle.kts": 'include("app")\nincludeBuild("../shared")\nincludeBuild(file("build-logic"))\n',
       "g/app/build.gradle.kts": "plugins { java }\n",
       "g/build-logic/settings.gradle.kts": "",
-      "shared/settings.gradle": "",
+      "shared/settings.gradle": 'include("api")\n',
       "shared/build.gradle": "plugins { id 'java' }\n",
+      "shared/api/build.gradle": "plugins { id 'java' }\n",
+      "shared/tools/pom.xml": "<project/>\n",
       "m/parent/pom.xml": "<project><modules><module>../a</module></modules></project>\n",
       "m/a/pom.xml": parent("../parent"),
       "m/b/pom.xml": parent("../parent/pom.xml"),
@@ -171,7 +173,7 @@ describe("Stack adapter contract", () => {
       const dependsOn = Object.fromEntries(assessment.projectUnits.map((unit) => [unit.root, unit.dependsOn ?? []]));
 
       expect(dependsOn).toEqual({
-        "g": ["g/build-logic", "shared"],
+        "g": ["g/build-logic", "shared", "shared/api"],
         "g/app": [],
         "g/build-logic": [],
         "m/a": ["m/parent"],
@@ -180,7 +182,47 @@ describe("Stack adapter contract", () => {
         "m/b/c": [],
         "m/parent": [],
         "shared": [],
+        "shared/api": [],
+        "shared/tools": [],
       });
+    } finally {
+      await repository.cleanup();
+    }
+  });
+
+  it("keeps independent Gradle consumers out of each other's dependency graphs", async () => {
+    const repository = await createTempRepository({
+      "settings.gradle": "include 'libs:api'\n",
+      "libs/api/build.gradle": "",
+      "one/settings.gradle": "includeBuild('..')\nincludeBuild('../standalone')\n",
+      "two/settings.gradle.kts": 'includeBuild("..")\ninclude("ui")\n',
+      "two/ui/build.gradle.kts": "",
+      "standalone/build.gradle": "",
+    });
+    try {
+      const snapshot = await new NodeRepositoryInventory().snapshot(repository.root);
+      const assessment = await new DefaultRepositoryAssessment(registeredStackAdapters()).assess(snapshot);
+      const dependencies = Object.fromEntries(assessment.projectUnits.map((unit) => [unit.root, unit.dependsOn ?? []]));
+      expect(dependencies.one).toEqual([".", "libs/api", "standalone"]);
+      expect(dependencies.two).toEqual([".", "libs/api"]);
+    } finally {
+      await repository.cleanup();
+    }
+  });
+
+  it.each(["", "workspace/"])("follows subprojects of a Gradle build included from above at '%s'", async (prefix) => {
+    const repository = await createTempRepository({
+      [`${prefix}settings.gradle`]: "include 'api'\n",
+      [`${prefix}api/build.gradle`]: "plugins { id 'java' }\n",
+      [`${prefix}app/settings.gradle`]: "includeBuild('..')\ninclude 'ui'\n",
+      [`${prefix}app/ui/build.gradle`]: "plugins { id 'java' }\n",
+      [`${prefix}tools/pom.xml`]: "<project/>\n",
+    });
+    try {
+      const snapshot = await new NodeRepositoryInventory().snapshot(repository.root);
+      const assessment = await new DefaultRepositoryAssessment(registeredStackAdapters()).assess(snapshot);
+      const app = assessment.projectUnits.find((unit) => unit.root === `${prefix}app`);
+      expect(app?.dependsOn).toEqual([prefix ? "workspace" : ".", `${prefix}api`]);
     } finally {
       await repository.cleanup();
     }

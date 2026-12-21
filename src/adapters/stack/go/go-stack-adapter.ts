@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import type {
-  RepositorySnapshot,
+  StackSnapshot,
   StackAdapter,
   StackAssessment,
 } from "../../../domain/repository/model.js";
@@ -19,12 +19,9 @@ const decoder = new TextDecoder("utf-8", { fatal: true });
 export class GoStackAdapter implements StackAdapter {
   public readonly id = go;
 
-  public async assess(snapshot: RepositorySnapshot): Promise<StackAssessment> {
+  public async assess(snapshot: StackSnapshot): Promise<StackAssessment> {
     const moduleFiles = snapshot.entries
-      .filter(
-        (entry): entry is Extract<(typeof snapshot.entries)[number], { readonly kind: "file" }> =>
-          entry.kind === "file" && posix.basename(entry.path) === "go.mod",
-      )
+      .filter(entry => entry.kind === "file" && posix.basename(entry.path) === "go.mod")
       .map((entry) => entry.path)
       .sort(compareUtf8);
 

@@ -51,7 +51,15 @@ export interface RepositorySnapshot {
   read(path: RelativePosixPath, maxBytes: number): Promise<SnapshotRead>;
 }
 
+/** Stack detection needs file names and bounded manifest reads, not the contents of every source file. */
+export interface StackSnapshot {
+  readonly realRoot: string;
+  readonly entries: readonly Pick<RepositoryEntry, "kind" | "path">[];
+  read(path: RelativePosixPath, maxBytes: number): Promise<Pick<SnapshotRead, "bytes">>;
+}
+
 export interface RepositoryInventory {
+  stackSnapshot(root: string, staged: boolean): Promise<StackSnapshot>;
   snapshot(root: string): Promise<RepositorySnapshot>;
 }
 
@@ -84,7 +92,7 @@ export interface StackAssessment {
 
 export interface StackAdapter {
   readonly id: LanguageId;
-  assess(snapshot: RepositorySnapshot): Promise<StackAssessment>;
+  assess(snapshot: StackSnapshot): Promise<StackAssessment>;
 }
 
 export interface ProjectUnit {
@@ -97,12 +105,16 @@ export interface ProjectUnit {
   readonly dependsOn?: readonly RelativePosixPath[];
 }
 
-export interface RepositoryAssessmentResult {
-  readonly snapshotFingerprint: Sha256Digest;
+export interface StackDiscovery {
   readonly projectUnits: readonly ProjectUnit[];
   readonly diagnostics: readonly Diagnostic[];
 }
 
+export interface RepositoryAssessmentResult extends StackDiscovery {
+  readonly snapshotFingerprint: Sha256Digest;
+}
+
 export interface RepositoryAssessment {
+  detect(snapshot: StackSnapshot): Promise<StackDiscovery>;
   assess(snapshot: RepositorySnapshot): Promise<RepositoryAssessmentResult>;
 }

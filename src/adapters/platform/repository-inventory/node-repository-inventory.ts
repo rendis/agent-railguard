@@ -12,6 +12,7 @@ import type {
   RepositorySnapshot,
   RepositorySymlinkEntry,
   SnapshotRead,
+  StackSnapshot,
 } from "../../../domain/repository/model.js";
 import {
   ReadonlyBytes,
@@ -22,6 +23,7 @@ import {
   type Sha256Digest,
 } from "../../../domain/shared/types.js";
 import { posixFileModes } from "../file-mode/file-mode.js";
+import { stagedEntries } from "../git/staged-entries.js";
 
 export interface RepositoryInventoryOptions {
   readonly maxEntries?: number;
@@ -202,7 +204,48 @@ export class NodeRepositoryInventory implements RepositoryInventory {
     }
   }
 
-  public async snapshot(root: string): Promise<RepositorySnapshot> {
+  public async stackSnapshot(root: string, staged: boolean): Promise<StackSnapshot> {
+    const realRoot = await realpath(root);
+    const entries: Pick<RepositoryFileEntry, "kind" | "path">[] = [];
+    if (staged) {
+      // Read the index by object id. A partially staged manifest must not change the set of units.
+      const blobs = new Map<string, string>();
+      for (const entry of await stagedEntries(realRoot, 64 * 1024 * 1024)) {
+        if (!entry.mode.startsWith("100")) continue;
+        const path = relativePosixPath(entry.path);
+        const directories = path.split("/").slice(0, -1);
+        if (directories.some(dir => this.#excludedDirectories.has(dir))) continue;
+        if (entries.length >= this.#maxEntries || directories.length > this.#maxDepth) {
+          throw new Error("Git index exceeds repository inventory limits");
+        }
+        blobs.set(path, entry.oid);
+        entries.push({ kind: "file", path });
+      }
+      return {
+        realRoot, entries,
+        async read(path, maxBytes) {
+          const oid = blobs.get(path);
+          if (!oid) throw new Error("Missing Git index entry: " + path);
+          const { stdout } = await execute("git", ["-C", realRoot, "cat-file", "blob", oid], {
+            maxBuffer: maxBytes, encoding: "buffer",
+          });
+          return { bytes: new ReadonlyBytes(stdout) };
+        },
+      };
+    }
+    await this.#inventory(realRoot, entries);
+    return {
+      realRoot, entries,
+      async read(path, maxBytes) {
+        const file = await lstat(resolve(realRoot, path));
+        if (!file.isFile() || file.size > maxBytes) throw new Error("Cannot read manifest: " + path);
+        const captured = await captureFile(realRoot, path, file.size, true);
+        return { bytes: captured.bytes! };
+      },
+    };
+  }
+
+  async #inventory(root: string, stackEntries?: Pick<RepositoryFileEntry, "kind" | "path">[]) {
     const logicalRoot = resolve(root);
     const rootStat = await stat(logicalRoot);
     if (!rootStat.isDirectory()) {
@@ -223,8 +266,13 @@ export class NodeRepositoryInventory implements RepositoryInventory {
       entries,
       files,
       budget,
+      stackEntries,
     });
+    return { logicalRoot, rootRealPath, entries, files };
+  }
 
+  public async snapshot(root: string): Promise<RepositorySnapshot> {
+    const { logicalRoot, rootRealPath, entries, files } = await this.#inventory(root);
     entries.sort((left, right) => compareUtf8(left.path, right.path));
     const records = entries.map((entry) => {
       if (entry.kind === "file") {
@@ -256,6 +304,7 @@ export class NodeRepositoryInventory implements RepositoryInventory {
     readonly entries: RepositoryEntry[];
     readonly files: Map<RelativePosixPath, CapturedFile>;
     readonly budget: InventoryBudget;
+    readonly stackEntries: Pick<RepositoryFileEntry, "kind" | "path">[] | undefined;
   }): Promise<void> {
     if (input.depth > this.#maxDepth) {
       throw new Error(`Repository inventory exceeded depth limit ${this.#maxDepth}`);
@@ -294,6 +343,10 @@ export class NodeRepositoryInventory implements RepositoryInventory {
       }
 
       const path = relativePosixPath(relativeValue);
+      if (input.stackEntries && !directoryEntry.isDirectory()) {
+        if (directoryEntry.isFile()) input.stackEntries.push({ kind: "file", path });
+        continue;
+      }
       const absolutePath = resolve(input.absoluteDirectory, directoryEntry.name);
       const pathStat = await lstat(absolutePath);
 
