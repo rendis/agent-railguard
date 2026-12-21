@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmod, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NodeProcessRunner } from "../../src/adapters/platform/process/node-process-runner.js";
@@ -50,6 +50,7 @@ beforeEach(async () => {
   const repository = await createTempRepository(workspace);
   root = await realpath(repository.root);
   cleanup = repository.cleanup;
+  execFileSync("git", ["init", "-q"], { cwd: root });
   await symlink(installed, join(root, "node_modules"), "junction");
 });
 
@@ -68,6 +69,22 @@ function request(params: CheckRequest["params"], changed: Readonly<Record<string
 }
 
 describe("command checks against real tools", () => {
+  it("runs an exit-status check without allocating report storage", async () => {
+    const check = { ...request({ input: "lint_command" }), inputs: { lint_command: ["test -f src/sum.ts"] } };
+    await expect(provider.run("command", check)).resolves.toMatchObject({ status: "passed" });
+    const env = { TMPDIR: join(root, "absent") };
+    await expect(runFullCheck(join(root, check.unitRoot), provider, "command", check, env)).resolves.toMatchObject({ code: 0 });
+  });
+
+  it("keeps the source filter of a custom command that takes changed paths", async () => {
+    const check = request({ input: "lint_command", sources: "^src/" }, {
+      "packages/web/src/sum.ts": "all", "packages/web/README.md": "all",
+    });
+    await expect(provider.run("command", {
+      ...check, inputs: { lint_command: ["test {changed_ranges} = src/sum.ts"] },
+    })).resolves.toMatchObject({ status: "passed" });
+  });
+
   it("runs a workspace package's tools from the node_modules of a directory above it", async () => {
     await expect(provider.run("command", request({ input: "test_command" }))).resolves.toMatchObject({
       status: "passed",
@@ -138,7 +155,7 @@ describe("command checks against real tools", () => {
   it("runs a build's wrapper from the root of a multi-project build, or the installed tool without one", async () => {
     const unit = join(root, "packages/web");
     const inputs = { build_command: ["if [ -f pom.xml ]; then exit 3; else {nearest:buildw|false} > used.txt; fi"] };
-    const build = { params: { input: "build_command" }, inputs };
+    const build = { params: { input: "build_command" }, inputs, unitRoot: "packages/web" };
 
     await expect(provider.run("command", { ...request(build.params), inputs })).resolves.toMatchObject({ status: "failed", summary: "build_command failed" });
     await writeFile(join(root, "buildw"), "#!/bin/sh\necho wrapper\n");
@@ -146,10 +163,23 @@ describe("command checks against real tools", () => {
     await expect(provider.run("command", { ...request(build.params), inputs })).resolves.toMatchObject({ status: "passed", summary: "build_command passed" });
     expect(await readFile(join(unit, "used.txt"), "utf8")).toBe("wrapper\n");
     await rm(join(unit, "used.txt"));
-    // The verify script searches up to the top of the Git checkout CI runs it in.
-    execFileSync("git", ["init", "-q"], { cwd: root });
+    // A standalone step gets the same unit root as the changed check.
     await expect(runFullCheck(unit, provider, "command", build)).resolves.toMatchObject({ code: 0 });
     expect(await readFile(join(unit, "used.txt"), "utf8")).toBe("wrapper\n");
+    // An exported project nested in another checkout must stop at its own root.
+    await expect(runFullCheck(unit, provider, "command", { ...build, unitRoot: "." })).resolves.toMatchObject({ code: 1 });
+  });
+
+  it("never expands template tokens in a wrapper's location", async () => {
+    const unitRoot = "projects/{reports}/{changed_diff}";
+    const dir = join(root, unitRoot);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "buildw"), "#!/bin/sh\necho done > result\n", { mode: 0o755 });
+    const build = { params: { input: "build" }, inputs: { build: ["{nearest:buildw|false}"] } };
+    const check = { ...request(build.params, { [unitRoot + "/pom.xml"]: "all" }), ...build, unitRoot };
+    await expect(provider.run("command", check)).resolves.toMatchObject({ status: "passed" });
+    expect(await readFile(join(dir, "result"), "utf8")).toBe("done\n");
+    await expect(runFullCheck(dir, provider, "command", build)).resolves.toMatchObject({ code: 0 });
   });
 });
 
@@ -182,6 +212,117 @@ describe("changed-line coverage and end-to-end evidence from real reports", () =
       .resolves.toMatchObject({ status: "failed", summary: "core_paths names no path in the unit: src/domain" });
   });
 
+  it.each([
+    ["lcov", "SF:src/sum.ts\nDA:1,1\nDA:2,0\nBRDA:1,0,0,1\nBRDA:1,0,1,-\nend_of_record"],
+    ["cobertura", '<coverage><packages><package><classes><class filename="src/sum.ts"><lines><line number="1" hits="1" branch="true" condition-coverage="50% (1/2)"/><line number="2" hits="0"/></lines></class></classes></package></packages></coverage>'],
+    ["jacoco", '<report><package name="src"><sourcefile name="sum.ts"><line nr="1" ci="2" cb="1" mb="1"/><line nr="2" ci="0"/></sourcefile></package></report>'],
+  ])("enforces independent %s line and branch floors locally and in CI", async (format, report) => {
+    const unit = join(root, "packages/web");
+    await writeFile(join(unit, "report"), report);
+    const run = async (core: number, branch: number, status: "passed" | "failed") => {
+      const check = {
+        ...request({ input: "coverage_command", format, report: "{reports}/coverage", sources }),
+        inputs: { coverage_command: ["cp report {reports}/coverage"], core_paths: ["src"], core_min: [String(core)], branch_min: [String(branch)] },
+      };
+      await expect(provider.run("command-coverage", check)).resolves.toMatchObject({ status });
+      await expect(runFullCheck(unit, provider, "command-coverage", check)).resolves.toMatchObject({ code: status === "passed" ? 0 : 1 });
+    };
+    await run(50, 50, "passed");
+    await run(51, 50, "failed");
+    await run(50, 51, "failed");
+  });
+
+  it("cannot use four covered test lines to offset a single uncovered production line", async () => {
+    const unit = join(root, "packages/web");
+    await writeFile(join(unit, "report"), [
+      "SF:src/sum.ts", "DA:1,0", "end_of_record",
+      "SF:src/sum.test.ts", "DA:1,1", "DA:2,1", "DA:3,1", "DA:4,1", "end_of_record",
+    ].join("\n"));
+    const check = {
+      ...request({ input: "coverage_command", format: "lcov", report: "{reports}/coverage", sources }),
+      inputs: { coverage_command: ["cp report {reports}/coverage"] },
+    };
+    await expect(provider.run("command-coverage", check)).resolves.toMatchObject({ status: "failed" });
+    await expect(runFullCheck(unit, provider, "command-coverage", check)).resolves.toMatchObject({
+      code: 1, output: expect.stringContaining("Other lines: 0/1"),
+    });
+  });
+
+  it.each(["lcov", "cobertura", "jacoco"])("uses the same eligible %s files for lines and branches", async format => {
+    const unit = join(root, "packages/web");
+    await mkdir(join(unit, "src/child"));
+    await writeFile(join(unit, ".gitignore"), "src/ignored.ts\n");
+    for (const name of ["ignored", "excluded", "child/nested"]) {
+      await writeFile(join(unit, "src", name + ".ts"), "export const extra = 1;\n");
+    }
+    const foreign = ["sum.test", "child/nested", "excluded", "ignored", "nonexistent"];
+    const check = {
+      ...request({ input: "coverage_command", format, report: "{reports}/coverage", sources }),
+      nestedUnits: ["src/child"],
+      inputs: {
+        coverage_command: ["cp report {reports}/coverage"], coverage_exclude: ["src/excluded.ts"],
+        branch_min: ["80"], other_min: ["100"],
+      },
+    };
+    for (const hit of [0, 1]) {
+      const entries = ["sum", ...foreign].map(name => {
+        const branch = name === "sum" ? hit : 1 - hit;
+        const line = name === "sum" ? 1 : 1 - hit;
+        if (format === "lcov") return `SF:src/${name}.ts\nDA:1,${line}\nBRDA:1,0,0,${branch}\nend_of_record\n`;
+        if (format === "jacoco") return `<sourcefile name="${name}.ts"><line nr="1" ci="${line}" cb="${branch}" mb="${1 - branch}"/></sourcefile>`;
+        return `<class filename="src/${name}.ts"><lines><line number="1" hits="${line}" branch="true" condition-coverage="${100 * branch}% (${branch}/1)"/></lines></class>`;
+      }).join("");
+      const report = format === "lcov" ? entries : format === "jacoco" ? `<report><package name="src">${entries}</package></report>`
+        : `<coverage><packages><package><classes>${entries}</classes></package></packages></coverage>`;
+      await writeFile(join(unit, "report"), report);
+      await expect(provider.run("command-coverage", check)).resolves.toMatchObject({ status: hit ? "passed" : "failed" });
+      await expect(runFullCheck(unit, provider, "command-coverage", check)).resolves.toMatchObject({
+        code: hit ? 0 : 1, output: expect.stringContaining(`Branches: ${hit}/1`),
+      });
+    }
+  });
+
+  it("rejects a configured core root with no measured lines even when other files pass", async () => {
+    const unit = join(root, "packages/web");
+    await mkdir(join(unit, "src/core"));
+    const check = {
+      ...request({ input: "coverage_command", format: "lcov", report: "{reports}/coverage", sources }),
+      inputs: { core_paths: ["src/core"], coverage_command: ["printf 'SF:src/sum.ts\\nDA:1,1\\nend_of_record' > {reports}/coverage"] },
+    };
+    await expect(runFullCheck(unit, provider, "command-coverage", check)).resolves.toMatchObject({code: 1});
+  });
+
+  it("fails full coverage when an unloaded implementation is absent, excluding nested units and explicit exceptions", async () => {
+    const unit = join(root, "packages/web");
+    const check = {
+      ...request({ input: "coverage_command", format: "lcov", report: "{reports}/coverage", sources }),
+      nestedUnits: ["src/child"],
+      inputs: { coverage_exclude: ["src/types.ts", "src/index.ts"], coverage_command: ["printf 'SF:src/sum.ts\\nDA:1,1\\nend_of_record' > {reports}/coverage"] },
+    };
+    await writeFile(join(unit, "src/types.ts"), "export interface Price { value: number }");
+    await writeFile(join(unit, "src/index.ts"), 'export * from "./sum";');
+    await expect(provider.run("command-coverage", {
+      ...check,
+      changes: { ...check.changes, files: new Map([["packages/web/src/types.ts", "all"]]) },
+    })).resolves.toMatchObject({ status: "skipped" });
+    await mkdir(join(unit, "src/child"));
+    await writeFile(join(unit, "src/child/a.ts"), "export const value = 2;");
+    await expect(runFullCheck(unit, provider, "command-coverage", check)).resolves.toMatchObject({ code: 0 });
+    await writeFile(join(unit, "src/unused.ts"), "export const value = 2;");
+    await expect(runFullCheck(unit, provider, "command-coverage", check)).resolves.toMatchObject({
+      code: 1, output: expect.stringContaining("src/unused.ts"),
+    });
+  });
+
+  it("reports missing branch evidence instead of substituting lines", async () => {
+    const check = {
+      ...request({ input: "coverage_command", format: "lcov", report: "{reports}/coverage", sources }),
+      inputs: { coverage_command: ["printf 'SF:src/sum.ts\\nDA:1,1\\nend_of_record' > {reports}/coverage"], branch_min: ["10"] },
+    };
+    await expect(provider.run("command-coverage", check)).resolves.toMatchObject({ status: "unavailable" });
+    await expect(runFullCheck(join(root, "packages/web"), provider, "command-coverage", check)).resolves.toMatchObject({ code: 4 });
+  });
+
   it("fails a changed source that the report leaves out, and skips a change without sources", async () => {
     await writeFile(join(root, "packages/web/src/unused.ts"), "export const unused = 1;\n");
     const narrow = { coverage_command: [commands.coverage_command[0]!.replace("'--coverage.include=src/**'", "'--coverage.include=src/sum.ts'")] };
@@ -197,19 +338,35 @@ describe("changed-line coverage and end-to-end evidence from real reports", () =
     expect(failing.status).toBe("failed");
   });
 
+  it.each([
+    "<testsuite><!-- <testcase/> --></testsuite>",
+    '<testsuites errors="1"><testsuite><testcase/></testsuite></testsuites>',
+    '<testsuite testcase="not a test"/>',
+    "<testsuite><testcase/><testcase><error/></testcase></testsuite>",
+    "<testsuite><testcase/><testcase><failure/></testcase></testsuite>",
+    "<testsuite><testcase/>",
+  ])("rejects false JUnit passes locally and in CI: %s", async (xml) => {
+    const run = {
+      ...request({ input: "e2e_command", report: "{reports}/junit.xml" }),
+      inputs: { e2e_command: [`printf '%s' '${xml}' > {reports}/junit.xml; exit 0`] },
+    };
+    await expect(provider.run("command-e2e", run)).resolves.toMatchObject({ status: "failed" });
+    await expect(runFullCheck(root, provider, "command-e2e", run)).resolves.toMatchObject({ code: 1 });
+  });
+
   it("passes end-to-end suites only when a test passed, and never when every test skipped", async () => {
     const e2e = () => provider.run("command-e2e", request({ input: "e2e_command", report: "{reports}/junit.xml" }));
 
-    await expect(e2e()).resolves.toMatchObject({ status: "passed", summary: "End-to-end suites passed for the unit: 1 test(s)" });
+    await expect(e2e()).resolves.toMatchObject({ status: "passed", summary: "End-to-end suites passed: 1 test(s), 0 skipped" });
     // A directory of JUnit files, as Maven's Surefire and Failsafe write them, counts as one run;
     // Failsafe's summary beside them is no test report.
     const surefire = `${commands.e2e_command[0]!.replace("{reports}/junit.xml", "{reports}/junit/TEST-a.xml")} && cp {reports}/junit/TEST-a.xml {reports}/junit/TEST-b.xml && printf '<failsafe-summary><skipped>0</skipped></failsafe-summary>' > {reports}/junit/failsafe-summary.xml`;
     await expect(provider.run("command-e2e", {
       ...request({ input: "e2e_command", report: "{reports}/junit" }),
       inputs: { e2e_command: [surefire] },
-    })).resolves.toMatchObject({ status: "passed", summary: "End-to-end suites passed for the unit: 2 test(s)" });
+    })).resolves.toMatchObject({ status: "passed", summary: "End-to-end suites passed: 2 test(s), 0 skipped" });
     await writeFile(join(root, "packages/web/src/sum.test.ts"), 'import { it } from "vitest";\n\nit.skip("needs a browser", () => {});\n');
-    await expect(e2e()).resolves.toMatchObject({ status: "unavailable", summary: "Every end-to-end test in the unit was skipped" });
+    await expect(e2e()).resolves.toMatchObject({ status: "unavailable", summary: "Every end-to-end test was skipped" });
 
     const unit = join(root, "packages/web");
     // Vitest keeps its cache in the unit's node_modules; the verify script needs the tools there.
@@ -246,6 +403,17 @@ const strykerReport = JSON.stringify({
 });
 
 describe("mutation of changed lines", () => {
+  it("keeps replacement syntax in a source path literal when passing changed ranges", async () => {
+    const file = "src/a$&b.ts";
+    await writeFile(join(root, "packages/web", file), "export const test = true;\n");
+    const result = await provider.run("command-mutation", {
+      ...request({ input: "mutation_command", sources }, { ["packages/web/" + file]: "all" }),
+      inputs: { mutation_command: ["printf '%s' {changed_ranges} > ranges.txt"] },
+    });
+    expect(result.status).toBe("passed");
+    expect(await readFile(join(root, "packages/web/ranges.txt"), "utf8")).toBe(file);
+  });
+
   it("mutates only the changed source lines and fails on the mutants that live there", async () => {
     await writeFile(join(root, "stryker-report.json"), strykerReport);
     const inputs = {
@@ -268,7 +436,7 @@ describe("mutation of changed lines", () => {
       ],
     });
     await expect(mutation({ "packages/web/src/sum.ts": new Set([5]) }))
-      .resolves.toMatchObject({ status: "passed", summary: "Every mutant on changed lines was killed" });
+      .resolves.toMatchObject({ status: "passed", summary: "No surviving mutants reported on changed lines" });
     await expect(mutation({ "packages/web/src/sum.test.ts": "all" }))
       .resolves.toMatchObject({ status: "skipped", summary: "No changed source file" });
     expect(provider.full("command-mutation", { params: { input: "mutation_command" }, inputs })).toMatchObject({ kind: "skipped" });
@@ -284,7 +452,7 @@ describe("mutation of changed lines", () => {
     expect(await readFile(join(root, "packages/web/change.diff"), "utf8"))
       .toBe("--- a/src/sum.ts\n+++ b/src/sum.ts\n@@ -1,0 +2,2 @@\n+  return a + b;\n+}\n");
     await expect(mutation(0, { "packages/web/src/sum.ts": "all" }))
-      .resolves.toMatchObject({ status: "passed", summary: "Every mutant on changed lines was killed" });
+      .resolves.toMatchObject({ status: "passed", summary: "Mutation command passed" });
     expect(await readFile(join(root, "packages/web/change.diff"), "utf8")).toMatch(/^@@ -0,0 \+1,3 @@$/mu);
   });
 

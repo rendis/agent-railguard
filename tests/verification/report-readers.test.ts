@@ -1,17 +1,15 @@
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { readCoberturaReport } from "../../src/adapters/verification/reports/cobertura-report.js";
-import { readJacocoReport } from "../../src/adapters/verification/reports/jacoco-report.js";
-import { readJunitReport } from "../../src/adapters/verification/reports/junit-report.js";
-import { readLcovReport } from "../../src/adapters/verification/reports/lcov-report.js";
+import { NodeProcessRunner } from "../../src/adapters/platform/process/node-process-runner.js";
+import { CommandCheckProvider } from "../../src/adapters/verification/command-check-provider.js";
+import { runFullCheck } from "../helpers/full-check.js";
 import { readPitReport } from "../../src/adapters/verification/reports/pit-report.js";
-import { UnreadableReportError } from "../../src/adapters/verification/reports/report-paths.js";
+import { UnreadableReportError } from "../../src/adapters/verification/reports/mutation-report.js";
 import type { ChangedLines } from "../../src/domain/verification/checks.js";
-import { changedLineCoverage } from "../../src/domain/verification/coverage.js";
-import { endToEndOutcome } from "../../src/domain/verification/test-run.js";
 
 // The reports below are what the tools wrote for small projects, with the machine's paths and
 // host name replaced: Vitest 4.1 with @vitest/coverage-v8, pytest 9.2 with coverage.py 7.18,
@@ -124,100 +122,327 @@ const coveragePyCobertura = (root: string) => `<?xml version="1.0" ?>
 // without its session line.
 const jacocoXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><!DOCTYPE report PUBLIC "-//JACOCO//DTD Report 1.1//EN" "report.dtd"><report name="shop"><package name="com/example/shop"><class name="com/example/shop/Price" sourcefilename="Price.java"><method name="&lt;init&gt;" desc="()V" line="3"><counter type="INSTRUCTION" missed="3" covered="0"/><counter type="LINE" missed="1" covered="0"/><counter type="COMPLEXITY" missed="1" covered="0"/><counter type="METHOD" missed="1" covered="0"/></method><method name="clamp" desc="(III)I" line="5"><counter type="INSTRUCTION" missed="7" covered="5"/><counter type="BRANCH" missed="3" covered="1"/><counter type="LINE" missed="3" covered="2"/><counter type="COMPLEXITY" missed="2" covered="1"/><counter type="METHOD" missed="0" covered="1"/></method><method name="main" desc="([Ljava/lang/String;)V" line="15"><counter type="INSTRUCTION" missed="0" covered="7"/><counter type="LINE" missed="0" covered="2"/><counter type="COMPLEXITY" missed="0" covered="1"/><counter type="METHOD" missed="0" covered="1"/></method><counter type="INSTRUCTION" missed="10" covered="12"/><counter type="BRANCH" missed="3" covered="1"/><counter type="LINE" missed="4" covered="4"/><counter type="COMPLEXITY" missed="3" covered="2"/><counter type="METHOD" missed="1" covered="2"/><counter type="CLASS" missed="0" covered="1"/></class><sourcefile name="Price.java"><line nr="3" mi="3" ci="0" mb="0" cb="0"/><line nr="5" mi="0" ci="3" mb="1" cb="1"/><line nr="6" mi="0" ci="2" mb="0" cb="0"/><line nr="8" mi="3" ci="0" mb="2" cb="0"/><line nr="9" mi="2" ci="0" mb="0" cb="0"/><line nr="11" mi="2" ci="0" mb="0" cb="0"/><line nr="15" mi="0" ci="6" mb="0" cb="0"/><line nr="16" mi="0" ci="1" mb="0" cb="0"/><counter type="INSTRUCTION" missed="10" covered="12"/><counter type="BRANCH" missed="3" covered="1"/><counter type="LINE" missed="4" covered="4"/><counter type="COMPLEXITY" missed="3" covered="2"/><counter type="METHOD" missed="1" covered="2"/><counter type="CLASS" missed="0" covered="1"/></sourcefile><counter type="INSTRUCTION" missed="10" covered="12"/><counter type="BRANCH" missed="3" covered="1"/><counter type="LINE" missed="4" covered="4"/><counter type="COMPLEXITY" missed="3" covered="2"/><counter type="METHOD" missed="1" covered="2"/><counter type="CLASS" missed="0" covered="1"/></package><counter type="INSTRUCTION" missed="10" covered="12"/><counter type="BRANCH" missed="3" covered="1"/><counter type="LINE" missed="4" covered="4"/><counter type="COMPLEXITY" missed="3" covered="2"/><counter type="METHOD" missed="1" covered="2"/><counter type="CLASS" missed="0" covered="1"/></report>`;
 
+async function junit(xml: string, code: 0 | 1 | 4) {
+  await writeFile(join(unit, "report"), xml);
+  const suite = { params: { input: "e2e_command", report: "{reports}/junit.xml" }, inputs: { e2e_command: ["cp report {reports}/junit.xml"] } };
+  const changed = await provider.run("command-e2e", {
+    ...suite, repositoryRoot: unit, unitRoot: ".",
+    changes: { base: null, baseRef: null, staged: false, deleted: [], files: new Map([["app.ts", "all"]]) },
+  });
+  const full = await runFullCheck(unit, provider, "command-e2e", suite);
+  expect.soft(changed.status).toBe(code === 0 ? "passed" : code === 4 ? "unavailable" : "failed");
+  expect.soft(full).toMatchObject({ code });
+  if ("output" in full) {
+    // The two commands use different temporary report paths.
+    const normalize = (text: string) => text.replace(/\S*\/junit\.xml/gu, "junit.xml");
+    expect.soft(normalize(full.output.trim())).toEqual(normalize([changed.summary, ...changed.details].join("\n")));
+  }
+  return [changed.summary, ...changed.details].join("\n");
+}
+
 describe("JUnit XML", () => {
-  it("reads every test case with its status and the reason it did not pass", () => {
-    expect(readJunitReport(vitestJunit).cases).toEqual([
-      { id: "src/sum.test.ts sum > adds", status: "passed" },
-      { id: "src/sum.test.ts sum > needs a database", status: "skipped" },
-    ]);
-    expect(readJunitReport(pytestJunit).cases).toEqual([
-      { id: "tests.test_calc test_inside[1]", status: "passed" },
-      { id: "tests.test_calc test_database", status: "skipped", reason: "no database" },
-      { id: "tests.test_calc.TestNested test_high", status: "failed", reason: "assert 9 == 5" },
-    ]);
+  it.each([
+    ["", 0, 1, "No end-to-end test ran"],
+    ['it.skip("later", () => {})', 0, 4, "Every end-to-end test was skipped"],
+    ['it("ok", () => {}); it.skip("later", () => {})', 0, 0, "1 test(s), 1 skipped"],
+    ['describe("outer", () => describe("inner", () => { it("ok", () => {}); it.skip("later"); it.todo("todo") }))', 0, 0, "1 test(s), 2 skipped"],
+    ['it("bad", () => { throw Error("boom") })', 1, 1, "bad: failed: boom"],
+  ] as const)("excludes Node's empty describe from the verdict (%s)", { tags: ["portable"] }, async (extra, exit, code, message) => {
+    // Node 24 emits a testcase for the empty suite but excludes it from the summary.
+    const source = `const { describe, it } = require("node:test"); describe("empty", () => {}); ${extra}`;
+    const run = spawnSync(process.execPath, ["--test-reporter=junit", "-e", source], { cwd: unit, encoding: "utf8" });
+    expect(run.status, run.stderr).toBe(exit);
+    expect(await junit(run.stdout, code)).toContain(message);
   });
 
-  it("reads suites nested in suites, and a lone suite as the root", () => {
-    const nested = "<testsuites><testsuite name=\"a\"><testsuite name=\"b\"><testcase name=\"deep\"/></testsuite></testsuite></testsuites>";
-    expect(readJunitReport(nested).cases).toEqual([{ id: "deep", status: "passed" }]);
-    expect(readJunitReport("<testsuite name=\"a\"><testcase classname=\"A\" name=\"x\"><error message=\"boom\"/></testcase></testsuite>").cases)
-      .toEqual([{ id: "A x", status: "failed", reason: "boom" }]);
+  it.each([
+    'describe("empty", () => {}); it("parent", async t => { await t.test("child", { skip: true }, () => {}) })',
+    'it("empty", () => {}); describe("parent", () => { it.skip("child", () => {}) })',
+  ])("accepts one native pass in structurally identical Node reports (%s)", async (body) => {
+    const source = `const { describe, it } = require("node:test"); ${body}`;
+    const run = spawnSync(process.execPath, ["--test-reporter=junit", "-e", source], { cwd: unit, encoding: "utf8" });
+    expect(run.status, run.stderr).toBe(0);
+    expect(await junit(run.stdout, 0)).toContain("1 test(s), 1 skipped");
+    expect(await junit(run.stdout.replace("pass 1", "pass 2"), 1)).toContain("inconsistent counts");
   });
 
-  it("refuses a malformed report, a document that is not JUnit and external entities", () => {
-    expect(() => readJunitReport("<testsuites><testsuite></testsuites>")).toThrow(UnreadableReportError);
-    expect(() => readJunitReport("<coverage/>")).toThrow(/no testsuites or testsuite element/);
-    expect(() => readJunitReport(
-      "<?xml version=\"1.0\"?><!DOCTYPE x [<!ENTITY f SYSTEM \"file:///etc/hostname\">]><testsuites><testsuite><testcase name=\"&f;\"/></testsuite></testsuites>",
-    )).toThrow(UnreadableReportError);
+  it.each(["skip", "todo"])("keeps a child's pass when Node marks its parent %s", { tags: ["portable"] }, async marker => {
+    const source = `require("node:test").it("parent", async t => { await t.test("child", () => {}); t.${marker}(); })`;
+    const run = spawnSync(process.execPath, ["--test-reporter=junit", "-e", source], { cwd: unit, encoding: "utf8" });
+    expect(run.status, run.stderr).toBe(0);
+    expect(await junit(run.stdout, 0)).toContain("1 test(s)");
   });
 
-  it("feeds the common end-to-end rule, which never counts a run whose every test skipped", () => {
-    const hints = { noTest: "Add the suite.", silent: "The suite ran no test." };
-    const run = readJunitReport(vitestJunit);
-    expect(endToEndOutcome({ succeeded: true, run, where: "e2e", hints, output: [] })).toMatchObject({
-      status: "passed",
-      summary: "End-to-end suites passed for e2e: 1 test(s), 1 skipped",
-      details: ["src/sum.test.ts sum > needs a database: skipped"],
-    });
-    const skippedOnly = { cases: run.cases.filter((test) => test.status === "skipped"), silentSuites: 0 };
-    expect(endToEndOutcome({ succeeded: true, run: skippedOnly, where: "e2e", hints, output: [] }).status).toBe("unavailable");
-    expect(endToEndOutcome({ succeeded: true, run: { cases: [], silentSuites: 0 }, where: "e2e", hints, output: [] }))
-      .toMatchObject({ status: "failed", details: ["Add the suite."] });
+  it("rejects invalid suite counters the same way for incremental verification and CI", async () => {
+    for (const attribute of ['failures="unknown"', 'errors="-1"', 'failures="1"']) {
+      const report = await junit(`<testsuite ${attribute}><testcase name="ok"/></testsuite>`, 1);
+      expect(report).toMatch(/failures|errors/);
+      expect(report).not.toContain("Traceback");
+    }
+  });
+
+  it("rejects JUnit counters that contradict the apparent passing cases", async () => {
+    for (const counts of ['tests="1" skipped="1"', 'tests="2"', 'tests="0"', 'skipped="bad"']) {
+      await junit(`<testsuite ${counts}><testcase name="example"/></testsuite>`, 1);
+    }
+    await junit('<testsuites tests="2" skipped="1"><testsuite><testcase/><testcase><skipped/></testcase></testsuite></testsuites>', 0);
+  });
+
+  it("checks nested JUnit counters as a pair and scores only the test cases", { tags: ["portable"] }, async () => {
+    // Node 24's JUnit reporter counts direct children, including one skip per suite containing skips.
+    const nested = '<testsuite tests="2" skipped="0"><testcase/><testcase/></testsuite>';
+    const parent = (counts: string, children: string) => `<testsuites><testsuite ${counts}>${children}</testsuite></testsuites>`;
+    expect(await junit(parent('tests="1" skipped="0"', nested), 0)).toContain("2 test(s), 0 skipped");
+    const skipped = '<testsuite tests="2" skipped="2"><testcase><skipped/></testcase><testcase><skipped/></testcase></testsuite>';
+    expect(await junit(parent('tests="1" skipped="1"', skipped), 4)).toContain("Every end-to-end test was skipped");
+    const mixed = "<testcase/>" + skipped;
+    for (const counts of ['tests="2" skipped="1"', 'tests="3" skipped="2"']) {
+      expect(await junit(parent(counts, mixed), 0)).toContain("1 test(s), 2 skipped");
+    }
+    await junit(parent('tests="3" skipped="1"', mixed), 1);
+    await junit(parent('tests="1"', nested.replace("<testcase/>", "<testcase><failure/></testcase>")), 1);
+  });
+
+  it("counts root test cases alongside nested suites in Node JUnit reports", { tags: ["portable"] }, async () => {
+    const nested = '<testsuite tests="1"><testcase/></testsuite>';
+    const skipped = '<testsuite tests="1" skipped="1"><testcase><skipped/></testcase></testsuite>';
+    expect.soft(await junit(`<testsuites><testcase/>${skipped}</testsuites>`, 0)).toContain("1 test(s), 1 skipped");
+    const failure = '<testcase name="top"><failure message="boom"/></testcase>';
+    expect.soft(await junit(`<testsuites>${failure}${nested}</testsuites>`, 1)).toContain("top: failed: boom");
+    const mixed = `<testcase name="top"><skipped/></testcase>${nested}`;
+    expect.soft(await junit(`<testsuites tests="2" skipped="1">${mixed}</testsuites>`, 0)).toContain("top: skipped");
+    await junit(`<testsuites tests="1" skipped="0">${mixed}</testsuites>`, 1);
+  });
+
+  it("reports skipped and failed tests by name with their reasons", async () => {
+    const mixed = await junit(vitestJunit, 0);
+    expect(mixed).toContain("1 test(s), 1 skipped");
+    expect(mixed).toContain("src/sum.test.ts sum > needs a database: skipped");
+    const failed = await junit(pytestJunit, 1);
+    expect(failed).toContain("tests.test_calc test_database: skipped: no database");
+    expect(failed).toContain("tests.test_calc.TestNested test_high: failed: assert 9 == 5");
+  });
+
+  it("reads nested and standalone suites and distinguishes empty and skipped runs", async () => {
+    const nested = '<testsuites><testsuite name="a"><testsuite name="b"><testcase name="deep"/></testsuite></testsuite></testsuites>';
+    expect(await junit(nested, 0)).toContain("1 test(s)");
+    const problem = '<testsuite name="a"><testcase classname="A" name="x"><error message="boom"/></testcase></testsuite>';
+    expect(await junit(problem, 1)).toContain("A x: failed: boom");
+    expect(await junit("<testsuite><testcase><skipped/></testcase></testsuite>", 4)).toContain("skipped");
+    expect(await junit("<testsuite/>", 1)).toContain("No end-to-end test ran");
+  });
+
+  it("refuses a malformed report, a document that is not JUnit and external entities", async () => {
+    for (const xml of [
+      "<testsuites><testsuite></testsuites>",
+      "<coverage/>",
+      '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY f SYSTEM "file:///etc/hostname">]><testsuites><testsuite><testcase name="&f;"/></testsuite></testsuites>',
+    ]) expect(await junit(xml, 1)).toContain("Unreadable JUnit report");
   });
 });
 
+// Exercise the same parser and verdict as the generated script, with reports
+// captured from the real tools above. The command only copies the fixture.
+const provider = new CommandCheckProvider(new NodeProcessRunner());
+
+function coverageRequest(format: string, branches = false) {
+  return {
+    params: { input: "coverage_command", format, report: "{reports}/coverage", source_root: "src/main/java" },
+    inputs: { coverage_command: ["cp report {reports}/coverage"], other_min: ["100"], ...(branches && { branch_min: ["100"] }) },
+  };
+}
+
+async function changedCoverage(format: string, report: string, entries: Readonly<Record<string, ChangedLines>>, branches = false) {
+  await writeFile(join(unit, "report"), report);
+  return provider.run("command-coverage", {
+    ...coverageRequest(format, branches), repositoryRoot: unit, unitRoot: ".",
+    changes: { base: null, baseRef: null, staged: false, deleted: [], files: new Map(Object.entries(entries)) },
+  });
+}
+
 describe("line coverage", () => {
-  it("reads the same lines from Vitest's LCOV and Cobertura reports, and leaves out files outside the unit", () => {
-    const lcov = readLcovReport(vitestLcov(unit), unit);
-    const cobertura = readCoberturaReport(vitestCobertura(unit), unit);
-
-    expect([...lcov]).toEqual([["src/sum.ts", new Map([[2, 1], [3, 0], [5, 1]])]]);
-    expect(cobertura).toEqual(lcov);
+  const record = (hits: number) => `SF:a.ts\nDA:1,${hits}\nLF:1\nLH:${hits}\nBRDA:1,0,0,${hits}\nBRF:1\nBRH:${hits}\nend_of_record\n`;
+  it.each([
+    ["line", "SF:a.ts\nDA:1,1\nDA:1,0\nLF:1\nLH:0\nend_of_record", 1],
+    ["line reversed", "SF:a.ts\nDA:1,0\nDA:1,1\nLF:1\nLH:1\nend_of_record", 1],
+    ["branch", "SF:a.ts\nDA:1,1\nBRDA:1,0,0,1\nBRDA:1,0,0,0\nend_of_record", 1],
+    ["branch reversed", "SF:a.ts\nDA:1,1\nBRDA:1,0,0,0\nBRDA:1,0,0,1\nend_of_record", 1],
+    ["branch with totals", "SF:a.ts\nDA:1,1\nBRDA:1,0,0,1\nBRDA:1,0,0,0\nBRF:1\nBRH:0\nend_of_record", 1],
+    ["line counter", "SF:a.ts\nDA:1,1\nLH:0\nLH:1\nend_of_record", 1],
+    ["branch counter", "SF:a.ts\nDA:1,1\nBRDA:1,0,0,1\nBRH:0\nBRH:1\nend_of_record", 1],
+    ["separate records", record(1) + record(0), 0],
+  ] as const)("validates LCOV hits before merging duplicates across records (%s)", { tags: ["portable"] }, async (kind, report, code) => {
+    const branches = !kind.startsWith("line");
+    const changed = await changedCoverage("lcov", report, { "a.ts": "all" }, branches);
+    expect.soft(changed.status).toBe(code ? "failed" : "passed");
+    if (code) expect.soft(changed.summary).toMatch(/LCOV.*(duplicate|conflict)/i);
+    const full = await runFullCheck(unit, provider, "command-coverage", coverageRequest("lcov", branches));
+    expect.soft(full).toMatchObject({ code });
   });
 
-  it("resolves coverage.py's class files against its source directory", () => {
-    const coverage = readCoberturaReport(coveragePyCobertura(unit), unit);
-
-    expect(coverage.get("app/calc.py")).toEqual(new Map([[1, 1], [2, 1], [3, 0]]));
-    expect(coverage.get("app/__init__.py")).toEqual(new Map());
+  it("rejects incomplete LCOV evidence instead of treating a file header as measured lines", async () => {
+    const hit = "SF:covered.ts\nDA:1,1\nLF:1\nLH:1\nend_of_record\n";
+    for (const rows of ["LF:1\nLH:0", "DA:1,0\nLF:1\nLH:1"]) {
+      const report = hit + "SF:missed.ts\n" + rows + "\nend_of_record\n";
+      const changed = await changedCoverage("lcov", report, { "covered.ts": "all", "missed.ts": "all" });
+      expect.soft(changed.status).toBe("failed");
+      expect.soft(changed.summary).toMatch(/LCOV.*count/i);
+      const full = await runFullCheck(unit, provider, "command-coverage", coverageRequest("lcov"));
+      expect.soft(full).toMatchObject({ code: 1, output: expect.stringMatching(/LCOV.*count/i) });
+    }
+    const empty = hit + "SF:types.ts\nLF:0\nLH:0\nend_of_record\n";
+    expect((await changedCoverage("lcov", empty, { "covered.ts": "all", "types.ts": "all" })).status).toBe("passed");
   });
 
-  it("picks, among several sources, the one where the file exists", () => {
+  it("reads the same lines from Vitest's LCOV and Cobertura reports, and leaves out files outside the unit", async () => {
+    for (const [format, report] of [["lcov", vitestLcov(unit)], ["cobertura", vitestCobertura(unit)]] as const) {
+      await writeFile(join(unit, "report"), report);
+      await expect(runFullCheck(unit, provider, "command-coverage", coverageRequest(format))).resolves.toMatchObject({
+        code: 1,
+        output: expect.stringContaining("Other lines: 2/3 (minimum 100%)\nsrc/sum.ts: uncovered lines 3"),
+      });
+      await expect(changedCoverage(format, report, { "src/sum.ts": new Set([2, 5]) })).resolves.toMatchObject({
+        status: "passed", summary: expect.stringContaining("100.0% (2/2)"),
+      });
+    }
+  });
+
+  it("resolves coverage.py's class files against its source directory, including empty modules", async () => {
+    const result = await changedCoverage("cobertura", coveragePyCobertura(unit), {
+      "app/calc.py": "all", "app/__init__.py": "all",
+    });
+    expect(result.summary).toContain("66.7% (2/3)");
+    expect(result.details).toContain("app/calc.py: uncovered lines 3");
+    expect(result.details.join()).not.toContain("not in the coverage report");
+  });
+
+  it.each([
+    ["4", "2", 0], ["4", "1", 1], ["3", "2", 1],
+  ] as const)("checks Cobertura branch totals before filtering sources (%s valid, %s hit)", { tags: ["portable"] }, async (valid, hit, code) => {
+    const report = `<coverage branches-valid="${valid}" branches-covered="${hit}"><packages><package><classes>
+      <class filename="calc.py"><lines><line number="1" hits="1" branch="true" condition-coverage="100% (2/2)"/></lines></class>
+      <class filename="../outside.py"><lines><line number="1" hits="0" branch="true" condition-coverage="0% (0/2)"/></lines></class>
+    </classes></package></packages></coverage>`;
+    const local = await changedCoverage("cobertura", report, { "calc.py": "all" }, true);
+    expect.soft(local.status).toBe(code ? "failed" : "passed");
+    const full = await runFullCheck(unit, provider, "command-coverage", coverageRequest("cobertura", true));
+    expect(full).toMatchObject({ code });
+  });
+
+  it("rejects contradictory Cobertura line totals locally and in CI", { tags: ["portable"] }, async () => {
+    const xml = coveragePyCobertura(unit);
+    for (const report of [
+      xml.replace('<line number="3" hits="0"/>', ""),
+      xml.replace('lines-covered="2"', 'lines-covered="3"'),
+    ]) {
+      const changed = await changedCoverage("cobertura", report, { "app/calc.py": new Set([1, 2]) });
+      expect.soft(changed.status).toBe("failed");
+      expect.soft(changed.summary).toMatch(/Cobertura.*lines-(valid|covered)/);
+      const full = await runFullCheck(unit, provider, "command-coverage", coverageRequest("cobertura"));
+      expect.soft(full).toMatchObject({ code: 1, output: expect.stringMatching(/Cobertura.*lines-(valid|covered)/) });
+    }
+  });
+
+  it("checks all Cobertura class rows before filtering files and merging repeated source lines", { tags: ["portable"] }, async () => {
+    const xml = `<coverage lines-valid="3" lines-covered="2"><packages><package><classes>
+      <class filename="app.py"><lines><line number="1" hits="2"/></lines></class>
+      <class filename="app.py"><lines><line number="1" hits="1"/></lines></class>
+      <class filename="other.py"><lines><line number="2" hits="0"/></lines></class>
+    </classes></package></packages></coverage>`;
+    await expect(changedCoverage("cobertura", xml, { "app.py": "all" })).resolves.toMatchObject({
+      status: "passed", summary: expect.stringContaining("100.0% (1/1)"),
+    });
+  });
+
+  it("picks, among several sources, the one where the file exists", async () => {
     const xml = `<coverage><sources><source>${unit}/a</source><source>${unit}/b</source></sources><packages><package><classes>` +
-      "<class filename=\"m.py\"><lines><line number=\"4\" hits=\"2\"/></lines></class></classes></package></packages></coverage>";
-    const coverage = readCoberturaReport(xml, unit, (path) => path === join(unit, "b", "m.py"));
-
-    expect([...coverage.keys()]).toEqual(["b/m.py"]);
+      '<class filename="m.py"><lines><line number="4" hits="2"/></lines></class></classes></package></packages></coverage>';
+    await mkdir(join(unit, "b"));
+    await writeFile(join(unit, "b", "m.py"), "x = 1");
+    await expect(changedCoverage("cobertura", xml, { "b/m.py": new Set([4]) })).resolves.toMatchObject({
+      status: "passed", summary: expect.stringContaining("100.0% (1/1)"),
+    });
   });
 
-  it("feeds the common changed-line rule, which knows no language", () => {
-    const changed = new Map<string, ChangedLines>([["src/sum.ts", new Set([3, 5])], ["app/calc.py", "all"]]);
-    const ts = changedLineCoverage(readLcovReport(vitestLcov(unit), unit), changed, () => true);
-    const py = changedLineCoverage(readCoberturaReport(coveragePyCobertura(unit), unit), changed, () => true);
+  it("applies one changed-line rule across languages, including file URIs", async () => {
+    const lcov = vitestLcov(unit).replace("SF:src/sum.ts", "SF:" + pathToFileURL(join(unit, "src/sum.ts")).href);
+    const ts = await changedCoverage("lcov", lcov, { "src/sum.ts": new Set([3, 5]) });
+    const py = await changedCoverage("cobertura", coveragePyCobertura(unit), { "app/calc.py": "all" });
+    expect(ts.summary).toContain("50.0% (1/2)");
+    expect(ts.details).toContain("src/sum.ts: uncovered lines 3");
+    expect(py.summary).toContain("66.7% (2/3)");
+  });
 
-    expect(ts).toMatchObject({ covered: 1, total: 2 });
-    expect([...ts.uncovered]).toEqual([["src/sum.ts", [3]]]);
-    expect(py).toMatchObject({ covered: 2, total: 3 });
+  it.each([
+    ["jacoco", "<coverage/>"],
+    ["cobertura", "<coverage>"],
+    ["cobertura", '<!DOCTYPE coverage [<!ENTITY ext SYSTEM "file:///missing">]><coverage>&ext;</coverage>'],
+    ["lcov", "SF:src/sum.ts\nDA:2,1\n"],
+    ["lcov", "SF:src/sum.ts\nDA:1,-2\nend_of_record"],
+  ])("rejects invalid %s reports locally and in CI", async (format, report) => {
+    await expect(changedCoverage(format, report, { "src/sum.ts": "all" })).resolves.toMatchObject({ status: "failed" });
+    await expect(runFullCheck(unit, provider, "command-coverage", coverageRequest(format))).resolves.toMatchObject({ code: 1 });
   });
 });
 
 describe("JaCoCo XML", () => {
-  it("places each source file under its source root and counts a line as run when it covered an instruction", () => {
-    const lines = readJacocoReport(jacocoXml, "src/main/java");
+  it("rejects contradictory source file line counts locally and in CI", { tags: ["portable"] }, async () => {
+    for (const report of [
+      jacocoXml.replace(/<line [^>]*ci="0"[^>]*\/>/gu, ""),
+      jacocoXml.replaceAll('type="LINE" missed="4" covered="4"', 'type="LINE" missed="4" covered="5"'),
+    ]) {
+      const local = await changedCoverage("jacoco", report, { "src/main/java/com/example/shop/Price.java": "all" });
+      expect(local.status).toBe("failed");
+      expect(local.summary).toContain("JaCoCo LINE");
+      const ci = await runFullCheck(unit, provider, "command-coverage", coverageRequest("jacoco"));
+      expect(ci).toMatchObject({ code: 1, output: expect.stringContaining("JaCoCo LINE") });
+    }
+  });
 
-    expect([...lines.keys()]).toEqual(["src/main/java/com/example/shop/Price.java"]);
-    expect([...lines.get("src/main/java/com/example/shop/Price.java")!]).toEqual([
-      [3, 0], [5, 3], [6, 2], [8, 0], [9, 0], [11, 0], [15, 6], [16, 1],
-    ]);
-    expect(() => readJacocoReport("<coverage/>", ".")).toThrow(UnreadableReportError);
+  it("places each source file under its source root and counts a line as run when it covered an instruction", async () => {
+    const price = "src/main/java/com/example/shop/Price.java";
+    const full = await changedCoverage("jacoco", jacocoXml, { [price]: "all" });
+    expect(full.summary).toContain("50.0% (4/8)");
+    expect(full.details).toContain(price + ": uncovered lines 3, 8-9, 11");
+    const hits = await changedCoverage("jacoco", jacocoXml, { [price]: new Set([5, 6, 15, 16]) });
+    expect(hits.summary).toContain("100.0% (4/4)");
   });
 });
 
 describe("PIT XML", () => {
   // Shaped like the mutations.xml PIT 1.31 writes: single-quoted attributes, one element per mutant.
-  const mutant = (status: string, owner: string, file: string, line: number, mutator: string) =>
-    `<mutation detected='${["KILLED", "TIMED_OUT", "RUN_ERROR"].includes(status)}' status='${status}' numberOfTestsRun='0'><sourceFile>${file}</sourceFile><mutatedClass>${owner}</mutatedClass><mutatedMethod>m</mutatedMethod><lineNumber>${line}</lineNumber><mutator>org.pitest.mutationtest.engine.gregor.mutators.${mutator}</mutator><killingTest/><description>${mutator} here</description></mutation>`;
+  const mutant = (status: string, owner: string, file: string, line: number, mutator: string, detected = ["KILLED", "TIMED_OUT", "NON_VIABLE", "MEMORY_ERROR", "RUN_ERROR", "EQUIVALENT"].includes(status)) =>
+    `<mutation detected='${detected}' status='${status}' numberOfTestsRun='0'><sourceFile>${file}</sourceFile><mutatedClass>${owner}</mutatedClass><mutatedMethod>m</mutatedMethod><lineNumber>${line}</lineNumber><mutator>org.pitest.mutationtest.engine.gregor.mutators.${mutator}</mutator><killingTest/><description>${mutator} here</description></mutation>`;
+
+  it.each([
+    ["SURVIVED", false], ["NO_COVERAGE", false], ["STARTED", false], ["NOT_STARTED", false],
+    ["KILLED", true], ["TIMED_OUT", true], ["NON_VIABLE", true], ["MEMORY_ERROR", true],
+    ["RUN_ERROR", true], ["EQUIVALENT", true],
+  ] as const)("requires the detected flag to agree with %s", (status, detected) => {
+    const report = (flag: boolean) => `<mutations>${mutant(status, "demo.Order", "Order.java", 12, "MathMutator", flag)}</mutations>`;
+    expect(readPitReport(report(detected), ".")).toHaveLength(detected ? 0 : 1);
+    expect(() => readPitReport(report(!detected), ".")).toThrow(UnreadableReportError);
+  });
+
+  it("does not mistake nested or malformed PIT reports for an empty report", () => {
+    const entry = mutant("SURVIVED", "demo.Order", "Order.java", 12, "MathMutator");
+    expect(readPitReport('<mutations partial="true"/>', ".")).toEqual([]);
+    const hidden = `<mutation detected="true" status="KILLED"><extra>${entry}</extra></mutation>`;
+    for (const content of [hidden, `<mutations>${entry}</mutations>`, `<module>${entry}</module>`, "error", `<unknown/>${entry}`]) {
+      expect(() => readPitReport(`<mutations>${content}</mutations>`, ".")).toThrow(UnreadableReportError);
+    }
+  });
+
+  it("accepts an empty PIT report but rejects a mutant with no verdict or usable location", () => {
+    expect(readPitReport("<mutations/>", ".")).toEqual([]);
+    for (const xml of ["<mutations>", "<mutations><mutation/></mutations>", "<mutations><mutation>bad</mutation></mutations>"]) {
+      expect(() => readPitReport(xml, ".")).toThrow(UnreadableReportError);
+    }
+    const entry = mutant("SURVIVED", "demo.Order", "Order.java", 12, "MathMutator");
+    for (const field of ["detected='false'", "status='SURVIVED'", "Order.java", "demo.Order", "12"]) {
+      expect(() => readPitReport(`<mutations>${entry.replace(field, "")}</mutations>`, ".")).toThrow(UnreadableReportError);
+    }
+  });
 
   it("places surviving and uncovered mutants under the source root by their class's package", () => {
     const xml = [
