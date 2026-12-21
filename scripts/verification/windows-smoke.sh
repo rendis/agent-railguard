@@ -51,6 +51,10 @@ rm -rf "$HOME/.local/bin/railguard.exe" "$HOME/.cache/railguard/$version"
 [ -x "$HOME/.cache/railguard/$version/railguard.exe" ] || fail "the launcher did not cache railguard.exe"
 
 quiet .railguard/bin/railguard check || fail "the full check failed"
+# Windows stages executable scripts during init. The hook must reject a partial installation.
+if git commit -qm "chore: partial setup" > "$work/partial.log" 2>&1; then fail "the commit hook accepted unstaged configuration"; fi
+grep -q 'The project configuration differs from the index' "$work/partial.log" || { cat "$work/partial.log" >&2; fail "unexpected rejection of partial setup"; }
+git add -A
 quiet git commit -qm "chore: adopt railguard" || fail "the commit hook rejected a clean change"
 printf 'package core\n\n// Twice doubles.\nfunc Twice(a int) int {   return a * 2 }\n' > internal/core/twice.go
 git add internal/core/twice.go
