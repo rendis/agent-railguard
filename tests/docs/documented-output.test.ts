@@ -117,7 +117,7 @@ func main() {
   await run("git", ["add", "-A"]);
   await commit("init");
   output.setup = await railguard(["check"], 5);
-  const init = ["init", "--add", "pack:go-service-foundation", "--harness", "claude-code", "codex"];
+  const init = ["init", "--add", "pack:go-service-foundation", "--harness", "codex"];
   output.status = await railguard(["status"]);
   await railguard([...init, "--plan-only"]);
   output.init = await railguard([...init, "--yes"]);
@@ -156,7 +156,7 @@ describe("output quoted in the visual guide and the README", () => {
   it("starts with the same working discovery command in both guides", () => {
     expect(output.status).toContain("Recommended:");
     for (const document of [readme, guide]) {
-      expect(flat(document)).toContain("railguard status railguard init --recommended --harness codex --plan-only");
+      expect(flat(document)).toContain("railguard status railguard init --add pack:go-service-foundation --harness codex --plan-only");
     }
   });
 

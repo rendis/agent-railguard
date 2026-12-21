@@ -5,92 +5,256 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Railguard · Guide your agent. Verify the code.</title>
   <meta name="description" content="Give coding agents your project's skills and standards. Run your own checks locally, in Git hooks and in CI.">
-  <meta name="theme-color" content="#090a0a">
+  <meta name="theme-color" content="#fff4e2">
   <link rel="icon" href="assets/railguard.svg" type="image/svg+xml">
   <link rel="preload" href="assets/geist-pixel-square.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css">
-  <script src="guide.js" defer></script>
+  <link rel="stylesheet" href="style.css?express">
+  <script src="guide.js?express" defer></script>
 </head>
 <body id="top">
   <a class="skip" href="#main" data-es="Ir al contenido">Skip to content</a>
-  <header class="wrap">
-    <a class="brand" href="#top"><img src="assets/railguard.svg" width="36" height="28" alt="">Railguard</a>
-    <nav>
-      <a href="#workflow" data-es="Flujo de trabajo">Workflow</a>
-      <a href="#quickstart" data-es="Primeros pasos">Quickstart</a>
-      <a href="https://github.com/rendis/agent-railguard#documentation">Docs <span aria-hidden="true">↗</span></a>
-    </nav>
-    <div class="languages">
-      <a href="?lang=en" lang="en" hreflang="en" aria-label="English">EN</a>
-      <span aria-hidden="true">/</span>
-      <a href="?lang=es" lang="es" hreflang="es" aria-label="Español">ES</a>
+  <header>
+    <div class="wrap">
+      <a class="brand" href="#top"><img src="assets/railguard.svg" width="36" height="28" alt="">Railguard</a>
+      <button id="menu" aria-expanded="false" aria-controls="links" aria-label="Menu">☰</button>
+      <nav id="links">
+        <a href="#workflow" data-es="Recorrido">Tour</a>
+        <a href="#scope" data-es="Garantías">Guarantees</a>
+        <a href="#compatibility" data-es="Compatibilidad">Compatibility</a>
+        <a href="#quickstart" data-es="Instalación">Quickstart</a>
+        <a href="https://github.com/rendis/agent-railguard#documentation">Docs <span aria-hidden="true">↗</span></a>
+      </nav>
+      <div class="languages">
+        <a href="?lang=en" lang="en" hreflang="en" aria-label="English">EN</a>
+        <span aria-hidden="true">/</span>
+        <a href="?lang=es" lang="es" hreflang="es" aria-label="Español">ES</a>
+      </div>
+      <a class="github" aria-label="GitHub" href="https://github.com/rendis/agent-railguard">
+        <img src="assets/github-original.svg" width="19" height="19" alt=""><span>GitHub ↗</span>
+      </a>
     </div>
-    <a class="github" aria-label="GitHub" href="https://github.com/rendis/agent-railguard">
-      <img src="assets/github-original.svg" width="19" height="19" alt=""><span>GitHub ↗</span>
-    </a>
   </header>
 
-  <main id="main" class="wrap">
+  <main id="main">
     <div class="hero">
-      <div>
+      <div class="wrap">
         <h1><span data-es="Guía a tu agente.">Guide your agent.</span>
           <span class="pixel" data-es="Verifica el código.">Verify the code.</span></h1>
-        <p data-es="Railguard configura AGENTS.md y las skills de tu agente. Verifica los cambios con tus propias pruebas desde la terminal y los hooks de Git.">Railguard sets up AGENTS.md and skills for your coding agent. Run your own tests from the terminal and Git hooks.</p>
+        <p data-es="Define tus reglas una vez. Las skills guían a tu agente desde la primera prueba y Railguard verifica los cambios con las herramientas de tu proyecto.">Set your rules once. Skills guide your agent from the first test. Railguard checks the changes with your project’s own tools.</p>
         <div class="actions">
-          <a class="primary" href="#quickstart"><span data-es="Empezar">Get started</span><span aria-hidden="true">→</span></a>
-          <a href="#demo" id="watch"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path fill="currentColor" d="M2 0v14l11-7z"/></svg><span data-es="Ver demo">Watch demo</span></a>
+          <a class="primary" href="#workflow"><span data-es="Iniciar recorrido">Start tour</span><span aria-hidden="true">→</span></a>
+          <a href="#quickstart"><span data-es="Instalar">Install</span></a>
         </div>
-      </div>
-      <div class="matrix" aria-hidden="true">
-        <svg viewBox="0 0 37 21" fill="currentColor" shape-rendering="crispEdges">
-          <path fill="#656b68" d="M1 2h5v1H2v15h4v1H1zM36 2h-5v1h4v15h-4v1h5z"/>
-          <path d="M26 1h1v1H26zM25 2h3v1H25zM24 3h5v1H24zM23 4h7v1H23zM22 5h7v1H22zM21 6h7v1H21zM20 7h7v1H20zM9 8h1v1H9zM19 8h7v1H19zM8 9h3v1H8zM18 9h7v1H18zM7 10h5v1H7zM17 10h7v1H17zM6 11h7v1H6zM16 11h7v1H16zM7 12h7v1H7zM15 12h7v1H15zM8 13h13v1H8zM9 14h11v1H9zM10 15h9v1H10zM11 16h7v1H11zM12 17h5v1H12zM13 18h3v1H13zM14 19h1v1H14z"/>
-        </svg>
       </div>
     </div>
-
-    <ul class="stacks">
-      <li><img src="assets/go-original-wordmark.svg" width="56" height="56" alt="">Go</li>
-      <li><img src="assets/typescript-plain.svg" width="26" height="26" alt="">TypeScript</li>
-      <li><img src="assets/python-plain.svg" width="29" height="29" alt="">Python</li>
-      <li><img src="assets/java-plain.svg" width="32" height="32" alt="">Java</li>
-      <li><img src="assets/rust-original.svg" width="31" height="31" alt="">Rust</li>
-    </ul>
-
-    <section id="demo" aria-labelledby="demo-title">
-      <h2 id="demo-title" data-es="Un reembolso en tres pasos.">One refund, three steps.</h2>
-      <p data-es="Con una comisión del 10 %, el reembolso de un pedido de 50 debe ser 45. La prueba detecta que devuelve 50.">A 10% fee on a paid order of 50 should leave 45. The test gets 50 back.</p>
-      <div class="demo">
-        <div class="steps">
-          <button data-start="0" aria-current="step"><span>01</span><span data-es="Detectar el fallo">Catch the failure</span></button>
-          <button data-start="6"><span>02</span><span data-es="Corregir el cálculo">Fix the calculation</span></button>
-          <button data-start="12"><span>03</span><span data-es="Verificar el cambio">Verify the change</span></button>
-        </div>
-        <dialog aria-labelledby="demo-title" closedby="any"></dialog>
-        <div class="terminal">
-          <div class="bar"><span aria-hidden="true"></span>orders / terminal</div>
-          <video muted playsinline aria-labelledby="demo-title" aria-describedby="transcript" width="1600" height="368" src="assets/refund.mp4" preload="auto"></video>
-          <div class="controls">
-            <button id="play" aria-label="Play">
-              <svg width="17" height="17" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-                <path class="play" d="M3 1v14l12-7z"/><path class="pause" d="M2 1h4v14H2zM10 1h4v14h-4z"/>
-              </svg>
-            </button>
-            <span class="time"><span id="elapsed">0:00</span> / 0:18</span>
-            <input type="range" min="0" max="18" step="0.1" value="0" aria-label="Video position">
-            <button id="expand" aria-label="Expand video">
-              <svg width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <path class="enlarge" d="M1 7V1h6m4 0h6v6m0 4v6h-6m-4 0H1v-6"/>
-                <path class="close" d="M2 2l14 14M2 16 16 2"/>
-              </svg>
-            </button>
-          </div>
-        </div>
+    <section id="workflow" class="wrap" aria-labelledby="tour-title">
+      <div class="destinations" aria-hidden="true">
+        <span id="define"></span><span id="implement"></span><span id="detect"></span><span id="fix"></span><span id="deliver"></span>
       </div>
-      <details id="transcript">
-        <summary data-es="Leer la transcripción">Read the transcript</summary>
-        <p data-es="La prueba de regresión falla. Una vez descontada la comisión, la prueba y la verificación pasan. Esta es la salida resumida.">The regression test fails. After the fix, the test and the repository checks pass. Output is abbreviated.</p>
-        <pre lang="en"><code>$ railguard check
+      <div class="tour-heading">
+        <h2 id="tour-title" data-es="De la idea al push">From prompt to push</h2>
+        <button id="play"><span aria-hidden="true">▶</span> <span data-es="Reproducir">Play tour</span></button>
+      </div>
+      <div class="track" role="group" aria-label="Stations" style="--stop:0">
+        <div class="rails" aria-hidden="true">
+          <svg viewBox="0 0 62 20" shape-rendering="crispEdges">
+            <path fill="#122036" d="M0 3h2V1h25v2h2v2h2V3h2V1h22v2h2v2h2v4h2v7h-3v3h-6v-2H40v2h-6v-3h-7v3h-6v-2H9v2H3v-3H0z"/>
+            <path fill="#ff631d" d="M2 4h25v11H2zm31 0h21v2h2v4h3v5H33z"/>
+            <path fill="#fff3d7" d="M2 10h25v2H2zm31 0h26v2H33zM4 2h21v1H4zm31 0h18v1H35z"/>
+            <path fill="#162841" d="M5 5h5v4H5zm7 0h5v4h-5zm7 0h5v4h-5zm17 0h5v4h-5zm7 0h5v4h-5zm7 0h5v4h-5z"/>
+            <path fill="#ffe88a" d="M56 12h3v2h-3z"/>
+          </svg>
+        </div>
+        <button aria-controls="install-panel" aria-current="step">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#e17622" d="M1 5h9v2h12v13H1z"/>
+            <path fill="#fff4db" d="M5 3h13v12H5z"/>
+            <path fill="#719cc5" d="M7 5h9v2H7zm0 3h6v2H7z"/>
+            <path fill="#ffcb58" d="M2 11h21v3h-1v3h-1v3H1v-5h1z"/>
+            <path fill="#fff0a0" d="M2 11h21v2H2z"/>
+          </svg>
+          <span data-es="Instala">Install</span>
+        </button>
+        <button aria-controls="define-panel" data-stop="define">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#a7754b" d="M3 3h18v20H3z"/>
+            <path fill="#fffae8" d="M5 5h14v16H5z"/>
+            <path fill="#7eabc9" d="M8 2h2V1h4v1h2v4H8z"/>
+            <path fill="#30415a" d="M12 9h5v2h-5zm0 7h5v2h-5z"/>
+            <path fill="none" stroke="#128764" stroke-width="1.8" d="m6 10 2 2 3-4m-5 9 2 2 3-4"/>
+          </svg>
+          <span data-es="Define">Define</span>
+        </button>
+        <button aria-controls="implement-panel" data-stop="implement">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#c9d8e3" d="M2 3h20v15h-8v2h4v2H6v-2h4v-2H2z"/>
+            <path fill="#162841" d="M4 5h16v11H4z"/>
+            <path fill="none" stroke="#75ebbe" stroke-width="2" d="m6 8 3 3-3 3m5-1h6"/>
+          </svg>
+          <span data-es="Implementa">Implement</span>
+        </button>
+        <button aria-controls="detect-panel" data-stop="detect">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#ff7049" d="M2 5h4V4h3V2h6v2h3v1h4v8h-2v3h-2v2h-2v2h-2v2h-4v-2H8v-2H6v-2H4v-3H2z"/>
+            <path fill="#fff1d8" d="M11 6h2v7h-2zm0 9h2v2h-2z"/>
+          </svg>
+          <span data-es="Detecta">Detect</span>
+        </button>
+        <button aria-controls="fix-panel" data-stop="fix">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#c5e1f1" d="M14 2h5l-5 5 3 3 5-5v6h-2v2h-6l-9 9H2v-4l9-9V5z"/>
+            <path fill="#5586b1" d="m4 18 8-8 2 2-8 8H4z"/>
+          </svg>
+          <span data-es="Corrige">Fix</span>
+        </button>
+        <button aria-controls="deliver-panel" data-stop="deliver">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#b9d6df" d="M4 2h2v19h4v2H1v-2h3z"/>
+            <path fill="#47d9a7" d="M6 3h15v13H6z"/>
+            <path fill="none" stroke="#103b38" stroke-width="2" d="m9 9 3 3 6-6"/>
+          </svg>
+          <span data-es="Entrega">Deliver</span>
+        </button>
+      </div>
+
+      <div class="scenes" aria-live="polite">
+        <article id="install-panel">
+          <div>
+            <h3 data-es="Prepara el repositorio">Set up the repository</h3>
+            <p data-es="En este servicio de Go quieres que cada agente conozca la arquitectura y empiece por una prueba.">On this Go service, you want every agent to know the architecture and start with a test.</p>
+            <p data-es="Revisa el plan. El pack de Go añade el flujo a AGENTS.md, instala las skills y activa los controles de Git.">Review the plan. The Go pack adds the workflow to AGENTS.md, installs skills and enables Git checks.</p>
+          </div>
+          <div class="terminal"><div class="bar"><i></i>orders / terminal</div>
+            <pre><code><b>$</b> railguard status
+<em>Recommended:</em> skill:configure-go-quality, …
+
+<b>$</b> railguard init \
+    --add pack:go-service-foundation \
+    --harness codex --plan-only
+
+<b>$</b> railguard init --add pack:go-service-foundation \
+    --harness codex --yes
+<span class="success">SUCCEEDED</span></code></pre>
+          </div>
+        </article>
+
+        <article id="define-panel" inert>
+          <div>
+            <h3 data-es="Define la regla">Define the behavior</h3>
+            <p data-es="Pides un reembolso con una comisión del 10 %. ¿Y si el cliente aún no ha pagado?">You ask your agent to deduct a 10% fee when refunding a paid order. What if the customer hasn’t paid yet?</p>
+            <p data-es="Antes de escribir código, el agente usa la skill de criterios de aceptación para proponer dos casos. Tú decides qué debe pasar en cada uno.">Before coding, the agent uses the acceptance criteria skill to propose two cases. You decide what should happen in each.</p>
+          </div>
+          <div class="terminal"><div class="bar"><i></i>orders / scenarios</div>
+            <pre><code><em data-es="Escenario:">Scenario:</em> <span data-es="Reembolso con comisión">Refund with a fee</span>
+  <b data-es="Dado">Given</b> <span data-es="un pedido pagado de 50">a paid order of 50</span>
+  <b data-es="Cuando">When</b> <span data-es="se aplica una comisión del 10 %">a 10% fee applies</span>
+  <b data-es="Entonces">Then</b> <span class="success" data-es="el cliente recibe 45">the customer receives 45</span>
+
+<em data-es="Escenario:">Scenario:</em> <span data-es="Pedido sin pagar">Unpaid order</span>
+  <b data-es="Dado">Given</b> <span data-es="un pedido sin pagar">an unpaid order</span>
+  <b data-es="Cuando">When</b> <span data-es="el cliente solicita un reembolso">the customer requests a refund</span>
+  <b data-es="Entonces">Then</b> <span class="success" data-es="se rechaza la solicitud">the request is rejected</span></code></pre>
+          </div>
+        </article>
+
+        <article id="implement-panel" inert>
+          <div>
+            <h3 data-es="Primero, la prueba">Test the rule first</h3>
+            <p data-es="El agente escribe una prueba en Go. Falla porque el servicio devuelve 50 en vez de 45. El agente corrige el cálculo y repite la prueba.">The agent writes a Go test. It fails because the service returns 50 instead of 45. The agent fixes the calculation and reruns the test.</p>
+            <p data-es="El importe ya es correcto. ¿Qué más cambió?">The amount is right. What else changed in the repository?</p>
+            <button class="clip" aria-haspopup="dialog" aria-controls="demo"><span aria-hidden="true">▶</span> <span data-es="Ver la prueba · 18 s">Watch the test · 18s</span></button>
+          </div>
+          <div class="terminal"><div class="bar"><i></i>orders / refund.go</div>
+            <pre lang="en"><code><b>$</b> railguard check
+<span class="failure">FAIL go-quality/test  Tests failed for ./internal/core/orders
+refund_test.go:17: Refund = 50, want 45 (10% restocking fee)</span>
+
+<em>internal/core/orders/refund.go</em>
+<del>- return o.Total, nil</del>
+<ins>+ return o.Total - o.Total/10, nil</ins>
+
+<b>$</b> go test ./internal/core/orders
+<span class="success">ok   example.com/orders/internal/core/orders</span></code></pre>
+          </div>
+        </article>
+
+        <article id="detect-panel" inert>
+          <div>
+            <h3 data-es="Tests en verde. Commit bloqueado.">Tests pass. Commit blocked.</h3>
+            <p data-es="El agente también desactivó errcheck, que detecta errores ignorados. La prueba sigue pasando.">The agent also disabled errcheck, the lint rule that catches ignored errors. The refund tests still pass.</p>
+            <p data-es="Change Guard bloquea el commit porque cambió un archivo protegido.">At pre-commit, Change Guard detects a change to a protected file and stops the commit.</p>
+          </div>
+          <div class="terminal"><div class="bar"><i></i>orders / pre-commit</div>
+            <pre lang="en"><code><b>$</b> git add .golangci.yml internal/core/orders
+<b>$</b> git diff --cached .golangci.yml
+<del>-   disable: []</del>
+<ins>+   disable: [errcheck]</ins>
+
+<b>$</b> git commit -m "fix: deduct refund fee"
+
+<em>railguard check --changed --staged --git-hook pre-commit</em>
+<span class="failure">FAIL change-guard/integrity
+.golangci.yml: protected path changed (protected-config)</span></code></pre>
+          </div>
+        </article>
+
+        <article id="fix-panel" inert>
+          <div>
+            <h3 data-es="Conserva la regla y la corrección">Keep the rule and the fix</h3>
+            <p data-es="El agente revierte solo el cambio del linter. Conserva la nueva prueba y el cálculo del reembolso.">The agent reviews the diff and reverts only the lint configuration edit. The new test and refund calculation stay in place.</p>
+            <p data-es="Ahora la prueba pasa con las reglas originales del proyecto.">Now the test passes under the project’s original rules.</p>
+          </div>
+          <div class="terminal"><div class="bar"><i></i>orders / feat/refunds</div>
+            <pre lang="en"><code><b>$</b> git restore --source=HEAD --staged --worktree .golangci.yml
+
+<b>$</b> railguard check
+<span class="success">ok change-guard/integrity  0 blocking change(s), 0 warning(s)
+ok go-quality/test  Tests passed for ./internal/core/orders</span>
+
+<b>$</b> git commit -m "fix: deduct refund fee"</code></pre>
+          </div>
+        </article>
+
+        <article id="deliver-panel" inert>
+          <div>
+            <h3 data-es="Verifica antes del push">Verify before pushing</h3>
+            <p data-es="Pre-push revisa los commits salientes. La verificación local puede incluir pruebas del ecosistema.">The pre-push hook checks outgoing commits and runs full verification. Locally you can include ecosystem tests too.</p>
+            <p data-es="CI repite los controles del servicio sin instalar Railguard.">In CI, the repository script reruns the service checks without installing Railguard.</p>
+            <a class="clip" href="#quickstart" data-es="Probar en mi proyecto →">Try it in my project →</a>
+          </div>
+          <div class="terminal"><div class="bar"><i></i>orders / delivery</div>
+            <pre lang="en"><code><em># Local</em>
+<b>$</b> railguard verify
+<span class="success">Result: PASSED</span>
+
+<b>$</b> git push origin feat/refunds
+
+<em># Service CI</em>
+<b>$</b> sh .railguard/verify.sh verify
+<span class="success">All checks passed.</span></code></pre>
+          </div>
+        </article>
+      </div>
+      <div class="controls">
+        <button id="back" disabled>← <span data-es="Anterior">Previous</span></button>
+        <span id="position">01 / 06</span>
+        <button id="next"><span data-es="Siguiente">Next</span> →</button>
+      </div>
+    </section>
+
+    <dialog id="demo" aria-labelledby="demo-title">
+      <div class="tour-heading">
+        <h2 id="demo-title" data-es="La prueba de regresión">The regression test</h2>
+        <form method="dialog"><button aria-label="Close" autofocus>×</button></form>
+      </div>
+        <div class="terminal recording">
+          <div class="bar"><i></i> orders / refund_test.go · 0:18</div>
+          <video poster="assets/refund.webp" controls muted playsinline aria-labelledby="demo-title" aria-describedby="transcript" width="1600" height="368" src="assets/refund.mp4" preload="metadata"></video>
+        </div>
+        <details id="transcript">
+          <summary data-es="Leer la transcripción">Read the transcript</summary>
+          <p data-es="La prueba de regresión falla. Una vez descontada la comisión, la prueba y la verificación pasan. Esta es la salida resumida.">The regression test fails. After the fix, the test and the repository checks pass. Output is abbreviated.</p>
+          <pre lang="en"><code>$ railguard check
 <span class="failure">FAIL go-quality/test  Tests failed for ./internal/core/orders</span>
 refund_test.go:17: Refund = 50, want 45 (10% restocking fee)
 
@@ -102,59 +266,73 @@ $ railguard check
 <span class="success">ok go-quality/test  Tests passed for ./internal/core/orders</span>
 $ railguard verify
 Result: PASSED</code></pre>
-      </details>
+        </details>
+    </dialog>
+
+    <section id="scope" class="route">
+      <div class="wrap">
+        <h2 data-es="Qué demuestra un resultado en verde">What a pass means</h2>
+        <dl>
+          <div><dt>railguard check</dt><dd data-es="Pasaron los controles configurados para los cambios, como las pruebas del paquete afectado.">The configured checks for your changes passed, including any selected tests for affected packages.</dd></div>
+          <div><dt>railguard verify</dt><dd data-es="Pasaron los controles del proyecto, los umbrales elegidos y las pruebas de servicio o ecosistema que configuraste.">The project passed its configured checks, thresholds and any service or ecosystem tests you selected.</dd></div>
+          <div><dt data-es="Tu criterio">Your judgment</dt><dd data-es="Tú decides si los casos cubren lo que pediste. Railguard no supervisa al agente ni puede detectar un requisito que nadie probó.">You decide whether the tests cover what you asked for. Railguard doesn’t supervise agents or prove untested requirements.</dd></div>
+        </dl>
+      </div>
+    </section>
+    <section id="compatibility" class="wrap">
+      <h2 data-es="Tu stack, tu agente">Your stack, your agent</h2>
+      <p data-es="Elige skills y perfiles de verificación por servicio, incluso en un monorepo. Cada proyecto conserva sus herramientas de pruebas y CI.">Choose skills and verification profiles per service, even in a monorepo. Each project keeps its own test tools and CI.</p>
+      <ul class="stacks">
+        <li><img src="assets/go-original-wordmark.svg" width="56" height="56" alt="">Go</li>
+        <li><img src="assets/typescript-plain.svg" width="26" height="26" alt="">TypeScript</li>
+        <li><img src="assets/python-plain.svg" width="29" height="29" alt="">Python</li>
+        <li><img src="assets/java-plain.svg" width="32" height="32" alt="">Java</li>
+        <li><img src="assets/rust-original.svg" width="31" height="31" alt="">Rust</li>
+      </ul>
+      <p data-es="Instala skills para Codex, Claude Code, Gemini CLI, Cursor, VS Code u OpenCode.">Install skills for Codex, Claude Code, Gemini CLI, Cursor, VS Code or OpenCode.</p>
     </section>
 
-    <section id="workflow" aria-labelledby="workflow-title">
-      <h2 id="workflow-title" data-es="Del editor a CI">From editor to CI</h2>
-      <p data-es="Tú defines los casos de uso. Las skills guían al agente. Los perfiles eligen qué herramientas del proyecto ejecutar y activan los hooks de Git por defecto.">You define the use cases. Skills guide the agent. Profiles select which project tools to run and enable Git hooks by default.</p>
-      <dl>
-        <div>
-          <dt data-es="Al programar">While coding</dt>
-          <dd><code>railguard check</code><span data-es="Controles rápidos sobre los cambios.">Fast checks on your changes.</span></dd>
-        </div>
-        <div>
-          <dt data-es="Antes de entregar">Before delivery</dt>
-          <dd><code>railguard verify</code><span data-es="Repositorio completo y, solo en local, E2E opcionales del ecosistema.">Full repository checks and optional local ecosystem tests.</span></dd>
-        </div>
-        <div>
-          <dt data-es="Hooks de Git">Git hooks</dt>
-          <dd><code>pre-commit / pre-push</code><span data-es="Índice al hacer commit y HEAD limpio antes del push.">Staged changes on commit and a clean HEAD on push.</span></dd>
-        </div>
-        <div>
-          <dt data-es="CI del servicio">Service CI</dt>
-          <dd><code>.railguard/verify.sh verify</code><span data-es="El servicio se prueba sin instalar Railguard.">Run the service checks without installing Railguard.</span></dd>
-        </div>
-      </dl>
-    </section>
-
-    <section id="quickstart" aria-labelledby="setup-title">
-      <h2 id="setup-title" data-es="Añade Railguard a tu repositorio">Add Railguard to your repo</h2>
-      <p data-es="Instala el CLI con Bash en macOS o Linux, o con Git Bash en Windows.">Install the CLI with Bash on macOS or Linux, or Git Bash on Windows.</p>
-      <div class="command">
-        <pre><code>curl -fsSL https://raw.githubusercontent.com/rendis/agent-railguard/main/install.sh | bash</code></pre>
-        <button class="copy" aria-label="Copy install command"></button>
+    <section class="wrap split" id="quickstart" aria-labelledby="setup-title">
+      <div>
+        <h2 id="setup-title" data-es="Añade Railguard a tu repositorio">Add Railguard to your repo</h2>
+        <p data-es="Instala el CLI con Bash en macOS o Linux, o con Git Bash en Windows.">Install the CLI with Bash on macOS or Linux, or Git Bash on Windows.</p>
+        <p data-es="Para seguir el recorrido en un servicio Go, elige el pack de Go. Incluye skills, Change Guard y hooks de Git.">For the tour setup in a Go service, choose the Go pack. It includes skills, Change Guard and Git hooks.</p>
+        <p data-es="Las recomendaciones dependen del stack y de lo que ya instalaste. Revisa el plan cada vez. Puede incluir perfiles de verificación que activan hooks de Git.">Recommendations depend on your stack and installed components. Review the plan each time. It may include verification profiles that enable Git hooks.</p>
+        <p><span data-es="¿Otro stack? Ejecuta">Using another stack? Run</span> <code>railguard</code> <span data-es="para elegir los perfiles de verificación de cada proyecto.">to choose verification profiles for each project.</span></p>
       </div>
-      <div class="setup">
-        <label for="harness" data-es="Elige tu herramienta y revisa el plan desde la raíz del repositorio.">Choose your coding tool and preview the plan from the repository root.</label>
-        <select id="harness" aria-label="Coding tool">
-          <option value="codex">Codex</option>
-          <option value="claude-code">Claude Code</option>
-          <option value="gemini">Gemini CLI</option>
-          <option value="cursor">Cursor</option>
-          <option value="vscode">VS Code</option>
-          <option value="opencode">OpenCode</option>
-        </select>
+      <div>
+        <div class="command">
+          <pre><code>curl -fsSL https://raw.githubusercontent.com/rendis/agent-railguard/main/install.sh | bash</code></pre>
+          <button class="copy" aria-label="Copy install command"></button>
+        </div>
+        <div class="setup">
+          <label for="plan" data-es="Configuración">Setup</label>
+          <select id="plan">
+            <option value="--add pack:go-service-foundation" data-es="Pack de Go · recorrido">Go pack · tour</option>
+            <option value="--recommended" data-es="Recomendaciones">Recommendations</option>
+          </select>
+        </div>
+        <div class="setup">
+          <label for="harness" data-es="Herramienta">Coding tool</label>
+          <select id="harness" aria-label="Coding tool">
+            <option value="codex">Codex</option>
+            <option value="claude-code">Claude Code</option>
+            <option value="gemini">Gemini CLI</option>
+            <option value="cursor">Cursor</option>
+            <option value="vscode">VS Code</option>
+            <option value="opencode">OpenCode</option>
+          </select>
+        </div>
+        <div class="command">
+          <pre><code><span>railguard status</span>
+<span>railguard init</span> <bdi id="selection">--add pack:go-service-foundation</bdi> --harness <bdi id="target">codex</bdi> --plan-only</code></pre>
+          <button class="copy" aria-label="Copy setup commands"></button>
+        </div>
+        <p class="hint"><span data-es="Revisa el plan desde la raíz del repositorio. Para aplicarlo, sustituye">Review the plan from the repository root. To apply it, replace</span> <code>--plan-only</code> <span data-es="por">with</span> <code>--yes</code>.
+          <span data-es="Para detectar requisitos pendientes, ejecuta">Check for missing prerequisites with</span> <code>railguard doctor</code>.
+          <span data-es="Si check o verify indica">If check or verify reports</span> <code>verification.project.uninitialized</code>, <a href="https://github.com/rendis/agent-railguard/blob/main/docs/cli.md#initialize-and-manage" data-es="elige un perfil de verificación">select a verification profile</a>.</p>
+        <span class="sr-only" role="status"></span>
       </div>
-      <div class="command">
-        <pre><code><span>railguard status</span>
-<span>railguard init</span> --recommended --harness <bdi id="target">codex</bdi> --plan-only</code></pre>
-        <button class="copy" aria-label="Copy setup commands"></button>
-      </div>
-      <p class="hint"><span data-es="Tras revisar el plan, sustituye">After reviewing the plan, replace</span> <code>--plan-only</code> <span data-es="por">with</span> <code>--yes</code>.
-        <span data-es="Para detectar requisitos pendientes, ejecuta">Check for missing prerequisites with</span> <code>railguard doctor</code>.
-        <span data-es="Si check o verify indica">If check or verify reports</span> <code>verification.project.uninitialized</code>, <a href="https://github.com/rendis/agent-railguard/blob/main/docs/cli.md#initialize-and-manage" data-es="elige un perfil de verificación">select a verification profile</a>.</p>
-      <span class="sr-only" role="status"></span>
     </section>
   </main>
 

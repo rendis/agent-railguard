@@ -1,14 +1,41 @@
-# <img src="docs/guide/assets/railguard.svg" width="36" alt=""> Railguard
+# [![Railguard — Guide your agent. Verify the code.](docs/assets/railguard.webp)](https://rendis.github.io/agent-railguard/)
 
-**Guide your agent. Verify the code.**
+Railguard is a local CLI for projects you build with coding agents. Set your
+standards once in the repository. Each new session can start with the same
+instructions and skills, from defining behavior to writing a failing test.
 
-Railguard is a local CLI for teams that write code with agents. Keep your working
-agreement in `AGENTS.md`, give agents skills for the tasks they do, and run
-your project's own tests and quality checks from the terminal, Git and CI.
+Your agent decides how to implement the change. Railguard runs the checks you
+choose with your project's own tools. It never calls a model or intercepts agent actions.
 
-[Watch the 18-second demo](https://rendis.github.io/agent-railguard/#demo) ·
-[Guía en español](https://rendis.github.io/agent-railguard/?lang=es) ·
-[Documentation](#documentation) · [MIT](LICENSE)
+**[Get started](#get-started)** · [Explore the demo](https://rendis.github.io/agent-railguard/#workflow) · [Guía en español](https://rendis.github.io/agent-railguard/?lang=es) · [Documentation](#documentation) · [MIT](LICENSE)
+
+## From a request to a verified change
+
+> Deduct a 10% fee when refunding an order.
+
+What happens if the customer never paid? In this Go service, the agent uses
+the testing skills to make that decision explicit before touching the code.
+
+[![Follow the train from setup through test-first development, a blocked commit, the fix and delivery](docs/assets/workflow.svg)](https://rendis.github.io/agent-railguard/#workflow)
+
+| Station | What happens in the Go service |
+| --- | --- |
+| [01 Install](https://rendis.github.io/agent-railguard/#workflow) | The Go pack installs skills, Change Guard and Git hooks. |
+| [02 Define](https://rendis.github.io/agent-railguard/#define) | Refund **45** on a paid order of **50**. Reject an unpaid order. |
+| [03 Implement](https://rendis.github.io/agent-railguard/#implement) | The new test fails with **50**. The agent fixes the calculation and the test passes. |
+| [04 Detect](https://rendis.github.io/agent-railguard/#detect) | **Commit blocked.** The patch also disables `errcheck` in a protected file. |
+| [05 Fix](https://rendis.github.io/agent-railguard/#fix) | The agent restores the lint rule and reruns `railguard check`. Both checks pass. |
+| [06 Deliver](https://rendis.github.io/agent-railguard/#deliver) | `railguard verify` checks the repo. CI runs the service checks independently. |
+
+The Go test checks the refund. Change Guard checks the staged files. Here’s what
+the pre-commit hook catches even after the test passes.
+
+```text
+FAIL change-guard/integrity
+.golangci.yml: protected path changed (protected-config)
+```
+
+[Explore the interactive tour](https://rendis.github.io/agent-railguard/#workflow) · [Watch the regression test and fix in 18 seconds](https://rendis.github.io/agent-railguard/#demo)
 
 ## Get started
 
@@ -19,44 +46,43 @@ See [installation and updates](docs/installation.md) for release verification an
 curl -fsSL https://raw.githubusercontent.com/rendis/agent-railguard/main/install.sh | bash
 ```
 
-From the Git root, run `railguard` for the [interactive wizard](docs/tui.md).
-Or inspect the detected languages and preview the recommended setup for your agent.
+**For the Go service in the tour**, preview the skills, verification profiles
+and Git hooks from the repository root.
 
 ```bash
 railguard status
-railguard init --recommended --harness codex --plan-only
+railguard init --add pack:go-service-foundation --harness codex --plan-only
 ```
 
 Choose one or more of `codex`, `claude-code`, `gemini`, `cursor`, `vscode` and
-`opencode`. Review the files, checks and Git hooks. Replace `--plan-only` with
-`--yes` to apply. Run `railguard doctor` to find missing inputs. If `check` or
-`verify` reports `verification.project.uninitialized`, [initialize the repository with a profile](docs/cli.md#initialize-and-manage).
+`opencode`. Review the plan, then replace `--plan-only` with `--yes` to apply.
+For linked worktrees, review [hook isolation](docs/troubleshooting.md#git-worktrees) first.
 
-Installing only skills gives the agent guidance without enabling Git hooks. Verification
-profiles select the checks and enable Git hooks by default. For linked worktrees,
-review [hook isolation](docs/troubleshooting.md#git-worktrees) before applying. Packs combine these
-choices for Go, TypeScript, Python, Java and Rust. In a monorepo you can
-[set inputs per project](docs/guardrails.md#configure-a-project), even when two
-services use the same language.
+Run `railguard doctor` to find missing prerequisites, then `railguard check` to
+test your changes. The Go pack protects `.golangci.yml` and checks architecture,
+quality and secrets. [Add coverage and service E2E separately](#go-service-example).
 
-## From a requirement to a passing test
+**For other stacks**, run `railguard` to [choose skills and verification profiles](docs/tui.md)
+for TypeScript, Python, Java or Rust. In a monorepo, [configure each project](docs/guardrails.md#configure-a-project).
 
-A customer paid 50. After a 10% fee the refund should be 45. Ask your agent to
-write that example first, reproduce the incorrect refund of 50, fix the calculation
-and rerun the same test. The [demo](https://rendis.github.io/agent-railguard/#demo)
-shows the failure and the change in Go.
+**For project recommendations**, preview `railguard init --recommended --harness codex --plan-only`.
+Recommendations depend on the detected stack and installed components. Review the
+plan each time. It may include verification profiles that enable Git hooks.
+For guidance alone, select skills explicitly with `--add skill:NAME`.
+If verification reports `verification.project.uninitialized`
+or no selected profile, [select a verification profile](docs/cli.md#initialize-and-manage).
+
+## From editor to CI
 
 | When | What runs |
 | --- | --- |
-| While editing | `railguard check` runs fast checks on the changes. |
-| Before delivery | `railguard verify` runs whole-repository checks, applicable change checks and any configured local ecosystem tests. |
-| With Git hooks enabled | Pre-commit checks the staged changes. Pre-push verifies a clean HEAD against the destination. |
-| In service CI | When generated, `.railguard/verify.sh verify` runs native service checks without downloading Railguard. |
+| While editing | `railguard check` runs fast checks on changes. |
+| Before delivery | `railguard verify` adds whole-repository checks and any configured local ecosystem tests. |
+| With hooks enabled | Pre-commit checks staged changes. Pre-push verifies a clean HEAD against the destination. |
+| In service CI | The generated `.railguard/verify.sh verify` runs native service checks without downloading Railguard. |
 
-Railguard never calls a model or intercepts agent actions. A ready setup means
-the inputs are in place. Run the checks to find out whether the code passes.
-Your team still decides whether the examples describe the right behavior and
-whether the tests would catch a regression.
+A ready setup means the inputs are in place. Run the checks to see what passes.
+Your team still decides whether the tests cover the right behavior.
 
 ## Go service example
 
