@@ -53,6 +53,7 @@ export interface CheckRequest {
   readonly repositoryRoot: string;
   /** Repository-relative root of the project unit being checked (`.` for the repository root). */
   readonly unitRoot: string;
+  readonly nestedUnits?: readonly string[];
   readonly params: CheckParams;
   readonly inputs: Readonly<Record<string, readonly string[]>>;
   readonly changes: ChangeSet;
@@ -99,6 +100,8 @@ export interface CheckOutcome {
 }
 
 export interface FullCheckRequest {
+  readonly unitRoot?: string;
+  readonly nestedUnits?: readonly string[];
   readonly params: CheckParams;
   readonly inputs: Readonly<Record<string, readonly string[]>>;
 }
@@ -109,7 +112,7 @@ export interface FullCheckRequest {
  * reason the check does not judge a whole unit.
  */
 export type FullCheck =
-  | { readonly kind: "script"; readonly body: string }
+  | { readonly kind: "script"; readonly body: string; readonly helpers?: readonly string[] }
   | { readonly kind: "skipped"; readonly reason: string };
 
 /**
@@ -128,6 +131,18 @@ export interface ProcessResult {
   readonly stdout: string;
   readonly stderr: string;
   readonly timedOut: boolean;
+}
+
+/** Only diagnostic output may be shortened. */
+export function processDetails(result: ProcessResult): string[] {
+  const text = `${result.stdout}\n${result.stderr}`.trim();
+  const all = text.length === 0 ? [] : text.split("\n");
+  const tail = all.slice(-60);
+  return [
+    ...(result.timedOut ? ["The command timed out."] : []),
+    ...(all.length > tail.length ? [`… ${all.length - tail.length} earlier line(s) omitted`] : []),
+    ...tail,
+  ];
 }
 
 export class TruncatedOutputError extends Error {}

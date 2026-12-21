@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { coverProfileLines, isGeneratedGoSource, parseCoverProfile } from "../../src/adapters/stack/go/go-coverage.js";
 import { changedLineCoverage, lineRanges } from "../../src/domain/verification/coverage.js";
-import { matchesPackagePattern } from "../../src/adapters/stack/go/go-check-provider.js";
+import { GoCheckProvider } from "../../src/adapters/stack/go/go-check-provider.js";
+import { NodeProcessRunner } from "../../src/adapters/platform/process/node-process-runner.js";
+import { createTempRepository } from "../helpers/temp-repository.js";
 import type { ChangedLines } from "../../src/domain/verification/checks.js";
 
 const profile = [
@@ -54,12 +56,26 @@ describe("Go coverage", () => {
     expect(lineRanges([])).toBe("");
   });
 
-  it("matches Go package patterns against unit-relative directories", () => {
-    expect(matchesPackagePattern("internal/core/order", "./internal/core/...")).toBe(true);
-    expect(matchesPackagePattern("internal/core", "./internal/core/...")).toBe(true);
-    expect(matchesPackagePattern("internal/corex", "./internal/core/...")).toBe(false);
-    expect(matchesPackagePattern("cmd/api", "./cmd/api")).toBe(true);
-    expect(matchesPackagePattern("cmd/api/v2", "./cmd/api")).toBe(false);
-    expect(matchesPackagePattern(".", "./...")).toBe(true);
+  it("lets Go match recursive and exact coverage scopes including the module root", { tags: ["portable"], timeout: 120_000 }, async () => {
+    const dirs = [".", "internal/core", "internal/core/order", "internal/corex", "cmd/api", "cmd/api/v2"];
+    const files = dirs.map(dir => dir === "." ? "item.go" : dir + "/item.go");
+    const repo = await createTempRepository({
+      "go.mod": "module example.com/svc\n\ngo 1.24\n",
+      ...Object.fromEntries(files.map(file => [file, "package item\nfunc Item() int { return 1 }\n"])),
+    });
+    try {
+      const provider = new GoCheckProvider(new NodeProcessRunner());
+      const result = await provider.run("go-coverage", {
+        repositoryRoot: repo.root, unitRoot: ".", params: {},
+        inputs: {
+          core_packages: ["./internal/core/...", "./cmd/api"], core_cover_packages: ["./..."], overall_cover_packages: ["./..."],
+          core_min: ["0"], other_min: ["0"],
+        },
+        changes: { base: null, baseRef: null, staged: false, deleted: [], files: new Map(files.map(file => [file, "all"])) },
+      });
+      expect(result).toMatchObject({ status: "passed", summary: "Changed-line coverage: core 0.0% (0/3), other 0.0% (0/3)" });
+    } finally {
+      await repo.cleanup();
+    }
   });
 });

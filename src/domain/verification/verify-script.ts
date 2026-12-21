@@ -114,6 +114,7 @@ export function renderVerifyScript(steps: readonly FullStep[]): string | null {
     'cd "$(dirname "$0")/.." || exit 4',
     "",
     `unavailable() { echo "$*" >&2; exit ${scriptExit.unavailable}; }`,
+    ...new Set(scripted.flatMap((step) => step.full.helpers ?? [])),
     "",
     "step() {",
     '  case "$1" in',

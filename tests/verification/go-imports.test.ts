@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { NodeChangeSetReader } from "../../src/adapters/platform/git/node-change-set-reader.js";
 import { NodeProcessRunner } from "../../src/adapters/platform/process/node-process-runner.js";
-import { GoCheckProvider, goImports } from "../../src/adapters/stack/go/go-check-provider.js";
+import { GoCheckProvider } from "../../src/adapters/stack/go/go-check-provider.js";
 import type { ChangeSet, CheckRequest } from "../../src/domain/verification/checks.js";
 import { runFullCheck } from "../helpers/full-check.js";
 import { createTempRepository } from "../helpers/temp-repository.js";
@@ -19,32 +19,6 @@ const hasGo = (() => {
     return false;
   }
 })();
-
-describe("goImports", () => {
-  it("reads grouped, single, aliased and dot imports but ignores comments", () => {
-    const source = [
-      "package core",
-      "",
-      "// import \"example.com/commented/out\"",
-      "import \"fmt\"",
-      "import alias \"example.com/single\"",
-      "import (",
-      "\t\"context\"",
-      "\t. \"example.com/dot\"",
-      "\t_ \"example.com/blank\" // side effect",
-      "\t/* \"example.com/block/comment\" */",
-      ")",
-    ].join("\n");
-
-    expect(goImports(source).sort()).toEqual([
-      "context",
-      "example.com/blank",
-      "example.com/dot",
-      "example.com/single",
-      "fmt",
-    ]);
-  });
-});
 
 /** A legacy core that already imports an adapter, and a branch that adds a new forbidden import. */
 describe.skipIf(!hasGo)("go-imports against a real module", () => {
@@ -79,6 +53,91 @@ describe.skipIf(!hasGo)("go-imports against a real module", () => {
 
   afterAll(async () => {
     await cleanup();
+  });
+
+  it("checks grouped, single, aliased and dot imports only in the changed file, including tagged sources", async () => {
+    const file = "internal/core/tagged/example.go";
+    const unit = await createTempRepository({
+      "go.mod": "module example.org/shop\n\ngo 1.24\n",
+      [file]: `//go:build special
+
+package tagged
+// import "example.org/comment"
+import "fmt"
+import alias "example.org/single"
+import (
+    "context"
+    _ "syscall/js" // A standard package outside most host builds.
+    . "example.org/dot"
+    _ "example.org/blank" // side effect
+    /* "example.org/block/comment" */
+    _ \`example.org/raw\`
+)
+`,
+      "internal/core/tagged/legacy.go": '//go:build special\n\npackage tagged\nimport _ "example.org/legacy"\n',
+    });
+    try {
+      const result = await provider.run("go-imports", request({
+        repositoryRoot: unit.root, inputs: { ...hexagonal, core_denied_stdlib: ["fmt", "context"] },
+        changes: { base: null, baseRef: null, files: new Map([[file, "all"]]), staged: false, deleted: [] },
+      }));
+      expect(result.status).toBe("failed");
+      expect(result.details).toEqual(["fmt", "example.org/single", "context", "example.org/dot", "example.org/blank", "example.org/raw"]
+        .map(name => file + ": core imports " + name));
+    } finally {
+      await unit.cleanup();
+    }
+  });
+
+  it("matches both ends of a forbidden import even when Go excludes both packages by default", async () => {
+    const file = "internal/store/core/order.go";
+    const unit = await createTempRepository({
+      "go.mod": "module example.org/shop\n\ngo 1.24\n",
+      [file]: '//go:build special\n\npackage core\nimport _ "example.org/shop/internal/db"\n',
+      "internal/db/db.go": "//go:build special\n\npackage db\n",
+    });
+    const rule = "./internal/.../core/... -> ./internal/db/...";
+    try {
+      const result = await provider.run("go-imports", request({
+        repositoryRoot: unit.root, inputs: { core_packages: ["disabled"], forbidden_imports: [rule] },
+        changes: { base: null, baseRef: null, files: new Map([[file, "all"]]), staged: false, deleted: [] },
+      }));
+      expect(result).toMatchObject({ status: "failed", details: [expect.stringContaining(rule)] });
+    } finally {
+      await unit.cleanup();
+    }
+  });
+
+  it.each([
+    { module: "example.org/shop", dependency: "other" },
+    { module: "internal", dependency: "net/http" },
+  ])("rejects $dependency from ./internal/core in module $module locally and in CI", { tags: ["portable"], timeout: 120_000 }, async ({ module, dependency }) => {
+    const file = "internal/core/order.go";
+    const unit = await createTempRepository({
+      "go.mod": `module ${module}\n\ngo 1.24\n\nrequire other v0.0.0\nreplace other => ./third\n`,
+      "third/go.mod": "module other\n\ngo 1.24\n",
+      "third/other.go": "package other\n",
+      [file]: `package core\nimport _ "strings"\nimport _ "${dependency}"\n`,
+    });
+    try {
+      const result = await provider.run("go-imports", request({
+        repositoryRoot: unit.root, inputs: hexagonal,
+        changes: { base: null, baseRef: null, files: new Map([[file, "all"]]), staged: false, deleted: [] },
+      }));
+      expect.soft(result).toMatchObject({ status: "failed", details: [`${file}: core imports ${dependency}`] });
+      expect(await runFullCheck(unit.root, provider, "go-imports", { inputs: hexagonal })).toMatchObject({
+        code: 1, output: expect.stringContaining(`internal/core: core imports ${dependency}`),
+      });
+    } finally {
+      await unit.cleanup();
+    }
+  });
+
+  it("keeps local rules when Go cleans redundant path segments", { tags: ["portable"], timeout: 120_000 }, async () => {
+    const inputs = { core_packages: ["disabled"], forbidden_imports: ["./internal/core/order/. -> ./internal//adapters/..."] };
+    const changes = await new NodeChangeSetReader(process).read(root);
+    expect((await provider.run("go-imports", request({ changes, inputs }))).status).toBe("failed");
+    expect(await runFullCheck(root, provider, "go-imports", { inputs })).toMatchObject({ code: 1, output: expect.stringContaining("forbidden by") });
   });
 
   it("judges only the changed core file in delta mode", async () => {

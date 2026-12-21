@@ -1,5 +1,3 @@
-import type { LineCoverage } from "../../../domain/verification/coverage.js";
-
 export interface CoverBlock {
   /** Unit-relative POSIX path of the source file. */
   readonly file: string;
@@ -37,14 +35,14 @@ export function parseCoverProfile(profile: string, modulePath: string): readonly
 
 /**
  * The executable lines of the blocks and how many times they ran: a line spanned by several blocks
- * counts as run when any of them ran. Blocks without statements hold no executable line.
+ * counts as run when any of them ran. Keep zero-statement files as evidence of instrumentation.
+ * Additional suites merge into the same map without rescanning the previous profiles.
  */
-export function coverProfileLines(blocks: readonly CoverBlock[]): LineCoverage {
-  const files = new Map<string, Map<number, number>>();
+export function coverProfileLines(blocks: readonly CoverBlock[], files = new Map<string, Map<number, number>>()) {
   for (const block of blocks) {
-    if (block.statements === 0) continue;
     const lines = files.get(block.file) ?? new Map<number, number>();
     files.set(block.file, lines);
+    if (block.statements === 0) continue;
     for (let line = block.startLine; line <= block.endLine; line += 1) {
       lines.set(line, Math.max(lines.get(line) ?? 0, block.count));
     }

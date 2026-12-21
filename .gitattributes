@@ -1,0 +1,3 @@
+# These files are also embedded as literal text in generated POSIX scripts.
+*.sh text eol=lf
+*.go text eol=lf

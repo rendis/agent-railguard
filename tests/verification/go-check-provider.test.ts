@@ -1,5 +1,5 @@
 import { execFile, execFileSync } from "node:child_process";
-import { appendFile, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -67,6 +67,18 @@ describe.skipIf(!hasGo)("GoCheckProvider against a real module", () => {
     expect(test).toMatchObject({ status: "passed", summary: expect.stringContaining("./internal/core/order") });
   }, 120_000);
 
+  it("finds changed Go packages through a directory link or Windows junction", { tags: ["portable"], timeout: 120_000 }, async () => {
+    const links = await createTempRepository({});
+    const alias = join(links.root, "linked project");
+    try {
+      await symlink(root, alias, "junction");
+      const test = await provider.run("go-test", request({ repositoryRoot: alias }));
+      expect(test).toMatchObject({ status: "passed", summary: expect.stringContaining("./internal/core/order") });
+    } finally {
+      await links.cleanup();
+    }
+  });
+
   it("measures changed lines with the tests of the packages that use them, and runs no other", async () => {
     await mkdir(join(root, "internal/api"), { recursive: true });
     await writeFile(join(root, "internal/api/api.go"), "package api\n\nimport \"example.com/svc/internal/core/order\"\n\n// Price discounts a total.\nfunc Price(total, percent int) int {\n\treturn order.Discount(total, percent)\n}\n");
@@ -98,17 +110,344 @@ describe.skipIf(!hasGo)("GoCheckProvider against a real module", () => {
     expect(test).toMatchObject({ code: 1, output: expect.stringContaining("pre-existing failure") });
   }, 120_000);
 
-  it("measures core and overall coverage and keeps the profile when asked", async () => {
+  it("reports an unsupported branch floor in both Go modes", async () => {
+    const inputs = { branch_min: ["80"] };
+    await expect(provider.run("go-coverage", request({ inputs }))).resolves.toMatchObject({ status: "unavailable" });
+    await expect(runFullCheck(root, provider, "go-coverage", { inputs })).resolves.toMatchObject({
+      code: 4, output: expect.stringContaining("branch_min"),
+    });
+  });
+
+  it("measures core and other coverage and keeps the profile when asked", async () => {
     const profile = join(root, "..", "coverage.out");
     const coverage = await runFullCheck(root, provider, "go-coverage", {
-      params: { core_min: 100, overall_min: 50 },
-      inputs: { core_packages: ["./internal/core/..."], test_packages: ["./internal/core/..."] },
+      inputs: { core_min: ["100"], other_min: ["50"], core_packages: ["./internal/core/..."], test_packages: ["./internal/core/..."] },
     }, { COVERAGE_PROFILE: profile });
 
     expect(coverage).toMatchObject({ code: 1, output: expect.stringContaining("Coverage: core 57.1% (4/7)") });
     expect(coverage).toMatchObject({ output: expect.stringContaining("core statements are below the required 100%") });
     expect(execFileSync("head", ["-1", profile], { encoding: "utf8" })).toBe("mode: set\n");
     await rm(profile);
+  }, 120_000);
+
+  it("requires full coverage evidence for implementations outside the test graph", async () => {
+    const inputs = { core_min: ["0"], other_min: ["0"], test_packages: ["./internal/core/..."] };
+    await expect(runFullCheck(root, provider, "go-coverage", { inputs })).resolves.toMatchObject({
+      code: 1, output: expect.stringContaining("internal/legacy/legacy.go: not in the coverage profile"),
+    });
+    await writeFile(join(root, "internal/core/order/types.go"), "package order\ntype Amount int\n");
+    try {
+      await expect(runFullCheck(root, provider, "go-coverage", {
+        inputs: { ...inputs, overall_cover_packages: ["./internal/core/..."] },
+      })).resolves.toMatchObject({ code: 0 });
+    } finally {
+      await rm(join(root, "internal/core/order/types.go"));
+    }
+  }, 120_000);
+
+  it.each(["relative", "module-qualified"])("requires changed Go implementations in the profile with %s patterns", { tags: ["portable"], timeout: 120_000 }, async scope => {
+    const file = "internal/core/bar/bar.go";
+    const unit = await createTempRepository({
+      "go.mod": "module example.org/svc\n\ngo 1.24\n",
+      "internal/core/foo/foo.go": "package foo\nfunc Value() int { return 1 }\n",
+      "internal/core/foo/foo_test.go": 'package foo\nimport "testing"\nfunc TestValue(t *testing.T) { if Value() != 1 { t.Fatal("value") } }\n',
+      [file]: "package bar\nfunc Value() int { return 2 }\n",
+      "internal/core/types/types.go": "package types\n// A comment mentioning GoCover.Count[0] adds no statements.\ntype OrderID int\n",
+      "internal/core/foo/inactive.go": "//go:build ignore\n\npackage foo\nfunc Inactive() int { return 0 }\n",
+    });
+    const inputs = scope === "relative"
+      ? { core_packages: ["./internal/core/..."], test_packages: ["./internal/core/foo"] }
+      : {
+          core_packages: ["example.org/svc/internal/core/..."],
+          core_cover_packages: ["example.org/svc/internal/core/bar"],
+          overall_cover_packages: ["example.org/svc/internal/..."],
+          test_packages: ["./internal/core/foo"],
+        };
+    const files = new Map<string, "all">([
+      [file, "all"], ["internal/core/types/types.go", "all"], ["internal/core/foo/inactive.go", "all"],
+    ]);
+    const run = (build_tags: string[] = []) => provider.run("go-coverage", request({
+      repositoryRoot: unit.root, inputs: { ...inputs, build_tags }, changes: { ...changes, files },
+    }));
+    try {
+      const missing = await run();
+      expect(missing.status).toBe("failed");
+      expect(missing.details.join("\n")).toContain(file + ": not in the coverage profile");
+      await expect(runFullCheck(unit.root, provider, "go-coverage", { inputs })).resolves.toMatchObject({
+        code: 1, output: expect.stringContaining(file + ": not in the coverage profile"),
+      });
+
+      const test = 'package foo\nimport ("testing"; "example.org/svc/internal/core/bar")\nfunc TestBar(t *testing.T) { if bar.Value() != 2 { t.Fatal("bar") } }\n';
+      const path = join(unit.root, "internal/core/foo/bar_test.go");
+      await writeFile(path, "//go:build store\n\n" + test);
+      await expect(run(["store"])).resolves.toMatchObject({ status: "passed", summary: expect.stringContaining("with -tags=store") });
+
+      await writeFile(path, test);
+      await writeFile(join(unit.root, "internal/core/foo/extra_test.go"),
+        '//go:build store\n\npackage foo\nimport "testing"\nfunc TestExtra(t *testing.T) { t.Fatal("unnecessary suite") }\n');
+      const complete = await run(["store"]);
+      expect(complete).toMatchObject({ status: "passed", summary: "Changed-line coverage: core 100.0% (1/1), other n/a" });
+      await expect(runFullCheck(unit.root, provider, "go-coverage", { inputs })).resolves.toMatchObject({
+        code: 0, output: expect.stringContaining("core 100.0% (2/2)"),
+      });
+    } finally {
+      await unit.cleanup();
+    }
+  });
+
+  it("distinguishes import declarations from import text in raw strings", { tags: ["portable"], timeout: 120_000 }, async () => {
+    const file = "internal/core/example.go";
+    const unit = await createTempRepository({
+      "go.mod": "module example.org/shop\n\ngo 1.24\n",
+      [file]: 'package core\nconst Example = `import "net/http"`\n',
+    });
+    const inputs = { core_packages: ["./internal/core/..."], core_denied_stdlib: ["net/http"] };
+    const run = () => provider.run("go-imports", request({
+      repositoryRoot: unit.root, inputs, changes: { ...changes, files: new Map([[file, "all"]]) },
+    }));
+    try {
+      await expect.soft(run()).resolves.toMatchObject({ status: "passed" });
+      await expect(runFullCheck(unit.root, provider, "go-imports", { inputs })).resolves.toMatchObject({ code: 0 });
+      await writeFile(join(unit.root, file), 'package core\nimport "net/http"\nconst Method = http.MethodGet\n');
+      await expect(run()).resolves.toMatchObject({ status: "failed", details: [file + ": core imports net/http"] });
+      await expect(runFullCheck(unit.root, provider, "go-imports", { inputs })).resolves.toMatchObject({
+        code: 1, output: expect.stringContaining("core imports net/http"),
+      });
+    } finally {
+      await unit.cleanup();
+    }
+  });
+
+  it("requires missing coverage for packages matched by an interior Go wildcard", { tags: ["portable"], timeout: 120_000 }, async () => {
+    const file = "internal/store/core/item/item.go";
+    const pattern = "example.org/shop/internal/.../core/...";
+    const unit = await createTempRepository({
+      "go.mod": "module example.org/shop\n\ngo 1.24\n",
+      [file]: "package item\nfunc Price() int { return 10 }\n",
+      "api/api_test.go": 'package api\nimport "testing"\nfunc TestAPI(t *testing.T) {}\n',
+    });
+    const inputs = {
+      core_packages: [pattern], core_cover_packages: [pattern], overall_cover_packages: [pattern],
+      test_packages: ["./api"], core_min: ["0"], other_min: ["0"],
+    };
+    try {
+      const listed = await execute("go", ["list", pattern], { cwd: unit.root });
+      expect(listed.stdout.trim()).toBe("example.org/shop/internal/store/core/item");
+      const result = await provider.run("go-coverage", request({
+        repositoryRoot: unit.root, inputs, changes: { ...changes, files: new Map([[file, "all"]]) },
+      }));
+      expect.soft(result.status).toBe("failed");
+      expect.soft(result.details.join("\n")).toContain(file + ": not in the coverage profile");
+      await expect(runFullCheck(unit.root, provider, "go-coverage", { inputs })).resolves.toMatchObject({
+        code: 1, output: expect.stringContaining(file + ": not in the coverage profile"),
+      });
+      await writeFile(join(unit.root, "api/api_test.go"),
+        'package api\nimport ("testing"; "example.org/shop/internal/store/core/item")\nfunc TestAPI(t *testing.T) { if item.Price() != 10 { t.Fail() } }\n');
+      const strict = { ...inputs, core_min: ["100"] };
+      await expect(runFullCheck(unit.root, provider, "go-coverage", { inputs: strict })).resolves.toMatchObject({
+        code: 0, output: expect.stringContaining("core 100.0% (1/1)"),
+      });
+      await expect(provider.run("go-coverage", request({
+        repositoryRoot: unit.root, inputs: strict, changes: { ...changes, files: new Map([[file, "all"]]) },
+      }))).resolves.toMatchObject({ status: "passed", summary: expect.stringContaining("core 100.0% (1/1)") });
+    } finally {
+      await unit.cleanup();
+    }
+  });
+
+  it("retries a shared consumer after an earlier tagged suite failed", { tags: ["portable"], timeout: 120_000 }, async () => {
+    const file = "internal/core/price.go";
+    const unit = await createTempRepository({
+      "go.mod": "module example.org/shop\n\ngo 1.24\n",
+      [file]: "package core\nfunc Price() int { return 10 }\n",
+      "api/price_test.go": '//go:build first || second\n\npackage api\nimport ("testing"; "example.org/shop/internal/core")\nfunc TestPrice(t *testing.T) { if core.Price() != 10 { t.Fail() } }\n',
+      "store/store_test.go": '//go:build first\n\npackage store\nimport ("testing"; "example.org/shop/internal/core")\nfunc TestStore(t *testing.T) { t.Fatal(core.Price()) }\n',
+    });
+    try {
+      const result = await provider.run("go-coverage", request({
+        repositoryRoot: unit.root, inputs: { build_tags: ["first", "second"] },
+        changes: { ...changes, files: new Map([[file, "all"]]) },
+      }));
+      expect(result.details.join("\n")).toContain("Tests with -tags=first failed");
+      expect(result).toMatchObject({ status: "passed", summary: expect.stringContaining("-tags=second") });
+    } finally {
+      await unit.cleanup();
+    }
+  });
+
+  it.skipIf(!hasGo || execFileSync("go", ["env", "CGO_ENABLED"], { encoding: "utf8" }).trim() !== "1")(
+    "recognizes tagged cgo flags that change behavior without changing source files", async () => {
+      const file = "internal/core/price.go";
+      const unit = await createTempRepository({
+        "go.mod": "module example.org/shop\n\ngo 1.24\n",
+        [file]: `package core
+/*
+#cgo sale CFLAGS: -DSALE=1
+#ifndef SALE
+#define SALE 0
+#endif
+*/
+import "C"
+func Price() int {
+  if C.SALE == 1 {
+    return 8
+  }
+  return 10
+}
+`,
+        "internal/core/price_test.go": 'package core\nimport "testing"\nfunc TestPrice(t *testing.T) { if Price() <= 0 { t.Fail() } }\n',
+      });
+      try {
+        const result = await provider.run("go-coverage", request({
+          repositoryRoot: unit.root, inputs: { build_tags: ["sale"] },
+          changes: { ...changes, files: new Map([[file, "all"]]) },
+        }));
+        expect(result).toMatchObject({ status: "passed", summary: expect.stringContaining("-tags=sale") });
+      } finally {
+        await unit.cleanup();
+      }
+    }, 120_000,
+  );
+
+  it("uses shared tests when a build tag selects the changed implementation", { tags: ["portable"], timeout: 120_000 }, async () => {
+    const file = "internal/core/store.go";
+    const unit = await createTempRepository({
+      "go.mod": "module example.org/shop\n\ngo 1.24\n",
+      "internal/core/default.go": "//go:build !store\n\npackage core\nfunc Price() int { return 10 }\n",
+      [file]: "//go:build store\n\npackage core\nfunc Price() int { return 10 }\n",
+      "api/price_test.go": 'package api\nimport ("testing"; "example.org/shop/internal/core")\nfunc TestPrice(t *testing.T) { if core.Price() != 10 { t.Fatal("wrong price") } }\n',
+      "legacy/old_test.go": 'package legacy\nimport "testing"\nfunc TestOld(t *testing.T) { t.Fatal("unrelated") }\n',
+    });
+    const run = () => provider.run("go-coverage", request({
+      repositoryRoot: unit.root, inputs: { core_packages: ["./internal/core/..."], build_tags: ["store"] },
+      changes: { ...changes, files: new Map([[file, "all"]]) },
+    }));
+    try {
+      await expect.soft(run()).resolves.toMatchObject({
+        status: "passed", summary: "Changed-line coverage: core 100.0% (1/1), other n/a; with -tags=store",
+      });
+      await writeFile(join(unit.root, file), "//go:build store\n\npackage core\nfunc Price() int { return 0 }\n");
+      const broken = await run();
+      expect(broken.status).toBe("failed");
+      expect(broken.details.join("\n")).toContain("wrong price");
+    } finally {
+      await unit.cleanup();
+    }
+  });
+
+  it("does not rerun a suite for tags that leave its inputs unchanged", { tags: ["portable"], timeout: 120_000 }, async () => {
+    const file = "internal/core/price.go";
+    const unit = await createTempRepository({
+      "go.mod": "module example.org/shop\n\ngo 1.24\n",
+      [file]: "package core\nfunc Price() int { return 10 }\nfunc Discount() int { return 2 }\n",
+      "internal/core/price_test.go": `package core
+import ("os"; "testing")
+func TestPrice(t *testing.T) {
+  if Price() != 10 { t.Fail() }
+  f, err := os.OpenFile("ran", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+  if err != nil { t.Fatal("duplicate suite", err) }
+  f.Close()
+}
+`,
+    });
+    try {
+      const result = await provider.run("go-coverage", request({
+        repositoryRoot: unit.root, inputs: { build_tags: ["store", "integration"] },
+        changes: { ...changes, files: new Map([[file, "all"]]) },
+      }));
+      expect(result.status).toBe("failed");
+      expect(result.details).toContain(file + ": uncovered lines 3");
+      expect(result.summary).not.toContain("-tags=");
+      expect(result.details.join("\n")).not.toContain("duplicate suite");
+    } finally {
+      await unit.cleanup();
+    }
+  });
+
+  it("counts uncovered statements in Go source paths containing spaces", async () => {
+    const path = "internal/core/service helper.go";
+    const unit = await createTempRepository({
+      "go.mod": "module example.org/store\n\ngo 1.24\n",
+      [path]: "package core\nfunc Delivery() int { return 5 }\n",
+      "internal/core/service.go": "package core\nfunc Price() int { return 10 }\n",
+      "internal/core/service_test.go": 'package core\nimport "testing"\nfunc TestPrice(t *testing.T) { if Price() != 10 { t.Fatal("price") } }\n',
+    });
+    try {
+      const inputs = { core_packages: ["./internal/core/..."], core_min: ["100"] };
+      await expect(runFullCheck(unit.root, provider, "go-coverage", { inputs })).resolves.toMatchObject({
+        code: 1, output: expect.stringContaining("core 50.0% (1/2)"),
+      });
+      await writeFile(join(unit.root, "internal/core/delivery_test.go"),
+        'package core\nimport "testing"\nfunc TestDelivery(t *testing.T) { if Delivery() != 5 { t.Fatal("delivery") } }\n');
+      await expect(runFullCheck(unit.root, provider, "go-coverage", { inputs })).resolves.toMatchObject({
+        code: 0, output: expect.stringContaining("core 100.0% (2/2)"),
+      });
+    } finally {
+      await unit.cleanup();
+    }
+  }, 60_000);
+
+  it("classifies bare and cleaned core scopes consistently before enforcing their floor", { tags: ["portable"], timeout: 120_000 }, async () => {
+    const file = "internal/core/order/order.go";
+    for (const pattern of ["internal/core/...", "./internal/core/order/."]) {
+      const inputs = { core_packages: [pattern], test_packages: ["./internal/core/order/."], core_min: ["100"], other_min: ["0"] };
+      expect(await provider.run("go-coverage", request({ inputs, changes: { ...changes, files: new Map([[file, "all"]]) } })))
+        .toMatchObject({ status: "failed", summary: expect.stringContaining("other n/a") });
+      expect(await runFullCheck(root, provider, "go-coverage", { inputs }))
+        .toMatchObject({ code: 1, output: expect.stringContaining("core statements are below") });
+    }
+  });
+
+  it("requires measurable statements in each configured core scope unless its floor is zero", async () => {
+    const unit = await createTempRepository({
+      "go.mod": "module example.org/store\n\ngo 1.24\n",
+      "internal/core/types.go": "package core\ntype Order string\n",
+    });
+    const core = "./internal/core/...";
+    const coverage = (packages: string[], coreMin = "100", otherMin = "80") =>
+      runFullCheck(unit.root, provider, "go-coverage", {
+        inputs: { core_packages: packages, core_min: [coreMin], other_min: [otherMin] },
+      });
+    try {
+      await expect(coverage([core])).resolves.toMatchObject({
+        code: 1, output: expect.stringContaining("No measurable statements"),
+      });
+      await expect(coverage([core], "0", "0")).resolves.toMatchObject({ code: 0 });
+      await mkdir(join(unit.root, "internal/api"));
+      await writeFile(join(unit.root, "internal/api/price.go"), "package api\nfunc Price() int { return 10 }\n");
+      await writeFile(join(unit.root, "internal/api/price_test.go"),
+        'package api\nimport "testing"\nfunc TestPrice(t *testing.T) { if Price() != 10 { t.Fatal("price") } }\n');
+      await expect(coverage(["./internal/api/...", core])).resolves.toMatchObject({
+        code: 1, output: expect.stringContaining("No measurable statements for core_packages ./internal/core/..."),
+      });
+      await expect(coverage([core], "0")).resolves.toMatchObject({ code: 0 });
+      await expect(coverage(["./internal/...", "./internal/api/..."])).resolves.toMatchObject({
+        code: 0, output: expect.stringContaining("core 100.0% (1/1)"),
+      });
+    } finally {
+      await unit.cleanup();
+    }
+  }, 120_000);
+
+  it("uses each go.work module's identity for coverage and imports while building with the workspace", async () => {
+    const workspace = await createTempRepository({
+      "go.work": "go 1.24\n\nuse (\n\t./store\n\t./fixture\n)\n",
+      "fixture/go.mod": "module example.org/fixture\n\ngo 1.24\n",
+      "fixture/price.go": "package fixture\nconst Price = 10\n",
+      "store/go.mod": "module example.org/store\n\ngo 1.24\n",
+      "store/internal/core/price.go": "package core\nfunc Price() int { return 10 }\n",
+      "store/internal/core/price_test.go": 'package core\nimport ("testing"; "example.org/fixture")\nfunc TestPrice(t *testing.T) { if Price() != fixture.Price { t.Fail() } }\n',
+    });
+    const store = join(workspace.root, "store");
+    const inputs = { core_packages: ["./internal/core/..."] };
+    try {
+      await expect(runFullCheck(store, provider, "go-coverage", { inputs })).resolves.toMatchObject({
+        code: 0, output: expect.stringContaining("core 100.0% (1/1)"),
+      });
+      await expect(runFullCheck(store, provider, "go-imports", { inputs })).resolves.toMatchObject({ code: 0 });
+    } finally {
+      await workspace.cleanup();
+    }
   }, 120_000);
 
   it("requires coverage of changed lines and names the uncovered ones", async () => {
@@ -313,6 +652,30 @@ describe.skipIf(!hasGo)("tagged suites and dead code against a real module", () 
     }
   }, 240_000);
 
+  it("vets active tagged tests even when only their implementation changed", { tags: ["portable"], timeout: 120_000 }, async () => {
+    const unit = await createTempRepository({
+      "go.mod": "module example.org/shop\n\ngo 1.24\n",
+      "price.go": "package shop\nfunc Price() int { return 10 }\n",
+      "service_test.go": '//go:build e2e\n\npackage shop\nimport "testing"\nfunc TestPrice(t *testing.T) { Price(10) }\n',
+    });
+    const run = (build_tags: string[]) => provider.run("go-vet", request({
+      repositoryRoot: unit.root, inputs: { build_tags },
+      changes: { ...changes, files: new Map([["price.go", "all"]]) },
+    }));
+    try {
+      expect((await run(["none"])).status).toBe("passed");
+      expect((await run(["store"])).status).toBe("passed");
+      expect(await run(["e2e"])).toMatchObject({ status: "failed", summary: expect.stringContaining("-tags=e2e") });
+      await rm(join(unit.root, "service_test.go"));
+      await writeFile(join(unit.root, "base.go"), "//go:build !e2e\n\npackage shop\nconst Amount = 10\n");
+      await writeFile(join(unit.root, "price.go"), "package shop\nfunc Price() int { return Amount }\n");
+      expect((await run(["none"])).status).toBe("passed");
+      expect(await run(["e2e"])).toMatchObject({ status: "failed", summary: expect.stringContaining("-tags=e2e") });
+    } finally {
+      await unit.cleanup();
+    }
+  });
+
   it("vets the suites behind a build tag, in the change and in the verify script", async () => {
     const vet = await provider.run("go-vet", request({ inputs: { build_tags: ["e2e"] } }));
     const untagged = await provider.run("go-vet", request({ inputs: { build_tags: ["none"] } }));
@@ -364,6 +727,9 @@ describe.skipIf(!hasGo)("end-to-end suites against a real module", () => {
   beforeAll(async () => {
     const created = await createTempRepository({
       "go.mod": "module example.com/svc\n\ngo 1.22\n",
+      "wildcard/unit/other_test.go": 'package unit\nimport "testing"\nfunc TestUnit(t *testing.T) { t.Fatal("ordinary") }\n',
+      "wildcard/only/flow_test.go": '//go:build e2e\n\npackage only\nimport "testing"\nfunc TestService(t *testing.T) {}\nfunc TestOther(t *testing.T) { t.Skip("optional") }\n',
+      "race/unit_test.go": '//go:build race\n\npackage race\nimport "testing"\nfunc TestUnit(t *testing.T) {}\n',
       "a/a.go": "package a\n",
       "a/a_test.go": "//go:build e2e\n\npackage a\n\nimport \"testing\"\n\nfunc TestCheckout(t *testing.T) {}\n",
       "b/b.go": "package b\n",
@@ -389,6 +755,20 @@ describe.skipIf(!hasGo)("end-to-end suites against a real module", () => {
       "i/i.go": "package i\n",
       "i/unit_test.go": "package i\n\nimport \"testing\"\n\nfunc TestFlow(t *testing.T) {}\n",
       "i/flow_test.go": "//go:build e2e\n\npackage i\n\nimport \"testing\"\n\nfunc TestOther(t *testing.T) { t.Skip(\"no database\") }\n",
+      "unicode/flow_test.go": '//go:build e2e\n\npackage flow_test\n\nimport "testing"\n\nfunc TestCheckout(t *testing.T) {}\nfunc TestPañal(t *testing.T) { t.Fatal("broken checkout") }\n',
+      // The selected build contains the stub and a skipped E2E. The real integration test is inactive.
+      "inactive/real_test.go": '//go:build e2e && integration\n\npackage inactive\n\nimport "testing"\n\nfunc TestOrder(t *testing.T) {}\n',
+      "inactive/stub_test.go": '//go:build !integration\n\npackage inactive\n\nimport "testing"\n\nfunc TestOrder(t *testing.T) {}\n',
+      "inactive/flow_test.go": '//go:build e2e && !integration\n\npackage inactive\n\nimport "testing"\n\nfunc TestFlow(t *testing.T) { t.Skip("no service") }\n',
+      "negated/helper_test.go": '//go:build !e2e || !integration\n\npackage negated\n\nimport "testing"\n\nfunc TestUnit(t *testing.T) {}\n',
+      "same/other_test.go": '//go:build e2e\n\npackage same\n\nimport "testing"\n\nfunc TestCheckout(t *testing.T) { t.Run("sub", func(t *testing.T) { t.Skip("no service") }) }\n',
+      "masked/flow_test.go": '//go:build e2e\n\npackage masked\n\nimport ("os"; "testing")\n\nfunc TestMain(m *testing.M) { m.Run(); os.Exit(0) }\nfunc TestCheckout(t *testing.T) {}\nfunc TestPayment(t *testing.T) { t.Fatal("payment failed") }\n',
+      "maincase/flow_test.go": '//go:build e2e\n\npackage maincase\n\nimport "testing"\n\nfunc TestVersion(t *testing.T) {}\nfunc TestMain(t *testing.T) { t.Fatal("bad refund") }\n',
+      "entry/entry_test.go": 'package entry\n\nimport test "testing"\n\nfunc TestMain(m *test.M) { m.Run() }\n',
+      "entry/flow_test.go": '//go:build e2e\n\npackage entry_test\n\nimport . "testing"\n\nfunc TestMain(t *T) {}\n',
+      // Go links both packages into one test binary and emits the same name for both tests.
+      "collision/unit_test.go": 'package collision\n\nimport "testing"\n\nfunc TestCheckout(t *testing.T) {}\n',
+      "collision/flow_test.go": '//go:build e2e\n\npackage collision_test\n\nimport "testing"\n\nfunc TestCheckout(t *testing.T) { t.Skip("no service") }\n',
     });
     cleanup = created.cleanup;
     root = await realpath(created.root);
@@ -396,6 +776,47 @@ describe.skipIf(!hasGo)("end-to-end suites against a real module", () => {
 
   afterAll(async () => {
     await cleanup();
+  });
+
+  it.each([
+    { packages: ["./wildcard/..."], status: "passed", code: 0, evidence: "optional" },
+    { packages: ["./unicode"], status: "failed", code: 1, evidence: "broken checkout" },
+    { packages: ["./masked"], status: "failed", code: 1, evidence: "payment failed" },
+    { packages: ["./maincase"], status: "failed", code: 1, evidence: "bad refund" },
+    { packages: ["./collision"], status: "failed", code: 1, evidence: "Rename TestCheckout" },
+    { packages: ["./inactive"], status: "unavailable", code: 4, evidence: "no service" },
+    { packages: ["./negated"], status: "failed", code: 1, evidence: "deselect go-e2e" },
+    { packages: ["./a", "./same"], status: "passed", code: 0, evidence: "no service" },
+  ])("counts only active E2E leaves per package for $packages locally and in CI", { tags: ["portable"], timeout: 120_000 }, async ({ packages, status, code, evidence }) => {
+    const local = await provider.run("go-e2e", request({ packages }));
+    const ci = await runFullCheck(root, provider, "go-e2e", { inputs: { packages } });
+    expect(local).toMatchObject({ status });
+    expect(local.details.join("\n")).toContain(evidence);
+    expect(ci).toMatchObject({ code, output: expect.stringContaining(evidence) });
+  });
+
+  it.skipIf(!hasGo || execFileSync("go", ["env", "CGO_ENABLED"], { encoding: "utf8" }).trim() !== "1")(
+    "never counts a unit test selected by the race detector as E2E", { timeout: 120_000 }, async () => {
+      const packages = ["./race"];
+      const env = { GOFLAGS: "-race" };
+      const runner = new GoCheckProvider({
+        run: (command, args, options) => process.run(command, args, { ...options, env: { ...options.env, ...env } }),
+      });
+      const local = await runner.run("go-e2e", request({ packages }));
+      const ci = await runFullCheck(root, provider, "go-e2e", { inputs: { packages } }, env);
+      expect.soft(local).toMatchObject({ status: "failed", details: [expect.stringContaining("deselect go-e2e")] });
+      expect(ci).toMatchObject({ code: 1, output: expect.stringContaining("deselect go-e2e") });
+    },
+  );
+
+  it("runs TestMain(*T) alongside the other package's TestMain(*M) entry point", { tags: ["portable"], timeout: 120_000 }, async () => {
+    const packages = ["./entry"];
+    await expect(provider.run("go-e2e", request({ packages }))).resolves.toMatchObject({
+      status: "passed", summary: "End-to-end suites passed for ./entry: 1 test(s)",
+    });
+    await expect(runFullCheck(root, provider, "go-e2e", { inputs: { packages } })).resolves.toMatchObject({
+      code: 0, output: expect.stringContaining("End-to-end suites passed for ./entry: 1 test(s)"),
+    });
   });
 
   it("passes only when an end-to-end test passed, and lists the skipped ones", async () => {
@@ -421,13 +842,13 @@ describe.skipIf(!hasGo)("end-to-end suites against a real module", () => {
     const run = (packages: string[]) => runFullCheck(root, provider, "go-e2e", { inputs: { packages } });
 
     expect(await run(["./a", "./b"])).toMatchObject({ code: 0 });
-    expect(await run(["./b"])).toMatchObject({ code: 4, output: expect.stringContaining("every test was skipped") });
-    expect(await run(["./c"])).toMatchObject({ code: 1, output: expect.stringContaining("no end-to-end test ran") });
-    expect(await run(["./g"])).toMatchObject({ code: 4, output: expect.stringContaining("every test was skipped") });
+    expect(await run(["./b"])).toMatchObject({ code: 4, output: expect.stringContaining("Every end-to-end test in ./b was skipped") });
+    expect(await run(["./c"])).toMatchObject({ code: 1, output: expect.stringContaining("No end-to-end test ran in ./c") });
+    expect(await run(["./g"])).toMatchObject({ code: 4, output: expect.stringContaining("Every end-to-end test in ./g was skipped") });
     expect(await run(["./g", "./h"])).toMatchObject({ code: 4 });
     expect(await run(["./g", "./i"])).toMatchObject({ code: 4 });
     for (const packages of [["./d"], ["./e"], ["./f"]]) {
-      expect(await run(packages)).toMatchObject({ code: 4, output: expect.stringContaining("no end-to-end test passed") });
+      expect(await run(packages)).toMatchObject({ code: 4, output: expect.stringContaining(packages[0] === "./e" ? "No end-to-end test ran in ./e" : `Every end-to-end test in ${packages[0]} was skipped`) });
     }
   }, 120_000);
 

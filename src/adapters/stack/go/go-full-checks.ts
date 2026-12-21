@@ -1,5 +1,11 @@
+import { posix } from "node:path";
 import type { FullCheck, FullCheckRequest } from "../../../domain/verification/checks.js";
+import { coverageLimits } from "../../../domain/verification/coverage.js";
 import { shellQuote } from "../../../domain/verification/verify-script.js";
+import coverageFiles from "./coverage-files.sh";
+import gremlinsReport from "./gremlins/main.go";
+import importsSource from "./imports/main.go";
+import e2eSource from "./e2e/main.go";
 
 /**
  * Settings forced on every Gremlins run. A non-zero `test-cpu` makes Gremlins v0.6 pass `-cpu N`
@@ -8,16 +14,24 @@ import { shellQuote } from "../../../domain/verification/verify-script.js";
  */
 export const gremlinsOverrides = ["--test-cpu=0"] as const;
 
+/** Ask Go for the selected version. Excludes and comments in go.mod are not pins. */
+export function gremlinsVersion(modfile: string): string[] {
+  return [
+    "list", "-m", `-modfile=${modfile}`, "-f", "{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}",
+    "github.com/go-gremlins/gremlins",
+  ];
+}
+
 /** golang.org/x/tools' deadcode, pinned: `go run` fetches and verifies it like any module. */
 export const deadcodeModule = "golang.org/x/tools/cmd/deadcode@v0.53.0";
 
+// go list -m lists every workspace module. Isolate only this identity lookup.
+const moduleIdentity = "module=$(GOWORK=off go list -m) || exit 1";
+
+export const noGoBranches = "Go cover profiles measure statements, not branches. Set branch_min to disabled.";
+
 /** Why dead code detection has nothing to start from. */
 export const noProgram = "No main package in dead_code_roots: deadcode needs a program to start from";
-
-/** Why a core rule judged nothing, which must not read as a core that holds. */
-export function noCore(core: readonly string[]): string {
-  return `No package matches core_packages ${core.join(" ")}: the core is not judged; point core_packages at the packages that will form it, with on_violation=report while they migrate`;
-}
 
 /**
  * Shell that judges a whole Go module from its root, for the repository's verify script. Inputs
@@ -45,11 +59,8 @@ export function goFullCheck(kind: string, request: FullCheckRequest): FullCheck 
     case "go-vet":
       return script(
         `go vet ${testPackages} || exit 1`,
-        // A suite behind a build tag, such as e2e, is vetted (and so type-checked) with its tag.
-        ...input("build_tags", []).filter((value) => value !== "none").map((tags) =>
-          `if grep -rqs --include='*.go' ${tags.split(",").map((tag) => `-e ${shellQuote(`^//go:build.*${tag}`)}`).join(" ")} .; then\n` +
-          `  go vet -tags=${shellQuote(tags)} ${testPackages} || exit 1\n` +
-          "fi"),
+        ...input("build_tags", []).filter(tags => tags !== "none").map(tags =>
+          `go vet -tags=${shellQuote(tags)} ${testPackages} || exit 1`),
       );
     case "go-test":
       return script(`go test -count=1${request.params.race === true ? " -race -shuffle=on" : ""} ${testPackages} || exit 1`);
@@ -84,101 +95,38 @@ export function goFullCheck(kind: string, request: FullCheckRequest): FullCheck 
         // limit. Mutants build in a cache of their own, removed on exit.
         'scratch=$(mktemp -d) || exit 4',
         'trap \'rm -rf "$scratch"\' EXIT',
-        'report="$scratch/report.json"',
-        'GOCACHE="$scratch/go-build"',
-        "export GOCACHE",
-        `go tool -modfile=${shellQuote(modfile)} -n gremlins >/dev/null || exit 1`,
-        `packages=$(go list -e -f '{{.Dir}}' ${words(input("packages", ["./..."]))}) || exit 1`,
+        moduleIdentity,
+        `version=$(GOWORK=off go ${words(gremlinsVersion(modfile))}) || exit 1`,
+        `packages=$(go list -f '{{.ImportPath}}' ${words(input("packages", ["./..."]))}) || exit 1`,
         '[ -n "$packages" ] || { echo "No package in the mutation scope"; exit 0; }',
-        "survivors=0",
-        // `go list` prints one directory per line, and a directory may hold spaces or glob characters.
+        "index=0",
+        // Import paths have no whitespace and stay stable across worktree aliases.
         "set -f",
-        'IFS=$(printf "\\n_"); IFS=${IFS%_}',
-        "for dir in $packages; do",
-        "  unset IFS",
-        '  if [ "$dir" = "$PWD" ]; then package=.; else package="./${dir#"$PWD"/}"; fi',
-        '  rm -f "$report"',
+        "for pkg in $packages; do",
+        '  case "$pkg" in "$module") package=. ;; "$module"/*) package="./${pkg#"$module"/}" ;; *) echo "Outside this module: $pkg" >&2; exit 1 ;; esac',
+        '  index=$((index + 1))',
+        '  report="$scratch/$index.json"',
         "  set --",
         "  [ ! -f .gremlins.yaml ] || set -- --config .gremlins.yaml",
-        // What the package's tests build is reused by every mutant: build it before the marker,
-        // so only the mutants' builds come after it and are removed once the package is judged.
-        '  go test -c -cover -o "$scratch/" "$package" >/dev/null 2>&1',
-        '  : > "$scratch/marker"',
-        `  ${run("gremlins")} "$@" unleash ${words(gremlinsOverrides)} -o "$report" "$package" || { echo "Gremlins failed for $package" >&2; exit 1; }`,
-        '  find "$GOCACHE" -type f -newer "$scratch/marker" -exec rm -f {} +',
-        // A package without statements, such as one that only declares types, has no mutant.
-        '  [ -s "$report" ] || continue',
-        `  lived=$(grep -Eo '"status"[[:space:]]*:[[:space:]]*"(LIVED|NOT COVERED)"' "$report" | wc -l)`,
-        "  survivors=$((survivors + lived))",
+        `  GOCACHE="$scratch/go-build" ${run("gremlins")} "$@" unleash ${words(gremlinsOverrides)} -o "$report" "$package" || { echo "Gremlins failed for $package" >&2; exit 1; }`,
+        '  if [ ! -f "$report" ] && [ "$version" != v0.6.0 ]; then',
+        '    echo "Gremlins wrote no report for $package" >&2; exit 1',
+        '  fi',
         "done",
         "set +f",
-        '[ "$survivors" -eq 0 ] || { echo "$survivors mutant(s) survived or were not covered" >&2; exit 1; }',
+        // Gremlins v0.6 writes no report when there are no statements.
+        'set -- "$scratch"/*.json',
+        '[ -e "$1" ] || exit 0',
+        `printf '%s' ${shellQuote(gremlinsReport)} > "$scratch/main.go" || exit 1`,
+        'go run "$scratch/main.go" "$@" || exit 1',
       );
     case "go-e2e": {
       const packages = input("packages", ["disabled"]).filter((value) => value !== "disabled");
       if (packages.length === 0) return skipped("No end-to-end package configured");
-      return script(
-        // Testcontainers finds a non-default Docker (Colima, rootless) through the active context.
-        'if [ -z "${DOCKER_HOST:-}" ] && command -v docker >/dev/null 2>&1; then',
-        "  DOCKER_HOST=$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null) && export DOCKER_HOST",
-        "fi",
-        'TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE="${TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE:-/var/run/docker.sock}"',
-        "export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE",
-        // Go reports a package whose tests all skipped, or one without tests, as passing: at least
-        // one leaf test (a parent passes when every subtest skips) must pass.
-        // Only tests in files that build with the e2e tag, in the packages that hold them, are the
-        // suite: an untagged unit test beside them, or of the same name in another package, would
-        // otherwise pass for it.
-        `listed=$(go list -tags=e2e -f '{{.ImportPath}}|{{.Dir}}' ${words(packages)}) || exit 4`,
-        "found=$(printf '%s\\n' \"$listed\" | while IFS='|' read -r pkg dir; do",
-        '  for file in "$dir"/*_test.go; do',
-        "    [ -f \"$file\" ] && grep -Eq '^//go:build(.*[^A-Za-z0-9_.])?e2e([^A-Za-z0-9_.].*)?$' \"$file\" || continue",
-        "    echo \"P $pkg\"",
-        "    sed -n 's/^func[[:space:]][[:space:]]*\\(Test[A-Za-z0-9_]*\\)[[:space:]]*(.*/N \\1/p' \"$file\"",
-        "  done",
-        "done)",
-        "names=$(printf '%s\\n' \"$found\" | sed -n 's/^N //p' | grep -vx TestMain | sort -u | paste -sd '|' -)",
-        "tagged=$(printf '%s\\n' \"$found\" | sed -n 's/^P //p' | sort -u | tr '\\n' ' ')",
-        'if [ -z "$names" ]; then',
-        `  echo "railguard: no end-to-end test ran: no test file in these packages builds with the e2e tag; add the suite or set packages to disabled" >&2`,
-        "  exit 1",
-        "fi",
-        "run=$(mktemp) || exit 4",
-        // Each package runs the tests its own tagged files declare: a unit test there that shares
-        // its name with another package's end-to-end test is not one.
-        "status=0",
-        "for pkg in $tagged; do",
-        "  own=$(printf '%s\\n' \"$found\" | awk -v p=\"$pkg\" '$1 == \"P\" { on = ($2 == p) } $1 == \"N\" && on && $2 != \"TestMain\" { print $2 }' | sort -u | paste -sd '|' -)",
-        '  [ -n "$own" ] || continue',
-        '  go test -v -count=1 -tags=e2e -timeout=5m "-run=^(?:$own)$" "$pkg" >>"$run" 2>&1 || status=1',
-        "done",
-        'cat "$run"',
-        'if [ "$status" -ne 0 ]; then rm -f "$run"; exit 1; fi',
-        "awk '",
-        "  /^[ \t]*--- (PASS|SKIP): / { seen[$3] = 1; if ($2 == \"PASS:\") passed[$3] = 1; else skipped = 1 }",
-        "  /^ok[ \t]/ { ran = 1 }",
-        "  END {",
-        "    for (name in passed) {",
-        "      leaf = 1",
-        "      for (other in seen) if (index(other, name \"/\") == 1) { leaf = 0; break }",
-        "      if (leaf) exit 0",
-        "    }",
-        "    exit (skipped || ran) ? 3 : 1",
-        "  }",
-        "' \"$run\"",
-        "verdict=$?",
-        'rm -f "$run"',
-        'if [ "$verdict" -eq 0 ]; then exit 0; fi',
-        'if [ "$verdict" -eq 3 ]; then',
-        `  echo "railguard: no end-to-end test passed: every test was skipped, or TestMain skipped the suite" >&2`,
-        "  exit 4",
-        "fi",
-        `echo "railguard: no end-to-end test ran; add the suite or set packages to disabled" >&2`,
-        "exit 1",
-      );
+      return { kind: "script", helpers: [goE2eRunner], body: `railguard_go_e2e ${words(packages)} 2>&1` };
     }
     case "go-imports":
-      return imports(input);
+      return goImportsCheck(request.inputs);
     case "go-deadcode": {
       const roots = input("dead_code_roots", ["./..."]).filter((value) => value !== "disabled");
       if (roots.length === 0) return skipped("Dead code detection is disabled");
@@ -200,8 +148,14 @@ export function goFullCheck(kind: string, request: FullCheckRequest): FullCheck 
   }
 }
 
+/** go list reports .Match after cleaning paths, preserving the ./ marker for local patterns. */
+export function cleanGoPattern(pattern: string): string {
+  const name = posix.normalize(pattern).replace(/\/$/u, "");
+  return pattern.startsWith("./") && name !== "." && !name.startsWith("../") && name !== ".." ? "./" + name : name;
+}
+
 /**
- * Statement coverage of the core packages and of every measured package, from one run that
+ * Statement coverage of the core packages and of the remaining measured packages, from one run that
  * instruments both sets. A file belongs to the core when its package matches core_packages.
  */
 function coverage(
@@ -213,9 +167,11 @@ function coverage(
     ...input("core_cover_packages", ["./internal/core/..."]),
     ...input("overall_cover_packages", ["./cmd/...", "./internal/..."]),
   ])];
-  const number = (value: unknown, fallback: number) => (typeof value === "number" ? value : fallback);
-  return script(
-    "module=$(go list -m) || exit 1",
+  const core = input("core_packages", []).map(cleanGoPattern);
+  const limits = coverageLimits(request);
+  if (limits.branch !== null) return script(`unavailable ${shellQuote(noGoBranches)}`);
+  const body = [
+    moduleIdentity,
     "profile=$(mktemp) || exit 4",
     'trap \'rm -f "$profile"\' EXIT',
     `go test -count=1 -covermode=set -coverpkg=${shellQuote(coverPackages.join(","))} -coverprofile="$profile" ${words(input("test_packages", ["./..."]))}`,
@@ -223,118 +179,98 @@ function coverage(
     '[ -s "$profile" ] || { echo "Tests did not produce a coverage profile" >&2; exit 1; }',
     '[ -z "${COVERAGE_PROFILE:-}" ] || cp "$profile" "$COVERAGE_PROFILE" || exit 1',
     '[ "$tests" -eq 0 ] || echo "Some tests failed; coverage only counts the tests that ran." >&2',
-    `awk -v module="$module" -v core=${shellQuote(input("core_packages", []).join(" "))} \\`,
-    `  -v core_min=${number(request.params.core_min, 100)} -v overall_min=${number(request.params.overall_min, 85)} '`,
-    packagePatternAwk,
-    "  NR > 1 && NF == 3 {",
-    "    statements[$1] = $2",
-    "    if ($3 > 0) hit[$1] = 1",
+    // core_packages is a policy. Bare directories are relative to this module.
+    "set --",
+    `for pattern in ${words(core)}; do`,
+    '  case "$pattern" in "$module"|"$module"/*|.|./*) ;; *) pattern="./$pattern" ;; esac',
+    '  set -- "$@" "$pattern"',
+    "done",
+    "listing=",
+    `if [ "$#" -gt 0 ]; then listing=$(go list -e -find -f '{{.ImportPath}} {{join .Match " "}}' "$@") || exit 1; fi`,
+    `printf '%s\\n' "$listing" | awk -v core="$*" \\`,
+    `  -v core_min=${limits.core} -v other_min=${limits.other} '`,
+    '  FILENAME == "-" { for (i = 2; i <= NF; i++) matches[$1, $i] = 1; next }',
+    // The path may contain spaces. Only the final two fields are counters.
+    "  FNR > 1 {",
+    "    block = $0; sub(/ [0-9]+ [0-9]+$/, \"\", block)",
+    "    if (block == $0) { invalid = 1; next }",
+    "    statements[block] = $(NF-1)",
+    "    if ($NF > 0) hit[block] = 1",
     "  }",
     "  END {",
+    '    if (invalid) { print "Invalid Go coverage record" > "/dev/stderr"; exit 1 }',
+    '    n = split(core, patterns, " ")',
     "    for (block in statements) {",
     "      if (statements[block] == 0) continue",
     '      file = block; sub(/:[0-9.,]+$/, "", file)',
     "      counted = hit[block] ? statements[block] : 0",
-    "      all_total += statements[block]; all_covered += counted",
-    "      if (matches_any(package_dir(file), core)) { core_total += statements[block]; core_covered += counted }",
+    // Record every matched pattern, but count a block only once when scopes overlap.
+    '      dir = file; sub("/[^/]+$", "", dir)',
+    "      for (i = 1; i <= n; i++) if ((dir, patterns[i]) in matches) in_core[dir] = measured[i] = 1",
+    "      if (in_core[dir]) { core_total += statements[block]; core_covered += counted }",
+    "      else { other_total += statements[block]; other_covered += counted }",
     "    }",
-    '    printf "Coverage: core %s, overall %s\\n", tally(core_covered, core_total), tally(all_covered, all_total)',
+    '    printf "Coverage: core %s, other %s\\n", tally(core_covered, core_total), tally(other_covered, other_total)',
     "    failed = 0",
+    '    if (core_total + other_total == 0 && (core_min > 0 || other_min > 0)) { print "No measurable statements in the coverage profile. Check the package scopes." > "/dev/stderr"; exit 1 }',
+    '    if (core_min > 0) for (i = 1; i <= n; i++) if (!measured[i]) { print "No measurable statements for core_packages " patterns[i] > "/dev/stderr"; failed = 1 }',
     '    if (core_total > 0 && core_covered * 100 < core_total * core_min) { printf "core statements are below the required %d%%\\n", core_min > "/dev/stderr"; failed = 1 }',
-    '    if (all_total > 0 && all_covered * 100 < all_total * overall_min) { printf "all statements are below the required %d%%\\n", overall_min > "/dev/stderr"; failed = 1 }',
+    '    if (other_total > 0 && other_covered * 100 < other_total * other_min) { printf "other statements are below the required %d%%\\n", other_min > "/dev/stderr"; failed = 1 }',
     "    exit failed",
     "  }",
     '  function tally(covered, total) { return total == 0 ? "n/a" : sprintf("%.1f%% (%d/%d)", covered * 100 / total, covered, total) }',
-    `' "$profile" || exit 1`,
-  );
+    `' - "$profile" || exit 1`,
+    '[ "$tests" -eq 0 ] || exit 1',
+    `railguard_go_coverage_files "$module" full "$profile" ${words(coverPackages)}`,
+  ].join("\n");
+  return { kind: "script", helpers: [coverageFiles], body };
 }
 
-/**
- * Dependency direction from `go list`: a core package imports only the standard library (minus
- * core_denied_stdlib), other core packages and core_allowed_imports; forbidden_imports adds
- * `from -> to` rules between packages of the module. Test imports are exempt.
- */
-function imports(input: (id: string, fallback: readonly string[]) => readonly string[]): FullCheck {
-  const core = input("core_packages", []).filter((value) => value !== "disabled");
-  const allowed = input("core_allowed_imports", []).filter((value) => value !== "none");
-  const denied = input("core_denied_stdlib", []).filter((value) => value !== "none");
-  const rules = input("forbidden_imports", []).filter((value) => value !== "none")
-    .map((rule) => rule.split("->").map((part) => part.trim()).join(">"));
-  if (core.length === 0 && rules.length === 0) return skipped("No dependency rule configured");
-  const report = input("on_violation", ["block"])[0] === "report";
-  return script(
-    "module=$(go list -m) || exit 1",
-    "listing=$(go list -e -f '{{.ImportPath}}{{range .Imports}} {{.}}{{end}}' ./...) || exit 1",
-    `printf '%s\\n' "$listing" | awk -v module="$module" -v core=${shellQuote(core.join(" "))} \\`,
-    `  -v allowed=${shellQuote(allowed.join(" "))} -v denied=${shellQuote(denied.join(" "))} -v rules=${shellQuote(rules.join(" "))} \\`,
-    `  -v report=${report ? 1 : 0} -v no_core=${shellQuote(core.length === 0 ? "" : noCore(core))} '`,
-    packagePatternAwk,
-    "  function internal(path) { return path == module || index(path, module \"/\") == 1 }",
-    '  function relative(path) { return path == module ? "." : substr(path, length(module) + 2) }',
-    "  function has_prefix(path, prefixes,    count, list, i) {",
-    "    count = split(prefixes, list, \" \")",
-    '    for (i = 1; i <= count; i++) if (path == list[i] || index(path, list[i] "/") == 1) return 1',
-    "    return 0",
-    "  }",
-    "  NF > 0 && internal($1) {",
-    "    dir = relative($1)",
-    "    in_core = matches_any(dir, core)",
-    "    if (in_core) core_seen = 1",
-    '    rule_count = split(rules, rule_list, " ")',
-    "    for (i = 2; i <= NF; i++) {",
-    "      imported = $i",
-    "      target = internal(imported) ? relative(imported) : \"\"",
-    "      if (in_core) {",
-    "        split(imported, first, \"/\")",
-    "        if (index(first[1], \".\") == 0 && target == \"\") {",
-    "          if (has_prefix(imported, denied)) { print dir \": core imports \" imported; violations++ }",
-    "        } else if (target != \"\" ? !matches_any(target, core) : !has_prefix(imported, allowed)) {",
-    "          print dir \": core imports \" imported; violations++",
-    "        }",
-    "      }",
-    "      for (r = 1; r <= rule_count; r++) {",
-    '        split(rule_list[r], sides, ">")',
-    "        if (target != \"\" && matches_any(dir, sides[1]) && matches_any(target, sides[2])) {",
-    '          print dir ": imports " imported " (forbidden by \\"" sides[1] " -> " sides[2] "\\")"; violations++',
-    "        }",
-    "      }",
-    "    }",
-    "  }",
-    "  END {",
-    '    if (core != "" && !core_seen) print no_core',
-    '    if (violations > 0 && report) { printf "%d forbidden import(s) reported as debt (on_violation=report)\\n", violations; exit 0 }',
-    '    if (violations > 0) { printf "%d forbidden import(s)\\n", violations > "/dev/stderr"; exit 1 }',
-    "  }",
-    "' || exit 1",
-  );
+/** Use the same policy and package resolution for changed files and CI. */
+export function goImportsCheck(
+  inputs: FullCheckRequest["inputs"], change?: { files: string; root: string },
+): FullCheck {
+  const values = (key: string) => (inputs[key] ?? []).filter(value => value !== "none");
+  const core = (inputs.core_packages ?? []).filter(value => value !== "disabled");
+  const rules = values("forbidden_imports").map(rule => rule.split("->").map(side => side.trim()));
+  if (!core.length && !rules.length) return skipped("No dependency rule configured");
+  const policy = {
+    core, rules, allowed: values("core_allowed_imports"), denied: values("core_denied_stdlib"),
+    report: inputs.on_violation?.[0] === "report", ...change,
+  };
+  return {
+    kind: "script",
+    helpers: [goImportsRunner],
+    body: `railguard_go_imports ${shellQuote(JSON.stringify(policy))}`,
+  };
 }
 
-/** awk functions that match a module-relative package directory against Go package patterns. */
-const packagePatternAwk = [
-  "  function normalize(pattern) {",
-  '    sub(/^\\.\\//, "", pattern); sub(/\\/$/, "", pattern)',
-  '    return pattern == "" ? "." : pattern',
-  "  }",
-  "  function matches(dir, pattern,    base) {",
-  '    if (pattern == "./..." || pattern == "...") return 1',
-  "    if (pattern ~ /\\/\\.\\.\\.$/) {",
-  "      base = normalize(substr(pattern, 1, length(pattern) - 4))",
-  '      return base == "." || dir == base || index(dir, base "/") == 1',
-  "    }",
-  "    return dir == normalize(pattern)",
-  "  }",
-  "  function matches_any(dir, patterns,    count, list, i) {",
-  '    count = split(patterns, list, " ")',
-  "    for (i = 1; i <= count; i++) if (matches(dir, list[i])) return 1",
-  "    return 0",
-  "  }",
-  "  function package_dir(file) {",
-  '    if (index(file, module "/") == 1) file = substr(file, length(module) + 2)',
-  '    if (file !~ /\\//) return "."',
-  '    sub(/\\/[^\\/]*$/, "", file)',
-  "    return file",
-  "  }",
-].join("\n");
+const goImportsRunner = `railguard_go_imports() {
+  ${moduleIdentity}
+  scratch=$(mktemp -d) || exit 4
+  trap 'rm -rf "$scratch"' EXIT
+  cat > "$scratch/main.go" <<'RAILGUARD_GO'
+${importsSource.trimEnd()}
+RAILGUARD_GO
+  go build -o "$scratch/imports" "$scratch/main.go" || exit 4
+  "$scratch/imports" "$module" "$1"
+}`;
+
+// Build outside the checkout. Unlike go run, the executable preserves the
+// distinction between failed (1) and unavailable (4). Go caches the compilation.
+export const goE2eRunner = `railguard_go_e2e() {
+  scratch=$(mktemp -d) || exit 4
+  trap 'rm -rf "$scratch"' EXIT
+  cat > "$scratch/main.go" <<'RAILGUARD_GO'
+${e2eSource.trimEnd()}
+RAILGUARD_GO
+  go build -o "$scratch/e2e" "$scratch/main.go" || exit 4
+  if [ -z "\${DOCKER_HOST:-}" ] && command -v docker >/dev/null 2>&1; then
+    DOCKER_HOST=$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null) && export DOCKER_HOST
+  fi
+  export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE="\${TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE:-/var/run/docker.sock}"
+  "$scratch/e2e" "$@"
+}`;
 
 function script(...lines: string[]): FullCheck {
   return { kind: "script", body: lines.join("\n") };

@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { posixShell } from "../../src/adapters/platform/process/posix-shell.js";
 import type { CheckProvider, FullCheckRequest } from "../../src/domain/verification/checks.js";
 import { componentRef } from "../../src/domain/shared/types.js";
 import { renderVerifyScript, verifyScriptPath } from "../../src/domain/verification/verify-script.js";
@@ -34,7 +35,7 @@ export async function runFullCheck(
   await writeFile(join(root, verifyScriptPath), script ?? "", { mode: 0o755 });
   try {
     return await new Promise((resolve) => {
-      execFile("sh", [verifyScriptPath, "--step", id], { cwd: root, env: { ...process.env, ...environment } }, (error, stdout, stderr) => {
+      execFile(posixShell(), [verifyScriptPath, "--step", id], { cwd: root, env: { ...process.env, ...environment } }, (error, stdout, stderr) => {
         const code = error === null ? 0 : typeof error.code === "number" ? error.code : 1;
         resolve({ code, output: `${stdout}${stderr}` });
       });

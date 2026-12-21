@@ -1,4 +1,4 @@
-import { isLineChanged, type ChangedLines } from "./checks.js";
+import { isLineChanged, type ChangedLines, type CheckParams, type FullCheckRequest } from "./checks.js";
 
 /**
  * Line coverage of a unit, whatever tool measured it: for each unit-relative POSIX path, the
@@ -70,4 +70,30 @@ export function lineRanges(lines: readonly number[]): string {
   }
   if (start !== undefined) ranges.push(start === previous ? `${start}` : `${start}-${previous}`);
   return ranges.join(", ");
+}
+
+/** Profile inputs are single decimal percentages, validated by the catalog. */
+export function coverageLimits({ inputs, params }: FullCheckRequest) {
+  const branch = inputs.branch_min?.[0] ?? "disabled";
+  return {
+    core: Number(inputs.core_min?.[0] ?? params.core_min ?? 100),
+    other: Number(inputs.other_min?.[0] ?? params.changed_min ?? 80),
+    branch: branch === "disabled" ? null : Number(branch),
+  };
+}
+
+/**
+ * The changed files that `pattern` (a regular expression over unit paths) calls sources, leaving
+ * out a file whose change only deleted lines: no line of it is left to cover or mutate.
+ */
+export function changedSources(
+  changed: ReadonlyMap<string, ChangedLines>,
+  pattern: CheckParams[string] | undefined,
+  exclude: readonly string[] = [],
+): ReadonlyMap<string, ChangedLines> {
+  const matcher = typeof pattern === "string" ? new RegExp(pattern, "u") : undefined;
+  return new Map([...changed].filter(([file, lines]) =>
+    (lines === "all" || lines.size > 0) && (matcher?.test(file) ?? true) &&
+    !exclude.some((path) => path !== "none" && (file === path || file.startsWith(`${path}/`))),
+  ));
 }

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -8,9 +9,15 @@ import { GoCheckProvider } from "../../src/adapters/stack/go/go-check-provider.j
 import type { ChangeSet } from "../../src/domain/verification/checks.js";
 import { runFullCheck } from "../helpers/full-check.js";
 
+const go = execFileSync("sh", ["-c", "command -v go"], { encoding: "utf8" }).trim();
+const listPackages = `  "list "*) exec ${JSON.stringify(go)} "$@" ;;`;
+
+const gremlins060 = "\nrequire github.com/go-gremlins/gremlins v0.6.0\n";
+const oldModule = "module example.com/svc\n\ngo 1.26\n" + gremlins060;
+
 const cleanups: (() => Promise<void>)[] = [];
 
-/** Railguard's cache root for the test: the mutation cache lives there, never in the user's. */
+/** Isolate any accidental writes to the user's cache. */
 let cacheHome = "";
 
 beforeEach(async () => {
@@ -35,12 +42,12 @@ async function module(gremlinsExit: number) {
   const bin = join(root, ".bin");
   await mkdir(join(root, "internal/port"), { recursive: true });
   await mkdir(bin);
-  await writeFile(join(root, "go.mod"), "module example.com/svc\n\ngo 1.26\n");
+  await writeFile(join(root, "go.mod"), oldModule);
   await writeFile(join(root, "internal/port/port.go"), "package port\n\n// Reader reads.\ntype Reader interface{ Read() }\n");
   await writeFile(join(bin, "go"), [
     "#!/bin/sh",
     'case "$*" in',
-    '  "list -e -f {{.Dir}} "*) echo "$PWD/internal/port" ;;',
+    listPackages,
     `  *" unleash "*) echo "No results to report."; exit ${gremlinsExit} ;;`,
     "esac",
     "exit 0",
@@ -91,7 +98,7 @@ async function reportingModule(gremlins = "", report = gremlinsReport) {
   const bin = join(root, ".bin");
   await mkdir(join(root, "calc"), { recursive: true });
   await mkdir(bin);
-  await writeFile(join(root, "go.mod"), `module example.com/svc\n\ngo 1.26\n${gremlins}`);
+  await writeFile(join(root, "go.mod"), `module example.com/svc\n\ngo 1.26\n${gremlins || gremlins060}`);
   await writeFile(join(root, "calc/calc.go"), [
     "package calc", "", "// Max returns the larger value.", "func Max(a, b int) int {", "\tif a > b {", "\t\treturn a",
     "\t}", "\treturn b", "}", "", "// Neg negates a value.", "func Neg(a int) int {", "\treturn -a", "}", "",
@@ -99,7 +106,8 @@ async function reportingModule(gremlins = "", report = gremlinsReport) {
   await writeFile(join(bin, "go"), [
     "#!/bin/sh",
     'case "$*" in',
-    '  "list -e -f {{.Dir}} "*) echo "$PWD/calc"; exit 0 ;;',
+    `  "run "*) exec ${JSON.stringify(go)} "$@" ;;`,
+    listPackages,
     "  *\" unleash \"*)",
     `    printf '%s\\n' "$*" >> ${JSON.stringify(join(root, ".gremlins-args"))}`,
     `    printf '%s\\n' "$GOCACHE" >> ${JSON.stringify(join(root, ".gremlins-cache"))}`,
@@ -118,6 +126,26 @@ async function reportingModule(gremlins = "", report = gremlinsReport) {
 }
 
 describe("go-mutation on a real Gremlins report", () => {
+  it.each([
+    ["empty file", "", "failed", 1],
+    ["truncated report", '{"go_module":"example.com/svc","files":[', "failed", 1],
+    ["missing file list", "{}", "failed", 1],
+    ["missing mutations", '{"files":[{"file_name":"calc/calc.go"}]}', "failed", 1],
+    ["unknown status", '{"files":[{"file_name":"calc.go","mutations":[{"status":"UNKNOWN","type":"A","line":1,"column":1}]}]}', "failed", 1],
+    ["dry run", '{"files":[{"file_name":"calc.go","mutations":[{"status":"RUNNABLE","type":"A","line":1,"column":1}]}]}', "failed", 1],
+    ["no mutants", '{"go_module":"example.com/svc","files":[]}', "passed", 0],
+  ] as const)("distinguishes absent evidence from zero mutations in both modes: %s", async (_, contents, status, code) => {
+    const report = join(cacheHome, "report.json");
+    await writeFile(report, contents);
+    const { root, environment, changes } = await reportingModule("", report);
+    const provider = new GoCheckProvider(new NodeProcessRunner());
+    const full = await runFullCheck(root, provider, "go-mutation", {}, environment);
+    vi.stubEnv("PATH", environment.PATH);
+    const changed = await provider.run("go-mutation", { repositoryRoot: root, unitRoot: ".", params: {}, inputs: {}, changes });
+
+    expect({ full, changed }).toMatchObject({ full: { code }, changed: { status } });
+  });
+
   it("fails on lived and not covered mutants and runs every test with the default CPU count", async () => {
     const { root, environment, changes, args } = await reportingModule();
     const provider = new GoCheckProvider(new NodeProcessRunner());
@@ -147,88 +175,28 @@ describe("go-mutation on a real Gremlins report", () => {
 });
 
 describe("go-mutation build cache", () => {
-  it("builds mutants in a cache of their own and removes it, in the verify script and on a change", async () => {
+  it("isolates overlapping runs, cleans up after survivors and leaves the caller's cache alone", async () => {
     const { root, environment, changes, caches } = await reportingModule();
     const shared = join(root, ".shared-go-build");
+    await mkdir(shared);
+    await writeFile(join(shared, "unrelated"), "keep");
+    vi.stubEnv("PATH", environment.PATH);
+    vi.stubEnv("GOCACHE", shared);
     const provider = new GoCheckProvider(new NodeProcessRunner());
-
-    await runFullCheck(root, provider, "go-mutation", {}, { ...environment, GOCACHE: shared });
-    const previous = { PATH: process.env.PATH, GOCACHE: process.env.GOCACHE };
-    process.env.PATH = environment.PATH;
-    process.env.GOCACHE = shared;
-    try {
-      await provider.run("go-mutation", { repositoryRoot: root, unitRoot: ".", params: {}, inputs: {}, changes });
-    } finally {
-      for (const [name, value] of Object.entries(previous)) {
-        if (value === undefined) delete process.env[name];
-        else process.env[name] = value;
-      }
+    const run = () => provider.run("go-mutation", { repositoryRoot: root, unitRoot: ".", params: {}, inputs: {}, changes });
+    const [full, first, second] = await Promise.all([runFullCheck(root, provider, "go-mutation"), run(), run()]);
+    expect(full).toMatchObject({ code: 1, output: expect.stringContaining("3 mutant(s) survived") });
+    expect(first.status).toBe("failed");
+    expect(second.status).toBe("failed");
+    const used = await caches();
+    expect(new Set(used).size).toBe(3);
+    for (const cache of used) {
+      expect(cache).not.toBe(shared);
+      expect(existsSync(cache)).toBe(false);
     }
-    const [script, change] = await caches();
-    expect(script).not.toBe("");
-    expect(script).not.toBe(shared);
-    expect(existsSync(script!)).toBe(false);
-    // A change judges its mutants in Railguard's own cache, which keeps what the tests built.
-    const kept = join(cacheHome, "railguard", "go-mutation");
-    expect(change).toBe(kept);
-    expect(existsSync(kept)).toBe(true);
-    expect(existsSync(join(kept, "mutant"))).toBe(false);
-    expect(existsSync(`${kept}.lock`)).toBe(false);
+    expect(await readFile(join(shared, "unrelated"), "utf8")).toBe("keep");
     expect(existsSync(join(shared, "mutant"))).toBe(false);
-  });
-
-  it("builds in a cache of its own while another live run holds Railguard's", async () => {
-    const { root, environment, changes, caches } = await reportingModule();
-    const lock = join(cacheHome, "railguard", "go-mutation.lock");
-    await mkdir(lock, { recursive: true });
-    await writeFile(join(lock, "owner"), `${process.pid} another-run`);
-    const previous = process.env.PATH;
-    process.env.PATH = environment.PATH;
-    try {
-      await new GoCheckProvider(new NodeProcessRunner()).run("go-mutation", { repositoryRoot: root, unitRoot: ".", params: {}, inputs: {}, changes });
-    } finally {
-      process.env.PATH = previous;
-    }
-    const [used] = await caches();
-    expect(used).not.toBe(join(cacheHome, "railguard", "go-mutation"));
-    expect(existsSync(used!)).toBe(false);
-    expect(existsSync(lock)).toBe(true);
-  });
-
-  it("leaves the cache alone once another run has taken its lock", async () => {
-    const { root, environment, changes } = await reportingModule();
-    // While gremlins runs, another run takes the lock over.
-    const go = join(root, ".bin", "go");
-    await writeFile(go, (await readFile(go, "utf8")).replace(
-      ': > "$GOCACHE/mutant"',
-      ': > "$GOCACHE/mutant" && printf "%s" "4242 another-run" > "$GOCACHE.lock/owner"',
-    ));
-    const previous = process.env.PATH;
-    process.env.PATH = environment.PATH;
-    try {
-      await new GoCheckProvider(new NodeProcessRunner()).run("go-mutation", { repositoryRoot: root, unitRoot: ".", params: {}, inputs: {}, changes });
-    } finally {
-      process.env.PATH = previous;
-    }
-    const kept = join(cacheHome, "railguard", "go-mutation");
-    expect(existsSync(join(kept, "mutant"))).toBe(true);
-    expect(await readFile(join(`${kept}.lock`, "owner"), "utf8")).toBe("4242 another-run");
-  });
-
-  it("takes over a lock whose run is gone", async () => {
-    const { root, environment, changes, caches } = await reportingModule();
-    const lock = join(cacheHome, "railguard", "go-mutation.lock");
-    await mkdir(lock, { recursive: true });
-    await writeFile(join(lock, "owner"), "2147483646 a-run-that-is-gone");
-    const previous = process.env.PATH;
-    process.env.PATH = environment.PATH;
-    try {
-      await new GoCheckProvider(new NodeProcessRunner()).run("go-mutation", { repositoryRoot: root, unitRoot: ".", params: {}, inputs: {}, changes });
-    } finally {
-      process.env.PATH = previous;
-    }
-    expect(await caches()).toEqual([join(cacheHome, "railguard", "go-mutation")]);
-    expect(existsSync(lock)).toBe(false);
+    expect(existsSync(join(cacheHome, "railguard", "go-mutation"))).toBe(false);
   });
 });
 
@@ -240,11 +208,12 @@ describe("go-mutation in a repository whose path holds a space", () => {
     const unleashed = join(root, ".unleashed");
     await mkdir(join(root, "internal/port"), { recursive: true });
     await mkdir(bin);
-    await writeFile(join(root, "go.mod"), "module example.com/svc\n\ngo 1.26\n");
+    await writeFile(join(root, "go.mod"), oldModule);
+    await writeFile(join(root, "internal/port/types.go"), "package port\ntype User int\n");
     await writeFile(join(bin, "go"), [
       "#!/bin/sh",
       'case "$*" in',
-      '  "list -e -f {{.Dir}} "*) echo "$PWD/internal/port" ;;',
+      listPackages,
       `  *" unleash "*) for last; do :; done; echo "$last" >> ${JSON.stringify(unleashed)} ;;`,
       "esac",
       "exit 0",
@@ -261,10 +230,6 @@ describe("go-mutation in a repository whose path holds a space", () => {
   });
 });
 
-/**
- * Two packages whose `go` stands in for the toolchain: `go test -c` leaves a dependency build in
- * GOCACHE, and gremlins records what it finds there before it leaves a mutant build of its own.
- */
 async function twoPackageModule() {
   const root = await realpath(await mkdtemp(join(tmpdir(), "railguard-mutation-")));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
@@ -275,15 +240,13 @@ async function twoPackageModule() {
     await writeFile(join(root, name, `${name}.go`), `package ${name}\n\n// Neg negates.\nfunc Neg(a int) int { return -a }\n`);
   }
   await mkdir(bin);
-  await writeFile(join(root, "go.mod"), "module example.com/svc\n\ngo 1.26\n");
+  await writeFile(join(root, "go.mod"), oldModule);
   await writeFile(join(bin, "go"), [
     "#!/bin/sh",
     'case "$*" in',
-    '  "list -e -f {{.Dir}} "*) printf \'%s\\n\' "$PWD/one" "$PWD/two"; exit 0 ;;',
-    '  "test -c "*) mkdir -p "$GOCACHE" && : > "$GOCACHE/dependency"; exit 0 ;;',
-    "  *\" unleash \"*)",
-    `    { [ -e "$GOCACHE/dependency" ] && echo dependency; [ -e "$GOCACHE/mutant" ] && echo mutant; echo end; } >> ${JSON.stringify(seen)}`,
-    '    sleep 1; : > "$GOCACHE/mutant"; exit 0 ;;',
+    listPackages,
+    `  "test -c "*) echo warmup >> ${JSON.stringify(seen)} ;;`,
+    `  *" unleash "*) mkdir -p "$GOCACHE"; echo "$GOCACHE" >> ${JSON.stringify(seen)} ;;`,
     "esac",
     "exit 0",
     "",
@@ -300,23 +263,20 @@ async function twoPackageModule() {
 }
 
 describe("go-mutation build cache between packages", () => {
-  it("keeps what the tests build and removes each package's mutant builds before the next", async () => {
-    const expected = ["dependency", "end", "dependency", "end"];
+  it("reuses a private cache across packages without prebuilding the tests", async () => {
+    const provider = new GoCheckProvider(new NodeProcessRunner());
     const verify = await twoPackageModule();
-    await runFullCheck(verify.root, new GoCheckProvider(new NodeProcessRunner()), "go-mutation", {}, verify.environment);
-    expect(await verify.seen()).toEqual(expected);
-
+    expect(await runFullCheck(verify.root, provider, "go-mutation", {}, verify.environment)).toMatchObject({ code: 0 });
     const change = await twoPackageModule();
-    const previous = process.env.PATH;
-    process.env.PATH = change.environment.PATH;
-    try {
-      await new GoCheckProvider(new NodeProcessRunner()).run("go-mutation", {
-        repositoryRoot: change.root, unitRoot: ".", params: {}, inputs: {}, changes: change.changes,
-      });
-    } finally {
-      process.env.PATH = previous;
+    vi.stubEnv("PATH", change.environment.PATH);
+    expect(await provider.run("go-mutation", {
+      repositoryRoot: change.root, unitRoot: ".", params: {}, inputs: {}, changes: change.changes,
+    })).toMatchObject({ status: "passed" });
+    for (const run of [verify, change]) {
+      const seen = await run.seen();
+      expect(seen).toEqual([expect.any(String), seen[0]]);
+      expect(existsSync(seen[0]!)).toBe(false);
     }
-    expect(await change.seen()).toEqual(expected);
   });
 });
 
@@ -336,6 +296,26 @@ describe("go-mutation against a base", () => {
       process.env.PATH = previous;
     }
   }
+
+  it("uses Go's selected Gremlins version even when the modfile excludes a newer version", async () => {
+    const { root, environment, changes } = await module(0);
+    await writeFile(join(root, "go.mod"), oldModule + "exclude github.com/go-gremlins/gremlins v0.9.1\n");
+    vi.stubEnv("PATH", environment.PATH);
+    const provider = new GoCheckProvider(new NodeProcessRunner());
+    expect.soft(await runFullCheck(root, provider, "go-mutation")).toMatchObject({ code: 0 });
+    expect(await provider.run("go-mutation", { repositoryRoot: root, unitRoot: ".", params: {}, inputs: {}, changes }))
+      .toMatchObject({ status: "passed" });
+  });
+
+  it("requires a report from Gremlins v0.9.1 even without a diff", async () => {
+    const { root, environment, changes } = await module(0);
+    await writeFile(join(root, "go.mod"), `module example.com/svc\n\ngo 1.26\n${gremlins091}`);
+    vi.stubEnv("PATH", environment.PATH);
+    const provider = new GoCheckProvider(new NodeProcessRunner());
+    expect(await runFullCheck(root, provider, "go-mutation")).toMatchObject({ code: 1, output: expect.stringContaining("no report") });
+    expect(await provider.run("go-mutation", { repositoryRoot: root, unitRoot: ".", params: {}, inputs: {}, changes }))
+      .toMatchObject({ status: "failed", summary: expect.stringContaining("Gremlins report") });
+  });
 
   it("mutates only the changed lines with Gremlins v0.9.1, without the project's whole-package thresholds", async () => {
     const { outcome, runs } = await judge(gremlins091);
@@ -395,7 +375,7 @@ async function switchModule(profile?: string) {
   const bin = join(root, ".bin");
   await mkdir(join(root, "conflict"), { recursive: true });
   await mkdir(bin);
-  await writeFile(join(root, "go.mod"), "module example.com/svc\n\ngo 1.26\n");
+  await writeFile(join(root, "go.mod"), oldModule);
   await writeFile(join(root, "conflict/conflict.go"), [
     "package conflict", "", 'import "errors"', "", "// ErrConflict reports a version that changed since it was read.",
     'var ErrConflict = errors.New("conflict")', "", "// Check returns the version when it is still the one seen.",
@@ -409,7 +389,6 @@ async function switchModule(profile?: string) {
     '\t\tt.Fatalf("got %v, want ErrConflict", err)', "\t}", "\tif _, err := Check(nil, -1, -1); !errors.Is(err, ErrConflict) {",
     '\t\tt.Fatalf("got %v, want ErrConflict", err)', "\t}", "}", "",
   ].join("\n"));
-  const realGo = (await new NodeProcessRunner().run("sh", ["-c", "command -v go"], { cwd: root })).stdout.trim();
   await writeFile(join(bin, "go"), [
     "#!/bin/sh",
     'case "$*" in',
@@ -423,7 +402,7 @@ async function switchModule(profile?: string) {
       `    cp ${JSON.stringify(profile)} "$out"; exit 0 ;;`,
     ]),
     "esac",
-    `exec ${JSON.stringify(realGo)} "$@"`,
+    `exec ${JSON.stringify(go)} "$@"`,
     "",
   ].join("\n"));
   await chmod(join(bin, "go"), 0o755);
