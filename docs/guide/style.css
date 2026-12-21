@@ -1,0 +1,253 @@
+@font-face {
+  font-family: Geist;
+  src: url("assets/geist.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Pixel";
+  src: url("assets/geist-pixel-square.woff2") format("woff2");
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+  --bg: #090a0a;
+  --ink: #f6f7f6;
+  --body: #b5b9b8;
+  --muted: #969c9b;
+  --line: #303333;
+  --green: #66efb0;
+  --pixel: "Geist Pixel", monospace;
+  --mono: ui-monospace, "SFMono-Regular", "Liberation Mono", monospace;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.5 Geist, system-ui, sans-serif;
+  letter-spacing: -.015em;
+}
+* { box-sizing: border-box }
+body, h1, h2, pre, p, ul, dl, dd { margin: 0 }
+a { text-decoration: none; color: inherit }
+a:hover, button:hover, summary:hover { color: var(--green) }
+button, select, input { color: inherit; font: inherit; cursor: pointer }
+button { background: none; border: 0; padding: 0; letter-spacing: inherit }
+button, a, select { touch-action: manipulation }
+button, a, select, summary { transition: color .15s, background-color .15s, border-color .15s }
+:focus-visible { outline: 2px solid var(--green); outline-offset: 5px }
+::selection { color: #001a0d; background: var(--green) }
+.wrap { width: min(89%, 1160px); margin-inline: auto }
+.skip, .sr-only { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
+.skip:focus { clip-path: none; width: auto; height: auto; padding: 1rem; background: var(--bg) }
+
+header, footer, nav, .brand, .languages, .github, .actions, .actions a, .controls, .setup {
+  display: flex;
+  align-items: center;
+}
+header, footer { height: 82px; gap: clamp(22px, 3.1vw, 44px); font-size: .935rem }
+header { border-bottom: 1px solid var(--line) }
+.brand { margin-right: auto; gap: 10px; font-size: 1.49rem; font-weight: 700; letter-spacing: -.055em }
+nav { gap: clamp(18px, 2.4vw, 38px) }
+nav, footer { color: #cfd2d1 }
+nav span { color: var(--muted) }
+.languages { gap: 9px; font: 500 .83rem var(--mono); color: var(--body) }
+.languages a { padding-block: 10px }
+.languages span { color: #646767 }
+.languages [aria-current] { color: var(--green) }
+.github, .actions a, select { border: 1px solid #454849; border-radius: 7px }
+.github { gap: 9px; height: 39px; padding: 0 14px; font-weight: 500 }
+.github:hover, .actions a:last-child:hover, select:hover { background: #161919; border-color: #69706e; color: white }
+.github img, .stacks img { filter: brightness(0) invert(1) }
+
+.hero {
+  display: grid;
+  grid-template-columns: 56% 44%;
+  align-items: center;
+  padding-block: clamp(72px, 7.3vw, 112px);
+}
+h1, h2 { font-weight: 620; letter-spacing: -.06em; line-height: 1.08 }
+h1 { font-size: clamp(2.5rem, 5.7vw, 74px) }
+h1 span { display: block }
+.pixel {
+  color: var(--green);
+  font: 400 .99em/1.15 var(--pixel);
+  letter-spacing: -.045em;
+  margin-top: .035em;
+}
+.hero p { max-width: 26em; margin: 24px 5% 0 0; font-size: clamp(1rem, 1.53vw, 1.23rem); line-height: 1.47 }
+.actions { gap: 14px; margin-top: 34px }
+.actions a { gap: 11px; padding-inline: 22px; height: 49px; font-size: 1rem; font-weight: 510 }
+.actions .primary { background: var(--green); border-color: var(--green); color: #071d13; font-weight: 630 }
+.primary:hover { background: #91ffcd; border-color: #91ffcd }
+.primary span:last-child { font-size: 1.35em; line-height: 1 }
+.matrix {
+  position: relative;
+  aspect-ratio: 1.4;
+  display: grid;
+  place-items: center;
+  color: var(--green);
+}
+.matrix::before {
+  content: "";
+  position: absolute;
+  inset: -5% -6%;
+  background: radial-gradient(#484d4a .88px, transparent 1.2px) center / 15px 15px;
+  mask-image: radial-gradient(ellipse, #000 24%, transparent 75%);
+}
+.matrix svg { width: 72%; position: relative }
+
+.stacks {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  padding: 0;
+  border-block: 1px solid var(--line);
+  height: 86px;
+  font-size: clamp(.9rem, 1.5vw, 1.12rem);
+  font-weight: 520;
+  color: #dedfdf;
+}
+.stacks li { flex: 1 0 auto; display: flex; justify-content: center; align-items: center; gap: .75em; height: 32% }
+.stacks li + li { border-left: 1px solid var(--line) }
+.stacks img { opacity: .9; object-fit: contain }
+.stacks li:first-child img { margin-inline: -5px }
+
+section { padding-block: clamp(48px, 5vw, 70px); border-bottom: 1px solid var(--line) }
+h2 { font-size: clamp(2rem, 3.36vw, 2.75rem); line-height: 1.15; letter-spacing: -.05em }
+p, .setup { font-size: clamp(1rem, 1.4vw, 1.13rem); color: var(--body); margin-top: 10px; text-wrap: pretty }
+.demo { display: grid; grid-template-columns: 27% 73%; align-items: center; margin-top: 34px }
+.steps { display: grid; gap: clamp(12px, 1.6vw, 24px) }
+.steps button {
+  display: flex;
+  align-items: baseline;
+  text-align: left;
+  color: var(--body);
+  padding: 8px 10px 8px 17px;
+  border-left: 2px solid #414643;
+  font-weight: 510;
+  font-size: clamp(1rem, 1.55vw, 1.25rem);
+  gap: .78em;
+}
+.steps button:hover { color: var(--ink); border-color: currentColor }
+.steps [aria-current] { border-color: var(--green); color: var(--green) }
+.steps button span:first-child { font: 400 1em var(--pixel) }
+
+.terminal, .command { overflow: hidden; border: 1px solid #404645; border-radius: 10px }
+.terminal { background: #080c0f }
+.bar { height: 40px; background: #191d1e; display: flex; align-items: center; color: #d3d8d6; font: .8rem var(--mono) }
+.bar span { margin: 0 58px 0 38px; height: 11px; width: 11px; border-radius: 50%; background: #ffc953; box-shadow: -18px 0 #ff675f, 18px 0 #45cf74 }
+video { display: block; width: 100%; height: auto; cursor: pointer }
+dialog { width: min(98vw, 1650px); max-width: none; background: transparent; border: 0; padding: 0 }
+dialog::backdrop { background: #000e }
+html:has(dialog[open]) { overflow: hidden }
+dialog video { max-height: calc(100dvh - 136px) }
+dialog .enlarge, .demo > .terminal .close { display: none }
+.controls { border-top: 1px solid #252b2b; height: 50px; padding: 0 7px; gap: 14px }
+.controls button, .copy { display: grid; place-items: center; width: 44px; height: 44px; flex-shrink: 0 }
+#play.playing .play, #play:not(.playing) .pause { display: none }
+.time { font: .82rem var(--mono); white-space: nowrap }
+input[type="range"] { flex: 1; min-width: 0; height: 26px; accent-color: var(--green); margin-inline: 5px; cursor: pointer }
+details { margin: 14px 0 0 27%; font-size: .93rem; color: var(--body) }
+summary { width: fit-content; cursor: pointer; color: var(--muted) }
+details p { font-size: 1rem }
+pre, code { font-family: var(--mono); letter-spacing: -.018em }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.8 }
+details pre { margin-top: 14px; color: var(--ink) }
+.failure { color: #ff8787 }
+.success, dd code, .command span { color: var(--green) }
+
+dl { margin-top: 28px }
+dl div, dd { display: grid; align-items: center; gap: 16px }
+dl div { grid-template-columns: 21% 1fr; border-top: 1px solid var(--line); padding: 18px 0 }
+dl div:last-child { padding-bottom: 0 }
+dt { font-weight: 580; font-size: 1.04rem }
+dd { grid-template-columns: 35% 1fr }
+dd span { color: var(--body) }
+dd code { font-size: clamp(.81rem, 1.17vw, .97rem) }
+.command { margin-top: 14px; background: #101313; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 16px 12px 16px 22px; font-size: clamp(.85rem, 1.25vw, 1rem) }
+.copy { position: relative; border-radius: 5px }
+.copy:hover { background: #202524 }
+.copy::before, .copy::after { content: ""; position: absolute; width: 12px; height: 14px; border: 1.5px solid; border-radius: 3px; translate: -2px -2px }
+.copy::after { background: #101313; translate: 2px 2px }
+.copy.copied::before { color: var(--green); width: 8px; height: 16px; border-width: 0 2px 2px 0; rotate: 45deg; translate: 0 -2px; border-radius: 0 }
+.copy.copied::after { display: none }
+.setup { margin-top: 26px; gap: 14px; justify-content: space-between }
+select { padding: 8px 10px; font-size: .93rem; color: var(--ink); background: #101313 }
+.hint { font-size: .95rem; margin-top: 18px; overflow-wrap: anywhere }
+.hint a { color: var(--ink); text-decoration: underline; text-underline-offset: 3px }
+.hint a:hover { color: var(--green) }
+footer { height: 90px }
+footer .brand { color: var(--ink); font-size: 1.25rem }
+
+@media (max-width: 1030px) {
+  .wrap { width: 91% }
+  .hero { grid-template-columns: 60% 40% }
+  .matrix svg { width: 82% }
+  .demo { grid-template-columns: 31% 69% }
+  details { margin-left: 31% }
+  dl div { grid-template-columns: 23% 1fr }
+  dd { grid-template-columns: 1fr; gap: 4px }
+  dd code { font-size: .95rem }
+  .actions a { height: 45px; padding-inline: 17px }
+}
+@media (max-width: 800px) {
+  header { height: 68px; gap: 20px }
+  nav a:first-child, .github span { display: none }
+  .github { padding: 10px }
+  .hero { padding-block: 58px }
+  .hero p { margin-right: 0 }
+  .steps { gap: 9px }
+  .steps button { gap: .5em; padding: 8px 6px 8px 10px }
+  .stacks li { gap: .5em }
+  .stacks { height: 74px }
+  dl div { grid-template-columns: 26% 1fr }
+}
+@media (max-width: 690px) {
+  .wrap { width: calc(100% - 40px) }
+  nav { display: none }
+  .brand { font-size: 1.27rem; gap: 6px }
+  .brand img { width: 29px }
+  header .github { border: none; padding: 0 4px }
+  .github img { width: 22px; height: 22px }
+  .languages { gap: 6px }
+  .hero { display: block; padding: 56px 0 44px }
+  .matrix { display: none }
+  h1 { font-size: clamp(1.8rem, 10.3vw, 3.8rem) }
+  .hero p { margin-top: 20px; max-width: 32em; font-size: 1.045rem }
+  .actions { margin-top: 26px; gap: 10px }
+  .actions a { padding-inline: 16px; gap: 9px; font-size: .97rem }
+  .stacks { height: 90px; font-size: clamp(.66rem, 3vw, .8rem) }
+  .stacks li { flex: 1 1 20%; flex-direction: column; gap: 7px; height: auto }
+  .stacks li + li { border: 0 }
+  .stacks img { height: 22px; width: 24px }
+  .stacks li:first-child img { scale: 1.95 }
+  section { padding: 40px 0 }
+  h2 { font-size: clamp(1.7rem, 7vw, 2.3rem) }
+  .demo { grid-template-columns: 1fr; gap: 15px; margin-top: 24px }
+  .steps { display: flex; gap: 10px }
+  .steps button { flex: 1; flex-direction: column; gap: 3px; border: none; border-top: 2px solid #414643; padding: 9px 0 0; font-size: .86rem; line-height: 1.3 }
+  .steps button[aria-current] { border-color: currentColor }
+  .steps button span:first-child { font-size: 1rem }
+  .bar { height: 31px; font-size: .68rem }
+  .bar span { width: 8px; height: 8px; margin: 0 44px 0 26px; box-shadow: -13px 0 #ff675f, 13px 0 #45cf74 }
+  .controls { height: 42px; padding: 0; gap: 3px }
+  .controls svg { width: 15px }
+  .time { font-size: .71rem }
+  details { margin-left: 0 }
+  details pre, .command { font-size: .79rem }
+  dl { margin-top: 22px }
+  dl div { grid-template-columns: 1fr; gap: 5px; padding-block: 14px }
+  dd { font-size: .94rem }
+  .setup { align-items: start; flex-direction: column; gap: 8px }
+  .command { align-items: start; padding: 14px 10px 14px 14px; gap: 5px }
+  .copy { margin: -8px -7px 0 0 }
+  .hint { font-size: .89rem }
+  footer { font-size: .85rem; gap: 16px }
+  footer .brand { font-size: 1.08rem }
+  footer img { width: 24px }
+}
+@media (max-width: 380px) {
+  .actions a { padding-inline: 11px; gap: 7px; font-size: .9rem }
+  footer { gap: 12px }
+  footer .brand img { display: none }
+}

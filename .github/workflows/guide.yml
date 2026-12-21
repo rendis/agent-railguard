@@ -1,5 +1,4 @@
-# Publishes the visual guide (docs/guide) to GitHub Pages.
-name: Guide
+name: GitHub Pages
 
 on:
   push:
