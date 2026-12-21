@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -11,6 +11,7 @@ import { executableManifest, sourceModes } from "../../src/catalog/source-modes.
 import { relativePosixPath } from "../../src/domain/shared/types.js";
 import { GoCheckProvider } from "../../src/adapters/stack/go/go-check-provider.js";
 import { NodeProcessRunner } from "../../src/adapters/platform/process/node-process-runner.js";
+import { CommandCheckProvider } from "../../src/adapters/verification/command-check-provider.js";
 import { runFullCheck } from "../helpers/full-check.js";
 
 const execute = promisify(execFile);
@@ -31,6 +32,29 @@ async function git(root: string, ...args: string[]): Promise<string> {
 }
 
 describe("Windows support", () => {
+  async function runCommand(root: string, command: string) {
+    return new CommandCheckProvider(new NodeProcessRunner()).run("command", {
+      repositoryRoot: root, unitRoot: ".", params: { input: "test_command" },
+      inputs: { test_command: [command] },
+      changes: { base: null, baseRef: null, files: new Map([["a.ts", "all"]]), deleted: [], staged: false },
+    });
+  }
+
+  it("honors the last command beyond the Git Bash argument limit", { tags: ["portable"] }, async () => {
+    const root = await directory();
+    const prefix = `true # ${"x".repeat(11000)}\n`;
+    expect((await runCommand(root, prefix + "exit 1")).status).toBe("failed");
+    expect((await runCommand(root, prefix + "exit 0")).status).toBe("passed");
+  });
+
+  it("preserves Go string escapes in a quoted here-document", { tags: ["portable"] }, async () => {
+    const root = await directory();
+    const source = String.raw`var name = regexp.MustCompile("^Test($|[^\\p{Ll}])")`;
+    const result = await runCommand(root, `cat > main.go <<'GO'\n${source}\nGO\n`);
+    expect(result.status).toBe("passed");
+    expect(await readFile(join(root, "main.go"), "utf8")).toBe(source + "\n");
+  });
+
   it("compares file modes only where the file system carries permission bits", () => {
     expect(sameFileMode(0o644, 0o755, true)).toBe(false);
     expect(sameFileMode(0o755, 0o755, true)).toBe(true);

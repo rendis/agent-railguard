@@ -14,6 +14,7 @@ import {
   type CheckRequest,
   type FullCheck,
   type FullCheckRequest,
+  type ProcessOptions,
   type ProcessResult,
   type ProcessRunner,
 } from "../../../domain/verification/checks.js";
@@ -24,7 +25,7 @@ import {
   coveragePercent,
   lineRanges,
 } from "../../../domain/verification/coverage.js";
-import { posixShell } from "../../platform/process/posix-shell.js";
+import { runShell } from "../../platform/process/posix-shell.js";
 import caseHeadersSource from "./case-headers.go";
 import coverageFiles from "./coverage-files.sh";
 import { coverProfileLines, isGeneratedGoSource, parseCoverProfile } from "./go-coverage.js";
@@ -275,10 +276,9 @@ class GoUnit {
       const pending = unmeasured.filter(file => !coverage.has(file) && !missing.has(file));
       if (pending.length) {
         await writeFile(paths, pending.map(file => `${modulePath}/${file}\n`).join(""));
-        const probe = await this.#run(posixShell(), [
-          "-c", `${coverageFiles}\nrailguard_go_coverage_files "$@"`, "go-coverage",
+        const probe = await runShell(this.#process, `${coverageFiles}\nrailguard_go_coverage_files "$@"`, this.#options(5 * minute), [
           modulePath, "changed", paths, ...(tags ? [`-tags=${tags}`] : []), ...coverPackages,
-        ], 5 * minute);
+        ]);
         if (probe.exitCode !== 0) return failed("Could not inspect changed Go sources", processDetails(probe));
         for (const file of lines(completeStdout(probe, "The missing Go sources"))) missing.add(file);
       }
@@ -541,7 +541,7 @@ class GoUnit {
     const packages = this.#input("packages", ["disabled"]).filter((value) => value !== "disabled");
     if (packages.length === 0) return skipped("No end-to-end package configured");
     if (this.#changed.size === 0 && !this.#deleted.length && !this.#request.inheritedChange) return skipped("Module unchanged");
-    const result = await this.#run(posixShell(), ["-c", `${goE2eRunner}\nrailguard_go_e2e "$@"`, "go-e2e", ...packages], 60 * minute);
+    const result = await runShell(this.#process, `${goE2eRunner}\nrailguard_go_e2e "$@"`, this.#options(60 * minute), packages);
     const [summary, ...details] = lines(completeStdout(result, "The Go end-to-end verdict"));
     if (!summary) return unavailable("Could not run the Go end-to-end suite", processDetails(result));
     if (result.exitCode === 0) return passed(summary, details);
@@ -557,7 +557,7 @@ class GoUnit {
       if (check.kind === "skipped") return skipped(check.reason);
       const files = this.#changedGoFiles().filter(file => isProductionGoFile(file) && existsSync(join(this.#dir, file)));
       await writeFile(listing, JSON.stringify(files));
-      const result = await this.#run(posixShell(), ["-c", [...check.helpers ?? [], check.body].join("\n")], 5 * minute);
+      const result = await runShell(this.#process, [...check.helpers ?? [], check.body].join("\n"), this.#options(5 * minute));
       const [summary, ...details] = lines(completeStdout(result, "The Go import verdict"));
       if (!summary) return unavailable("Could not check Go imports", processDetails(result));
       if (result.exitCode !== 0) return failed(summary, details);
@@ -676,12 +676,16 @@ class GoUnit {
     timeoutMs: number,
     env?: Readonly<Record<string, string>>,
   ): Promise<ProcessResult> {
-    return await this.#process.run(command, args, {
+    return this.#process.run(command, args, this.#options(timeoutMs, env));
+  }
+
+  #options(timeoutMs: number, env?: Readonly<Record<string, string>>): ProcessOptions {
+    return {
       cwd: this.#dir,
       timeoutMs,
       ...(env === undefined ? {} : { env }),
       ...(this.#request.signal === undefined ? {} : { signal: this.#request.signal }),
-    });
+    };
   }
 }
 

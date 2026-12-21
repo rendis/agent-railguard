@@ -1,6 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import type { ProcessOptions, ProcessResult, ProcessRunner } from "../../../domain/verification/checks.js";
 
 let windowsShell: string | undefined;
 
@@ -9,6 +12,26 @@ export function posixShell(platform: NodeJS.Platform = process.platform): string
   if (platform !== "win32") return "sh";
   windowsShell ??= findWindowsShell();
   return windowsShell;
+}
+
+/** Git for Windows can truncate a -c argument or collapse backslashes in it. */
+export async function runShell(
+  runner: ProcessRunner,
+  body: string,
+  options: ProcessOptions,
+  args: readonly string[] = [],
+): Promise<ProcessResult> {
+  if (process.platform !== "win32") {
+    return runner.run("sh", ["-c", body, "sh", ...args], options);
+  }
+  const directory = await mkdtemp(join(tmpdir(), "railguard-shell-"));
+  try {
+    const script = join(directory, "check.sh");
+    await writeFile(script, body, { flag: "wx" });
+    return await runner.run(posixShell(), [script, ...args], options);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 
 /**

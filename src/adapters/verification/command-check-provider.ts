@@ -23,7 +23,7 @@ import {
   lineRanges,
 } from "../../domain/verification/coverage.js";
 import { scriptExit, shellQuote } from "../../domain/verification/verify-script.js";
-import { posixShell } from "../platform/process/posix-shell.js";
+import { runShell } from "../platform/process/posix-shell.js";
 import javaBuild from "../stack/java/build.sh";
 import cargoBuild from "../stack/rust/build.sh";
 import coverageScript from "./reports/coverage.sh";
@@ -217,7 +217,7 @@ export class CommandCheckProvider implements CheckProvider {
     // RAILGUARD_CHANGED tells a command it judges a change, where only the touched units run: it
     // then takes in the modules that depend on its own. The verify script runs every unit.
     const body = [...toolPath(request), command].join("\n");
-    return this.#process.run(posixShell(), ["-c", body], {
+    return runShell(this.#process, body, {
       cwd,
       timeoutMs: 30 * minute,
       env: { RAILGUARD_CHANGED: "1" },
