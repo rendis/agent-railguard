@@ -386,6 +386,26 @@ describe("line coverage", () => {
 });
 
 describe("JaCoCo XML", () => {
+  it.each([
+    [0, 2, 0],
+    [1, 2, 1],
+    [0, 3, 1],
+  ])("checks JaCoCo BRANCH totals against all rows (missed %i, covered %i)", async (missed, covered, code) => {
+    const report = `<report name="app"><package name=""><sourcefile name="A.java">
+      <line nr="1" ci="1" mb="0" cb="0"/><line nr="2" ci="3" mb="0" cb="2"/>
+      <counter type="BRANCH" missed="${missed}" covered="${covered}"/>
+      <counter type="LINE" missed="0" covered="2"/>
+    </sourcefile></package></report>`;
+    const local = await changedCoverage("jacoco", report, { "src/main/java/A.java": new Set([1]) }, true);
+    const ci = await runFullCheck(unit, provider, "command-coverage", coverageRequest("jacoco", true));
+    expect.soft(local.status).toBe(code ? "failed" : "passed");
+    expect.soft(ci).toMatchObject({ code });
+    if (code) {
+      expect.soft(local.summary).toContain("JaCoCo BRANCH");
+      expect(ci).toMatchObject({ output: expect.stringContaining("JaCoCo BRANCH") });
+    }
+  });
+
   it("rejects contradictory source file line counts locally and in CI", { tags: ["portable"] }, async () => {
     for (const report of [
       jacocoXml.replace(/<line [^>]*ci="0"[^>]*\/>/gu, ""),

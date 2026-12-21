@@ -122,7 +122,7 @@ def read_xml():
                 if file is None:
                     continue
                 rows = item.findall("line")
-                hit_lines = 0
+                hit_lines = hit_branches = missed_branches = 0
                 for line in rows:
                     number = int(line.attrib["nr"])
                     hits = int(line.attrib["ci"])
@@ -130,11 +130,18 @@ def read_xml():
                     record(file, number, hits)
                     if limits["branch"] is not None:
                         covered = int(line.get("cb", "0"))
-                        branches[file, number] = (covered, covered + int(line.get("mb", "0")))
-                # The source counter covers the entire file, even in changed mode.
-                for counter in item.findall("counter[@type='LINE']"):
-                    if int(counter.attrib["covered"]) != hit_lines or int(counter.attrib["missed"]) != len(rows) - hit_lines:
-                        raise ValueError(f"JaCoCo LINE counter disagrees with line rows for {file}")
+                        missed = int(line.get("mb", "0"))
+                        hit_branches += covered
+                        missed_branches += missed
+                        branches[file, number] = (covered, covered + missed)
+                # Source counters cover the entire file, even in changed mode.
+                totals = {"LINE": (hit_lines, len(rows) - hit_lines)}
+                if limits["branch"] is not None:
+                    totals["BRANCH"] = (hit_branches, missed_branches)
+                for counter in item.findall("counter"):
+                    kind = counter.get("type")
+                    if kind in totals and totals[kind] != (int(counter.attrib["covered"]), int(counter.attrib["missed"])):
+                        raise ValueError(f"JaCoCo {kind} counter disagrees with line rows for {file}")
     elif fmt == "cobertura" and root.tag == "coverage":
         bases = [Path(base.text.strip()) for base in root.findall("sources/source") if base.text] or [unit]
         totals = {"lines-valid": 0, "lines-covered": 0}

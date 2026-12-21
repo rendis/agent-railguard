@@ -185,6 +185,12 @@ totals must match the class rows before any source filtering. LCOV can combine
 separate records for a source. Each record must report a line, branch or
 summary counter at most once.
 
+For JaCoCo, Railguard checks each source file's `LINE` counter against all its
+line rows. With `branch_min` enabled, it also compares the `BRANCH` counter's
+covered and missed counts with the sums of `cb` and `mb` across those rows.
+A mismatch fails both local verification and CI. Changed mode still checks
+the counters against the entire file.
+
 Optional mutation profiles check whether tests catch edits on changed lines.
 Go uses Gremlins, TypeScript uses StrykerJS, Java uses PIT and Rust uses
 cargo-mutants. Go also supports whole-package mutation in full verification.

@@ -33,10 +33,11 @@ Use the [command scope](guardrails.md#choose-the-scope) when comparing results.
 `check` covers changes by default. Full `verify` adds repository-wide checks.
 For criterion 3, check JUnit suite counts against the reported cases and
 [coverage](guardrails.md#coverage-and-test-quality) counts against their rows.
-Use the scope of each counter. LCOV totals describe one source record, Cobertura
-totals cover class rows before filtering, and JaCoCo source-file line counts
-cover the entire file even when only changed lines are scored. A new report
-format or an additional metric is an extension.
+Use the scope of each counter. LCOV totals describe one source record. Cobertura
+totals cover class rows before filtering. JaCoCo source-file counters for lines
+and, when `branch_min` is enabled, branches must match all rows in the file,
+even when only changed lines are scored. A new report format or an additional
+metric is an extension.
 
 ### Delegated responsibilities and exclusions
 
