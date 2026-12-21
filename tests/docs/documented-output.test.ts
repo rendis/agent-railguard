@@ -126,6 +126,7 @@ func main() {
   await writeFile(join(root, "internal/core/orders/orders_test.go"), ORDERS_TEST);
   const refundPath = join(root, "internal/core/orders/refund.go");
   await writeFile(refundPath, refund("o.Total"));
+  await writeFile(join(root, ".golangci.yml"), "version: \"2\"\nlinters:\n  disable: []\n");
   await run("git", ["add", "-A"]);
   await commit("feat: add orders");
   await run("git", ["checkout", "--quiet", "-b", "feat/refunds"]);
@@ -133,9 +134,13 @@ func main() {
   await writeFile(join(root, "internal/core/orders/refund_test.go"), REFUND_TEST);
   output.red = await railguard(["check"], 8);
   await writeFile(refundPath, refund("o.Total - o.Total/10"));
+  await writeFile(join(root, ".golangci.yml"), "version: \"2\"\nlinters:\n  disable: [errcheck]\n");
+  await run("git", ["add", ".golangci.yml", "internal/core/orders"]);
+  output.blocked = await railguard(["check", "--changed", "--staged", "--git-hook", "pre-commit"], 8);
+  await run("git", ["restore", "--source=HEAD", "--staged", "--worktree", ".golangci.yml"]);
   output.check = await railguard(["check"]);
   output.verify = await railguard(["verify"]);
-  await run("sh", [".railguard/verify.sh", "verify"]);
+  output.ci = (await run("sh", [".railguard/verify.sh", "verify"])).stdout;
   output.files = [".railguard/hooks/pre-commit", ".railguard/hooks/pre-push"]
     .map((file) => readFileSync(join(root, file), "utf8")).join("\n");
 }, 240_000);
@@ -144,9 +149,13 @@ afterAll(() => cleanup());
 
 const quoted: readonly { readonly from: string; readonly in: readonly ("guide" | "readme")[]; readonly text: string }[] = [
   { from: "setup", in: ["guide", "readme"], text: "verification.project.uninitialized" },
+  { from: "status", in: ["guide"], text: "Recommended: skill:configure-go-quality" },
+  { from: "ci", in: ["guide"], text: "All checks passed." },
   { from: "red", in: ["guide"], text: "FAIL go-quality/test Tests failed for ./internal/core/orders" },
   { from: "red", in: ["guide"], text: "refund_test.go:17: Refund = 50, want 45 (10% restocking fee)" },
   { from: "check", in: ["guide"], text: "ok go-quality/test Tests passed for ./internal/core/orders" },
+  { from: "blocked", in: ["guide", "readme"], text: ".golangci.yml: protected path changed (protected-config)" },
+  { from: "check", in: ["guide"], text: "ok change-guard/integrity 0 blocking change(s), 0 warning(s)" },
   { from: "verify", in: ["guide"], text: "Result: PASSED" },
   { from: "files", in: ["guide"], text: "railguard check" },
   { from: "files", in: ["guide"], text: "railguard verify" },
@@ -158,6 +167,10 @@ describe("output quoted in the visual guide and the README", () => {
     for (const document of [readme, guide]) {
       expect(flat(document)).toContain("railguard status railguard init --add pack:go-service-foundation --harness codex --plan-only");
     }
+  });
+
+  it("stages the protected file and the fix before showing the staged diff", () => {
+    expect(flat(guide)).toContain("git add .golangci.yml internal/core/orders $ git diff --cached .golangci.yml");
   });
 
   it("applies the pack the guide installs", () => {
