@@ -1,16 +1,8 @@
 # Go Verification
 
-The generic Definition of Done still governs; this file names the Go gate, owners, and signals.
-
 ## The Go gate
 
-`railguard verify --changed` runs gofmt, `go vet`, tests of changed packages, `golangci-lint` on new lines, `go-architecture` boundary checks, race tests, changed-line coverage (100% core, 80% elsewhere), mutation testing on changed lines, `govulncheck` when dependencies change, and E2E. `railguard check --changed` is the lighter subset the Stop hook and git hooks already run automatically. Once per module, `railguard verify` without `--changed` also checks the whole-module floor (100% core, 85% overall) and reports pre-existing debt outside the change. The exit code is the authority on these thresholds.
-
-## Go owners
-
-- test implementation, sensitivity, race, fuzz, mutation, or flakiness → `test-go-service`;
-- pins, native configs, commands, CI, scopes, or ignore rules → `configure-go-quality`;
-- read-only challenge of the fixed change → `review-go-quality`.
+Check the selected profiles and the repository’s native commands. Locally, `railguard check` evaluates changes and `railguard verify` covers the whole service plus applicable change checks. Confirm the configured Go checks ran, including package tests, race and boundary rules where adopted. Require actual evidence for optional coverage, mutation, fuzz and E2E checks.
 
 ## Coverage gaps
 

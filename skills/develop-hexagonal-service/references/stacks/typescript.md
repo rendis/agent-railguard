@@ -16,9 +16,10 @@ Declare ports as `interface` or `type` in `src/application/` and implement them 
 
 ## Boundary enforcement
 
-Prefer the tool the repository already runs; otherwise use dependency-cruiser. `dependency-cruiser --init` writes a starter `.dependency-cruiser.js`, and since v13 that config is picked up by default. Each `forbidden` rule names `from` and `to` conditions with `path`/`pathNot` regexes and `severity: "error"`:
+Prefer the tool the repository already runs. Otherwise run `dependency-cruiser --init` and merge these options and rules into its configuration. `tsPreCompilationDeps` includes type-only imports. Point `tsConfig.fileName` at the service's TypeScript configuration to resolve path aliases before applying the rules.
 
 ```js
+options: { tsPreCompilationDeps: true, tsConfig: { fileName: "tsconfig.json" } },
 forbidden: [
   { name: "no-circular", severity: "error", from: {}, to: { circular: true } },
   { name: "domain-is-pure", severity: "error",
@@ -33,6 +34,8 @@ forbidden: [
     from: { path: "^src/adapters/" }, to: { path: "^src/main\\.ts$" } },
 ]
 ```
+
+Verify that relative and aliased type imports from an adapter fail in application code and an aliased domain import passes.
 
 A repository already linting with ESLint may instead use `eslint-plugin-boundaries`: declare roles in `boundaries/elements` and allow-list imports with the `boundaries/dependencies` rule at `default: "disallow"`. Run the check in the gate, not only in the editor.
 

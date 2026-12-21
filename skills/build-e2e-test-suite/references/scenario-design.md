@@ -2,7 +2,7 @@
 
 ## Choose a representation by audience and contract
 
-Do not impose a specification language or runner. Declare the decision before implementation:
+Default to executable Gherkin in `.feature` files for new public rules. Keep the project’s existing runner and representation when they already express the contract:
 
 | Evidence | Preferred representation |
 |---|---|

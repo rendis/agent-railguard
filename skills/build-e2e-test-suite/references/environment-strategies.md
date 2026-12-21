@@ -4,15 +4,9 @@
 
 Reuse an established E2E harness when it's operational, faithful, and safe for the scope — its presence isn't mandatory, so justify a change when it fails to preserve a boundary or adds unneeded cost. Otherwise apply the first option that preserves every boundary the scenario needs:
 
-1. No additional infrastructure: processes, temp files, or in-memory components when the real system needs no external service for the behavior.
-2. Local process: start project binaries or servers for the real protocol with isolation.
-3. Official emulator, native: the provider's emulator installed on the machine, started as its own process ([cloud-emulators.md](cloud-emulators.md)).
-4. Official emulator image through Testcontainers: the provider's published image of that emulator, when the native one is not installed or the suite needs a per-suite lifecycle.
-5. Other container through Testcontainers: a real, disposable implementation of the dependency, such as a database; for persistence this is the default (*Persistence* below).
-6. Docker Compose: several coordinated dependencies need a shared declarative topology.
-7. Browser or device driver: only for a real visual surface.
-8. Isolated remote service: only when no faithful substitute exists, authorized test credentials are available, and data/cleanup are controlled.
-9. Hybrid: combine mechanisms only when the simplest option can't represent a required boundary.
+1. Start the real service and any required isolated real dependencies with the native runner, a disposable process or a pinned container. Remote resources require authorization, controlled test data and cleanup.
+2. If real execution is unavailable, use a provider-supported emulator that implements the required semantics ([cloud-emulators.md](cloud-emulators.md)).
+3. Only use a simulation explicitly selected by project configuration and verified against a versioned provider contract. Check the relevant request, response and failure semantics. Record the contract revision and what remains unproved. Never silently switch modes on setup failure.
 
 Every selected environment defines: checkable prerequisites; pinned versions or images; non-secret configuration plus an external secret mechanism; collision-free ports; deterministic seed data; readiness with a deadline; an idempotent command when practical; diagnostic logs; safe, bounded cleanup.
 
@@ -21,12 +15,8 @@ Every selected environment defines: checkable prerequisites; pinned versions or 
 A missing emulator, component, runtime or container engine is `BLOCKED_SETUP`; a mock or fake of the dependency never takes its place. Make the blocker actionable:
 
 1. Detect exactly what is missing (the component, its version, the runtime it needs, such as Java for some emulators).
-2. Propose the provider's official install command for it, and ask the user before running it: installing changes their machine.
-3. With the user's yes, install, record the installed version, and rerun from setup. Without it, report `BLOCKED_SETUP` with the command.
-
-## Keep versions current
-
-When preparing the environment, compare each emulator, image and Testcontainers module with its latest release, and report a newer one in the run's evidence (installed and available version). Pin the version the run used in the execution contract; upgrading is a change of its own, decided by the user.
+2. Consult official documentation for the pinned version and prepare authorized local dependencies with the native toolchain. Preserve existing commands, pins and lockfiles unless a change is in scope.
+3. Verify versions and rerun from setup. If installation requires additional privileges, cost or external access, report the missing prerequisite and exact command as `BLOCKED_SETUP`.
 
 ## Docker preflight
 
@@ -36,11 +26,11 @@ For a non-default engine such as Colima, set the variables for the suite's proce
 
 ## Persistence
 
-For a database, the default is a disposable real engine of the production kind and major version through Testcontainers (a PostgreSQL container for a PostgreSQL service), with the schema applied by the project's own migrations and readiness checked by a real query (in Go, the `modules/postgres` package of Testcontainers with `postgres.BasicWaitStrategies()`, and an image tag pinned explicitly: the module has no default). An in-memory engine, an embedded substitute or a mock of the repository is a deviation: record which behavior it cannot reproduce (types, constraints, transactions, SQL dialect), and keep the claim within what it does reproduce.
+For a database, the default is a disposable real engine of the production kind and major version through Testcontainers (a PostgreSQL container for a PostgreSQL service), with the schema applied by the project's own migrations and readiness checked by a real query (in Go, the `modules/postgres` package of Testcontainers with `postgres.BasicWaitStrategies()`, and an image tag pinned explicitly: the module has no default). A substitute cannot prove SQL dialect, constraints or transactions for another engine.
 
-## Decide whether an orchestrator is needed
+## Orchestration
 
-Do not generate a shell script, auxiliary program, or wrapper by default. Prefer, in order: the test runner, framework lifecycle APIs, the task runner, an established Compose topology. Add a project-owned orchestrator only for a distinct responsibility evidence shows — coordinating repositories or runtimes with no shared runner, sequencing migrations/processes/readiness before the test takes over, validating external revisions needed to interpret the result, or guaranteeing cleanup and distinguishing blocked setup from a functional failure. Keep assertions and the journey in the test runner; the orchestrator owns only the external environment, sits behind the canonical command, and is never a template for new repositories. If the existing harness can own the same responsibility with less state, skip the script.
+Use native runner lifecycle APIs and existing project tasks or Compose topology. Keep assertions in the runner. Avoid introducing framework wrappers.
 
 ## Choose Docker from evidence
 
@@ -52,19 +42,8 @@ Compare fidelity, startup, isolation, debugging, CI parity, and maintenance befo
 
 ## No additional infrastructure, and CI
 
-Keep setup, readiness, data, and cleanup discoverable even without extra infrastructure — reproducible from the project's execution contract alone. In CI, use the same canonical local command, declare unavoidable differences (resources, browser, architecture, credentials), and capture artifacts even when setup fails.
+Run the service’s own suite locally and in CI with the same native command, pins and configuration. CI must work from a clean checkout without Railguard or sibling checkouts. Capture diagnostics even when setup fails.
 
 ## Full-stack profile
 
-A full-stack profile runs a public journey through the controllable real runtimes, dependencies, migrations, and protocols that matter to its acceptance — an optional fidelity capability, not a mandatory level, naming convention, or replacement for unit/component/integration tests. Classify it:
-
-- **required**: the user requests it, acceptance or the Definition of Done requires it, or it's already an applicable canonical gate;
-- **recommended**: it would detect a concrete defect class current signals don't cover, at proportional cost — offer or justify it before materially expanding scope;
-- **not applicable**: it adds no distinct boundary or risk for the change;
-- **unavailable**: it would apply but a real prerequisite prevents observation — report `BLOCKED_SETUP`, not a pass.
-
-Select it when the isolated harness can't substitute the boundary whose wiring actually changed — a public contract crossing multiple runtimes, real migrations/schema/service discovery/auth, or observed integration drift — and name the additional defect class; "more realistic" alone doesn't justify it. Skip it when the change preserves public contracts and wiring, an isolated runner already covers the same boundary, the operational cost exceeds the demonstrated risk, no public end-to-end output is observable, or the only reason is another repository's naming convention; record the absence as `not applicable`.
-
-Resolve the harness and command using the same selection ladder above, separating an **environment owner** (setup, migrations, readiness, cleanup), a **journey runner** (entry point, action, terminal assertions), and a **task surface** (one canonical entry composing both). Make the same minimum contract as any E2E execution artifact (see [execution-contract.md](execution-contract.md)) discoverable, plus its differences from isolated E2E and CI.
-
-If the user only requested advice and building the profile adds new dependencies, topology, credentials, or material cost, get authority before implementing; if an applicable gate already exists within authorized delivery, just run it.
+For cross-service wiring risks, an optional local ecosystem run may add sibling services. Read each project's own setup, commands and pinned versions. Record revisions and topology, isolate data, check readiness and clean up only resources this run owns. Report this result separately from the service suite. A blocked required journey stays `BLOCKED_SETUP` even if the service suite passes.

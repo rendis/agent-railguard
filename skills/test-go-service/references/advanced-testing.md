@@ -1,6 +1,6 @@
 # Advanced Go Testing
 
-`railguard verify --changed` already runs race tests, bounded fuzz cases, and a Gremlins mutation campaign on changed lines, failing on any `LIVED` or `NOT COVERED` mutant. This reference covers the judgment those runs still need: which paths deserve the probe, and how to read an unresolved result.
+Check which race, fuzz and mutation runs the project already performs. Choose additional probes only for uncovered risks.
 
 ## Fuzzing, race, and benchmarks
 
@@ -26,17 +26,17 @@ Missing pins, config, or a canonical command for mutation is a gap owned by `con
 
 ## Prove a native scheduling limitation without changing valid source
 
-Use `scripts/mutation-sensitivity` only when the pinned engine reports an exact, semantically testable mutant it cannot schedule, and no native CLI/source path can run it. Do not ban valid syntax such as `<<`/`>>` — tool analyzability breaks a tie only between representations that are equally clear and behaviorally equivalent.
+The optional `mutation-sensitivity` helper applies only when the pinned engine reports an exact, semantically testable mutant it cannot schedule, and no native CLI/source path can run it. Do not ban valid syntax such as `<<`/`>>` — tool analyzability breaks a tie only between representations that are equally clear and behaviorally equivalent.
 
-Prepare one explicit unified patch and a caller-owned disposable checkout (prefer a detached linked worktree):
+In read-only work or without authority for a disposable checkout, report the limitation and stop. Otherwise prepare one explicit unified patch and a caller-owned disposable checkout. Run the installed helper to mark that checkout.
 
 ```sh
-go run <skill-root>/scripts/mutation-sensitivity prepare -checkout <worktree>
+go run <skill-root>/scripts/mutation-sensitivity/main.go prepare -checkout <worktree>
 ```
 
-If the sandbox cannot update worktree metadata, create a standalone clone, overlay the working-tree content without `.git`, and run `prepare -checkout <clone> -source <authoritative-checkout>` (both repositories at the same HEAD). Preparation writes `.mutation-sensitivity-disposable` and returns the governed hash. Then run the helper with that `-expected-hash`, the patch, a mutant compile command, a focused `go test -json` command, the exact test name, and an ignored output path. It exits `PROVED_BY_SENSITIVITY` only when the baseline is green, the patch applies exactly, the mutant compiles, the named test fails, the reverse patch succeeds, and the final hash equals the initial hash. A surviving or non-compiling mutant is `UNRESOLVED`; missing disposable authority or a hash mismatch is `BLOCKED_SETUP`.
+If the sandbox cannot update worktree metadata, create a standalone clone, overlay the working-tree content without `.git`, and run `prepare -checkout <clone> -source <authoritative-checkout>` (both repositories at the same HEAD). Preparation writes `.mutation-sensitivity-disposable` and returns the governed hash. Then run the helper with that `-expected-hash`, the patch, a mutant compile command, a focused `go test -json` command, the exact test name, and an output path outside the disposable checkout. It reports `PROVED_BY_SENSITIVITY` only when the baseline is green, the patch applies exactly, the mutant compiles, the named test fails, the reverse patch succeeds, and the final hash equals the initial hash. A surviving or non-compiling mutant is `UNRESOLVED`; missing disposable authority or a hash mismatch is `BLOCKED_SETUP`.
 
-Keep the helper report in an ignored per-run path — it is supplemental evidence, not a mutation engine, gate, or persistent exception. Never relabel a native `NOT COVERED` as `KILLED`. In read-only review, or without dependency authority, report `unavailable`/`not evaluated` and propose reproducible adoption instead.
+Keep the helper report in an ignored per-run path — it is supplemental evidence, not a mutation engine, gate, or persistent exception. Never relabel a native `NOT COVERED` as `KILLED`.
 
 ## Lifecycle and flakiness
 

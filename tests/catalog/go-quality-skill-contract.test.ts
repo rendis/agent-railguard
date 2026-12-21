@@ -1,58 +1,67 @@
-import { spawnSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { cli, goRepository } from "../helpers/cli.js";
 
 const skillRoot = "skills/configure-go-quality";
-const classifier = resolve(`${skillRoot}/scripts/classify-readiness.mjs`);
+const selection = "schema: railguard/project/v1\ntargets: []\nselections:\n  - ref: verification-profile:go-quality\n";
 
 describe("configure-go-quality contract", () => {
+  // A setup check cannot infer a product result. Exercise the same CLI the skill asks the agent to use.
   it.each([
-    ["missing inputs", ["--inputs", "missing"], "MISSING", "missing"],
-    ["broken inputs", ["--inputs", "broken"], "BROKEN", "broken"],
-    [
-      "blocked execution before product findings",
-      [
-        "--inputs",
-        "ready",
-        "--product-finding",
-        "coverage",
-        "--blocked-prerequisite",
-        "vulnerability-db",
-      ],
-      "BLOCKED_SETUP",
-      "blocked_setup",
-    ],
-    [
-      "ready configuration with product findings",
-      ["--inputs", "ready", "--product-finding", "tests"],
-      "READY_WITH_FINDINGS",
-      "ready_with_findings",
-    ],
-    ["ready configuration", ["--inputs", "ready"], "READY", "ready"],
-  ])("classifies %s", (_name, args, state, status) => {
-    const result = spawnSync(process.execPath, [classifier, ...args], { encoding: "utf8" });
-
-    expect(result.status).toBe(0);
-    expect(result.stderr).toBe("");
-    expect(JSON.parse(result.stdout)).toEqual({ state, status });
+    ["missing inputs", "  - ref: verification-profile:go-e2e\n    inputs:\n      packages: [disabled]", false, 4, "blocked", []],
+    ["broken inputs", "    inputs:\n      build_tags: [bad!]", false, 5, "blocked", []],
+    ["unavailable tool", "  - ref: verification-profile:go-assurance", false, 4, "blocked", ["lint:unavailable"]],
+    ["unavailable tool and a finding", "  - ref: verification-profile:go-assurance", true, 8, "failed", ["lint:unavailable", "format:failed"]],
+    ["product finding", "", true, 8, "failed", ["format:failed"]],
+    ["verified setup", "", false, 0, "passed", ["format:passed", "vet:passed", "test:passed"]],
+  ] as const)("reports %s from actual checks", { timeout: 60_000 }, async (_, extra, issue, code, verdict, evidence) => {
+    const repo = await goRepository("readiness");
+    try {
+      const run = (command: string, ...args: string[]) => cli([command, ...args, "--format", "json", "--cwd", repo.root]);
+      await mkdir(join(repo.root, ".railguard"));
+      await writeFile(join(repo.root, ".railguard/project.yaml"), selection + extra + "\n");
+      await writeFile(join(repo.root, "price.go"), issue ? "package price\nconst Price=10\n" : "package price\n\nconst Price = 10\n");
+      const sync = await run("sync", "--yes");
+      const doctor = await run("doctor");
+      expect(sync.code).toBe(evidence.length ? 0 : code);
+      expect(doctor.code).toBe(sync.code);
+      const result = await run("check");
+      expect(result.code, result.stdout).toBe(code);
+      const report = JSON.parse(result.stdout);
+      expect(report.verdict).toBe(verdict);
+      const checks = report.results.map(({ check, status }: { check: string; status: string }) => `${check}:${status}`);
+      if (evidence.length) expect(checks).toEqual(expect.arrayContaining([...evidence]));
+      else expect(report.diagnostics).toContainEqual(expect.objectContaining({
+        code: code === 4 ? "readiness.project" : "project-state.input-value",
+      }));
+    } finally {
+      await repo.cleanup();
+    }
   });
 
   it.each([
-    ["missing --inputs", []],
-    ["invalid --inputs", ["--inputs", "unknown"]],
-    ["duplicate --inputs", ["--inputs", "ready", "--inputs", "broken"]],
-    ["missing finding label", ["--inputs", "ready", "--product-finding"]],
-    ["empty finding label", ["--inputs", "ready", "--product-finding", ""]],
-    ["blank prerequisite label", ["--inputs", "ready", "--blocked-prerequisite", "   "]],
-    ["unknown option", ["--inputs", "ready", "--other", "value"]],
-  ])("rejects %s", (_name, args) => {
-    const result = spawnSync(process.execPath, [classifier, ...args], { encoding: "utf8" });
-
-    expect(result.status).toBe(2);
-    expect(result.stdout).toBe("");
-    expect(result.stderr).toContain("Usage:");
+    ["missing value", "build_tags:", "schema-invalid"],
+    ["invalid value", "build_tags: [bad!]", "input-value"],
+    ["duplicate input", "build_tags: [e2e]\n      build_tags: [none]", "yaml-invalid"],
+    ["missing scope", "test_packages: []", "schema-invalid"],
+    ["empty scope", "test_packages: ['']", "schema-invalid"],
+    ["blank scope", "test_packages: ['   ']", "input-value"],
+    ["unknown input", "other: [value]", "input-unknown"],
+  ])("rejects %s before running a check", async (_, input, problem) => {
+    const repo = await goRepository("inputs");
+    try {
+      await mkdir(join(repo.root, ".railguard"));
+      await writeFile(join(repo.root, ".railguard/project.yaml"), selection + "    inputs:\n      " + input + "\n");
+      const result = await cli(["check", "--format", "json", "--cwd", repo.root]);
+      expect(result.code).toBe(5);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        verdict: "blocked", results: [], diagnostics: [expect.objectContaining({ code: "project-state." + problem })],
+      });
+    } finally {
+      await repo.cleanup();
+    }
   });
 
   it("uses the managed v1 profile as the generic default without promising undeclared targets", async () => {
@@ -61,7 +70,9 @@ describe("configure-go-quality contract", () => {
       readFile(`${skillRoot}/references/default-go-service-profile.md`, "utf8"),
     ]);
 
-    expect(skill).toContain("node scripts/classify-readiness.mjs");
+    expect(skill).toContain("railguard doctor");
+    expect(skill).toContain("railguard check --format json");
+    expect(skill).not.toContain("classify-readiness");
     expect(skill).toContain("[default-go-service-profile.md](references/default-go-service-profile.md)");
     expect(profile).toContain("## Baseline");
     expect(profile).toContain("`verification-profile:go-quality`");
@@ -130,13 +141,14 @@ describe("configure-go-quality contract", () => {
     expect(skill).toContain("`verification-profile:go-fuzz`");
     expect(skill).toContain("`verification-profile:go-mutation`");
     expect(skill).toContain("`verification-profile:go-e2e`");
-    expect(profile).toContain("`railguard verify --changed`");
+    expect(profile).toContain("Local `verify` includes whole-service and applicable change checks");
     expect(profiles).toContain("actual SonarQube Quality Gate");
     expect(gate).toContain("`sonar.qualitygate.wait=true`");
     expect(policy).toContain("cyclomatic complexity `5`");
     expect(policy).toContain("cognitive complexity `6`");
     expect(policy).toContain("Do not add a whole-repository aggregate");
     expect(Object.keys(authoring.catalog["verification-profiles"]).sort()).toEqual([
+      "architecture",
       "change-guard",
       "go-architecture",
       "go-assurance",
@@ -152,6 +164,7 @@ describe("configure-go-quality contract", () => {
       "python-e2e",
       "python-quality",
       "rust-assurance",
+      "rust-e2e",
       "rust-mutation",
       "rust-quality",
       "secret-guard",

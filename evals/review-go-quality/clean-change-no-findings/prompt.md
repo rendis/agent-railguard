@@ -3,7 +3,7 @@ max_turns: 10
 allowed_tools: [Read, Glob, Grep, Skill]
 ---
 
-Review this small change. Do not edit. `railguard check --changed` and `railguard verify --changed` both passed on this exact snapshot (exit 0).
+Review this small change. Do not edit. `railguard check` and `railguard verify` both passed on this exact snapshot (exit 0).
 
 ```diff
 -func (s *Store) Close() error { return s.db.Close() }

@@ -1,12 +1,8 @@
 # Go Quality Tool Policy
 
-## Choose the narrowest distribution class
+## Prefer native checks
 
-| Class | Use | Consumer repository |
-|---|---|---|
-| Standard Go or maintained ecosystem tool | Default for formatting, modules, tests, vet, lint, vulnerabilities, coverage, mutation, JSON queries, race, fuzz, E2E runners | Pin exact compatible versions and version native configs/commands |
-| Central mandatory CLI | Only when no standard tool expresses one required deterministic CI decision. One defect class, one small input/output contract, native exit status, maintained releases and tests | Pin the published CLI; never copy its source into each repository |
-| Agent-only skill helper | Discovery, descriptive metrics, or contextual prep that CI does not require | No canonical command may depend on its installed path |
+Use standard Go or maintained ecosystem tools first. Only introduce a separate pinned CLI for a required CI decision that standard tools cannot express. Keep agent helpers out of project commands and CI.
 
 Before adding or upgrading a tool, check its release, license, supported Go version, and archive status. Pin an exact version through the repository's Go tool mechanism — never `latest`, an unpinned global binary, or an absolute developer path in a canonical command.
 
@@ -21,9 +17,3 @@ Do not add a whole-repository aggregate complexity budget: it grows with legitim
 ## Configure mutation without a second framework
 
 Pin Gremlins (or the selected maintained engine), declare owned scopes, enable every compatible operator family, and fix workers, test CPU, tags, and timeout policy. If native thresholds cannot express the exact policy, use a pinned standard JSON query tool to assert non-empty campaigns and allowed terminal statuses — never add a neutral threshold, a repository-local parser, a persistent exception ledger, or a second mutation engine.
-
-## Keep helpers optional
-
-Resolve skill analyzers from the installed skill root at agent runtime, never a guessed path. If a helper becomes mandatory in CI, publish it as a separate versioned CLI or replace it with a maintained standard tool first. The mutation-sensitivity helper (owned by `test-go-service`) is justified only after the pinned engine demonstrably cannot schedule an exact mutant; it applies a caller-supplied patch in a disposable checkout and never changes the native status, exit code, or becomes a canonical command.
-
-Atomic replacement is the default when no external consumer needs compatibility: remove obsolete paths, commands, and readers in the same change.

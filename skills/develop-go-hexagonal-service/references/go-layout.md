@@ -15,7 +15,7 @@ The generic architecture contract assigns responsibilities by role; this file gi
 | Infrastructure | `internal/infra` (`config`, `server`, lifecycle, observability) |
 | Composition root | `cmd/<runtime>/bootstrap.go`, split into `bootstrap_*.go` functions when the graph grows |
 
-`internal/` makes these packages importable only from the module that owns them. Keep `internal/core` free of transport, persistence, SDK, and configuration imports; `railguard check --changed`'s `go-architecture` check enforces this mechanically, and a violation it reports is a design defect, not a config to relax.
+`internal/` makes these packages importable only from the module that owns them. Keep `internal/core` free of transport, persistence, SDK, and configuration imports; `railguard check`'s `go-architecture` check enforces this mechanically, and a violation it reports is a design defect, not a config to relax.
 
 ## Go contracts
 

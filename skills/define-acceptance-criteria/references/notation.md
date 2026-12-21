@@ -1,14 +1,6 @@
 # Criteria notation
 
-Two notations, chosen per criterion. Both name a trigger or context and an observable response, which is what makes a criterion testable.
-
-| Criterion shape | Notation |
-| --- | --- |
-| A system rule: a response to an event, a behavior while in a state, an error, an optional feature, a constraint | EARS sentence |
-| A user journey of several steps, or a rule clearest as concrete example values | Given/When/Then scenario |
-| A bug | Defect triad, written in EARS |
-
-Mixing is fine: an EARS criterion may carry one Given/When/Then example underneath when a concrete value removes ambiguity.
+Default to Given/When/Then for behavior. Capture a bug with the defect triad below. Use EARS for constraints or an existing EARS convention.
 
 ## EARS sentences
 

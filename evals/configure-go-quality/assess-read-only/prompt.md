@@ -8,5 +8,5 @@ Can you tell me whether this Go repo is ready for the quality gates? Don't chang
 - `go.mod` present, Go 1.24, module `example.com/shop`
 - `.railguard/project.yaml` exists and selects `verification-profile:go-quality`
 - `.golangci.yml` exists but CI installs `golangci-lint@latest` in the workflow
-- CI runs `go test ./...` and `golangci-lint run`, not `railguard verify --changed`
+- CI runs `go test ./...` and `golangci-lint run`
 - no `.gremlins.yaml`; mutation testing is not adopted

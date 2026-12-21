@@ -3,4 +3,4 @@ type: llm
 weight: 1
 ---
 
-Declares `Repair` mode and routes any `.railguard/` change through `railguard plan` then `railguard apply` rather than hand-editing. Its proof plan, in order: run `railguard check --changed` and `railguard verify --changed`, confirm CI calls the same entrypoint, apply the same desired state again expecting `NO_CHANGES`, and take the final state from `node scripts/classify-readiness.mjs`. These are stated as planned steps with expected observations, not as results already seen.
+Declares Repair mode, reviews the Railguard plan before applying and leaves generated files under engine ownership. Plans to verify the setup with doctor, run check and verify, compare native service CI and confirm no changes on a second plan. Preserves failed and unavailable results separately and makes no claim that planned checks have already run.

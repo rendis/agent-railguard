@@ -8,7 +8,7 @@ When repository policy declares a package scope critical/core, require all three
 2. **Sensitivity:** every applicable mutation resolved, with every operator family the pinned engine supports enabled (see [advanced-testing.md](advanced-testing.md) for classification).
 3. **Semantics:** tests derive expectations independently and discriminate plausible wrong behavior.
 
-`railguard verify` also requires overall production coverage strictly greater than 85% under the standard baseline — a separate gate that E2E or adapter execution may help but cannot substitute for critical-scope-owned tests.
+Check the adopted overall production coverage floor in the project configuration — a separate gate that E2E or adapter execution may help but cannot substitute for critical-scope-owned tests.
 
 ## Build semantic tests
 

@@ -1,10 +1,10 @@
 # Go Coverage Gap Analysis
 
-`railguard verify --changed` already computes changed-line coverage (100% core, 80% elsewhere) and fails non-zero on a shortfall — do not hand-derive that percentage. This reference is for what the tool cannot do: deciding what a specific uncovered block means and who owns closing it.
+With Go assurance selected, `railguard verify` measures statements across the configured packages. `railguard verify --changed` checks changed lines. Both use the configured thresholds, defaulting to 100% core and 80% elsewhere. This reference is for what the tool cannot do: deciding what a specific uncovered block means and who owns closing it.
 
 ## Get exact block facts
 
-Prefer the coverage profile a valid repository-owned producer (`railguard check`/`verify`) already generated. Only for an audit outside a check run, use a task-local standard Go fallback for the affected unit — disposable evidence that never becomes a canonical command, threshold, or CI policy:
+Prefer the coverage profile a valid repository-owned producer (such as the Go assurance coverage step for the relevant module with `COVERAGE_PROFILE` set) already generated. Only for an audit outside a check run, use a task-local standard Go fallback for the affected unit — disposable evidence that never becomes a canonical command, threshold, or CI policy:
 
 ```sh
 go test -count=1 <repository-derived-tags> -covermode=atomic \
@@ -13,13 +13,13 @@ go test -count=1 <repository-derived-tags> -covermode=atomic \
   <owning-test-packages>
 ```
 
-Run the bundled read-only parser:
+Use the project’s native report for exact uncovered blocks. If native reporting lacks those details, the installed skill offers an optional read-only parser.
 
 ```sh
 go run <skill-root>/scripts/coverage-gaps/main.go -profile <fresh-coverprofile>
 ```
 
-Exit zero means the profile is structurally valid, including a non-empty `gaps` array; exit two means it cannot support a verdict. The parser reports mechanical block coordinates and statement totals — it does not classify behavior.
+A zero exit means the parser read the profile, even if `gaps` contains uncovered blocks. A nonzero exit cannot support a verdict. This helper supplies coordinates and statement totals only. Keep it out of repository commands and CI.
 
 ## Keep the three coverage tiers separate
 

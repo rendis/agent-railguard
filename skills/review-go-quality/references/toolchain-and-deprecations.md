@@ -2,8 +2,6 @@
 
 ## Evidence states
 
-Every skill in this repository reports one of these states for a claimed dimension — this is the single definition; other files point here instead of restating it.
-
 | State | Meaning |
 |---|---|
 | pass | The command ran over the declared snapshot and scope and completed successfully |
@@ -15,7 +13,7 @@ Keep `unavailable` and `not evaluated` distinct from `pass`.
 
 ## Consume reproducible gates
 
-- Prefer `railguard check --changed` and `railguard verify --changed`: they already run gofmt, `go vet`, changed-package tests, `golangci-lint` on new lines, `go-architecture`, race, changed-line coverage, mutation, `govulncheck`, and E2E over a pinned, reproducible configuration.
+- Check the commands, pins, profiles and scopes actually exercised. A successful baseline does not prove optional mutation, coverage, fuzz or E2E checks ran.
 - Run any additional tool only against the fixed snapshot, without mutating the module, task surface, configuration, or dependency graph, and record its version, effective configuration, packages, flags, exit code, and relevant environmental constraints.
 - An unpinned global binary may provide local diagnosis, but it cannot prove a reproducible gate.
 - When configuration state is unclear enough to affect a claim, consume `configure-go-quality` in `Assess` mode — it owns adoption, pins, profiles, migration, and analyzer de-duplication; review owns interpretation.
@@ -25,7 +23,6 @@ Keep `unavailable` and `not evaluated` distinct from `pass`.
 - `go test` proves behavior only for executed paths and assertions; `go vet` supplies heuristic diagnostics, not a correctness proof; `go test -race` detects races only in concurrency paths the run executes.
 - Inspect `golangci-lint`'s effective linters, exclusions, tests setting, version, and scope before attributing a result to it, and consolidate overlapping diagnostics under one cause — do not report the same Staticcheck, `gosec`, or `gocritic` result twice.
 - `govulncheck` reports vulnerability reachability from module and package graphs; keep its evidence distinct from lint.
-- `go-metrics` complexity values are descriptive candidates; do not add or require a second complexity gate merely to confirm a number.
 
 ## Review deprecations
 

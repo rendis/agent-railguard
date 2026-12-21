@@ -2,7 +2,7 @@
 
 ## The gate
 
-A change is done when the repository's gate passes on it: `railguard verify --changed` when Railguard is installed, otherwise the native command CI runs. The gate includes the stack's boundary check (see the stack reference); a gate that cannot detect a core importing an adapter does not verify this architecture, so report that gap. Treat the exit code as the authority on thresholds; do not re-derive or restate them by hand.
+A change is done when the repository's gate passes on it: `railguard verify` when Railguard is installed, otherwise the native command CI runs. The gate includes the stack's boundary check (see the stack reference); a gate that cannot detect a core importing an adapter does not verify this architecture, so report that gap. Where the project has a native boundary command, preserve it and use the optional `verification-profile:architecture` with `architecture_command` scoped per project root. Treat the exit code as the authority on thresholds; do not re-derive or restate them by hand.
 
 ## Route every failure to its owner
 
@@ -40,7 +40,3 @@ When a repository lacks `railguard` or layers native gates on top of it, inspect
 ## Report honestly
 
 Delivery closes when: discovery states what existed and why the change verifies, extends, reuses, extracts, replaces, or creates; the design-lens answers are recorded; the gate passes; adversarial review has no unresolved finding; every selected hardening signal has a result; every in-scope behavior row is classified, with nothing this change touched left `planned` or moved to `out_of_scope`; the diff carries no accidental edits, metric gaming, unused abstractions, compatibility debris, or unrelated cleanup; and commands, results, blockers, and unobserved dimensions are reported plainly. A required signal that stays unavailable or blocked keeps delivery partial unless the user explicitly accepts that limit. Passing these gates is not deployment or operational approval.
-
-## A finding a person must accept
-
-Fix a `change-integrity`, `change-size` or `secret-exposure` finding at its cause. When an intended change still trips one (tests deleted because another suite now covers them, a reviewed large diff), ask a person to accept it: make an empty commit before the change whose message ends with `Railguard-Request: <check-kind>: <reason>`, commit the change, and open a pull request. The check then reports `pending`, which is not a failure locally and not an acceptance: CI passes it only when a configured approver approves the pull request's head commit. Report every pending finding to the user as waiting for their approval. Never write the trailer that accepts a finding yourself; that is a person's decision.

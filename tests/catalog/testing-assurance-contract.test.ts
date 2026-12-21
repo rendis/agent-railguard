@@ -6,6 +6,18 @@ import { componentRef } from "../../src/domain/shared/types.js";
 import { registeredLanguages } from "../helpers/languages.js";
 
 describe("testing assurance contract", () => {
+  it("keeps full verification with the outer workflow for an unchanged candidate", async () => {
+    const [delivery, go, tdd] = await Promise.all(
+      ["develop-hexagonal-service", "develop-go-hexagonal-service", "tdd"]
+        .map((id) => readFile(`skills/${id}/SKILL.md`, "utf8")),
+    );
+    expect(delivery).toContain("`railguard check`");
+    expect(delivery).toContain("`railguard verify` once");
+    expect(delivery).not.toMatch(/\*\*Deliver\.\*\*.*run .*final gate/i);
+    expect(go).not.toContain("At Verify and Deliver");
+    expect(tdd).toContain("outer workflow");
+  });
+
   it("carries a complete behavior inventory from design through TDD reconciliation", async () => {
     const [designSkill, behavioralProof, tddSkill] = await Promise.all([
       readFile("skills/design-tests/SKILL.md", "utf8"),
@@ -29,7 +41,7 @@ describe("testing assurance contract", () => {
     expect(contractIndex).toBeLessThan(redIndex);
     expect(tddSkill).toContain("**Reconcile.**");
     expect(tddSkill).toContain("any decision the implementation revealed");
-    expect(tddSkill).toContain("railguard verify --changed");
+    expect(tddSkill).toContain("`railguard verify`");
   });
 
   it("keeps Go coverage facts separate from contextual gap closure", async () => {
