@@ -9,13 +9,17 @@ export type ChangedLines = ReadonlySet<number> | "all";
  * separately.
  */
 export interface ChangeSet {
+  /** Checked-out commit, or null before the first commit. A push may have HEAD but no base. */
+  readonly head?: string | null;
+  /** Only committed data is sent by Git. */
+  readonly push?: boolean;
   /** Base commit, or null when the repository has no commit to compare against. */
   readonly base: string | null;
   /** Human-readable origin of the base, for example `origin/main`. */
   readonly baseRef: string | null;
   readonly files: ReadonlyMap<string, ChangedLines>;
   readonly deleted: readonly string[];
-  /** Files the change moved, by new path, with the path they had; their lines are the ones the move changed. */
+  /** Exact Git moves keyed by destination. Only the size check discounts them. */
   readonly renamed?: ReadonlyMap<string, string>;
   /**
    * Only what is staged for the next commit: unstaged edits and untracked files are left out and
@@ -25,7 +29,7 @@ export interface ChangeSet {
 }
 
 export interface ChangeSetReader {
-  read(root: string, baseRef?: string, options?: { readonly staged?: boolean }): Promise<ChangeSet>;
+  read(root: string, baseRef?: string, options?: { readonly staged?: boolean; readonly push?: boolean }): Promise<ChangeSet>;
   /** A changed file as the change holds it, or null when it is not a readable file. */
   content(root: string, path: string, staged: boolean): Promise<Buffer | null>;
   /** A file as a revision holds it, or null when the revision has no such file. */
@@ -124,6 +128,14 @@ export interface ProcessResult {
   readonly stdout: string;
   readonly stderr: string;
   readonly timedOut: boolean;
+}
+
+export class TruncatedOutputError extends Error {}
+
+/** Diagnostics can use the captured tail. A parser must see the whole stream or stop. */
+export function completeStdout(result: ProcessResult, source: string): string {
+  if (result.stdout === null) throw new TruncatedOutputError(`${source} was truncated.`);
+  return result.stdout;
 }
 
 export interface ProcessRunner {
@@ -255,117 +267,93 @@ export function isLineChanged(lines: ChangedLines | undefined, line: number): bo
   return lines !== undefined && (lines === "all" || lines.has(line));
 }
 
-/**
- * Parses `git diff --raw --patch --unified=0 --no-renames`. Git omits patch headers for files
- * above core.bigFileThreshold, even text. Keep their raw paths for whole-file checks, replacing
- * that fallback with exact line numbers wherever a patch is available.
- */
+/** Raw records retain paths even without patches. Only identical Git moves qualify for a size discount. */
 export function parseUnifiedDiff(diff: string): {
   readonly files: ReadonlyMap<string, ChangedLines>;
   readonly deleted: readonly string[];
+  readonly renamed: ReadonlyMap<string, string>;
 } {
   const files = new Map<string, Set<number> | "all">();
   const deleted = new Set<string>();
+  const renamed = new Map<string, string>();
+  const special = new Set<string>();
+  const records: (string | undefined)[] = [];
+  let statIndex = 0;
   let current: Set<number> | null = null;
   let oldPath: string | null = null;
   for (const line of diff.split("\n")) {
     if (line.startsWith(":")) {
-      const raw = /^:(\d+) (\d+) [0-9a-f]+ [0-9a-f]+ ([AMD])\t(.+)$/u.exec(line);
-      if (!raw?.[4]) continue;
-      const [, oldMode, newMode, status, name] = raw;
+      const raw = /^:(\d+) (\d+) ([0-9a-f]+) ([0-9a-f]+) (A|M|D|T|R100)\t([^\t]+)(?:\t([^\t]+))?$/su.exec(line);
+      if (!raw?.[6]) throw new Error("Unsupported or unresolved Git change");
+      const [, , after, oldId, newId, status, name, target] = raw;
       const path = unquote(name);
-      if (status === "D") deleted.add(path);
-      // A mode-only change has no added lines. A patch below still records any content change.
-      else if (status === "A" || oldMode === newMode) files.set(path, "all");
+      records.push(status === "M" ? path : undefined);
+      if (status === "D" || status === "R100" || status === "T") deleted.add(path);
+      if (status === "D") continue;
+      const destination = target ? unquote(target) : path;
+      if (status === "R100" && target && oldId === newId) renamed.set(destination, path);
+      if (!after?.startsWith("100")) special.add(destination);
+      files.set(destination, special.has(destination) ? new Set() : "all");
+    } else if (/^(?:\d+|-)\t(?:\d+|-)\t/u.test(line)) {
+      // Git emits --numstat in raw order, displaying renames as ambiguous "old => new" strings.
+      // Match only modifications so a rename cannot erase the line count of another path.
+      const path = records[statIndex++];
+      if (path && line.startsWith("0\t0\t") && unquote(line.slice(4)) === path) files.set(path, new Set());
     } else if (line.startsWith("diff --git ")) {
       current = null;
       oldPath = null;
     } else if (line.startsWith("--- ")) {
       oldPath = diffPath(line.slice(4));
     } else if (line.startsWith("+++ ")) {
-      const newPath = diffPath(line.slice(4));
-      if (newPath === null) {
-        if (oldPath !== null) deleted.add(oldPath);
-        current = null;
-      } else {
-        const previous = files.get(newPath);
-        current = previous instanceof Set ? previous : new Set<number>();
-        files.set(newPath, current);
+      const path = diffPath(line.slice(4));
+      current = null;
+      if (path === null) {
+        if (oldPath !== null && !files.has(oldPath)) deleted.add(oldPath);
+      } else if (!special.has(path)) {
+        current = new Set<number>();
+        files.set(path, current);
       }
     } else if (line.startsWith("@@ ") && current !== null) {
       const match = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
-      if (match === null) continue;
+      if (match === null) throw new Error("Malformed Git hunk");
       const start = Number(match[1]);
-      const count = match[2] === undefined ? 1 : Number(match[2]);
+      const count = Number(match[2] ?? 1);
       for (let offset = 0; offset < count; offset += 1) current.add(start + offset);
     }
   }
-  return { files, deleted: [...deleted] };
+  return { files, deleted: [...deleted], renamed };
 }
 
 /**
- * Changed lines of renamed files in `git diff -M --unified=0` output, by new path: a file that was
- * only moved has none, so its old lines are not judged as new.
- */
-export function parseRenamedLines(diff: string): ReadonlyMap<string, { readonly from: string; readonly lines: ReadonlySet<number> }> {
-  const renamed = new Map<string, { from: string; lines: Set<number> }>();
-  let current: Set<number> | null = null;
-  let from: string | null = null;
-  for (const line of diff.split("\n")) {
-    if (line.startsWith("diff --git ")) {
-      current = null;
-      from = null;
-    } else if (line.startsWith("rename from ")) from = unquote(line.slice("rename from ".length));
-    else if (line.startsWith("rename to ") && from !== null) {
-      current = new Set<number>();
-      renamed.set(unquote(line.slice("rename to ".length)), { from, lines: current });
-    } else if (line.startsWith("@@ ") && current !== null) {
-      const match = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
-      if (match === null) continue;
-      const start = Number(match[1]);
-      const count = match[2] === undefined ? 1 : Number(match[2]);
-      for (let offset = 0; offset < count; offset += 1) current.add(start + offset);
-    }
-  }
-  return renamed;
-}
-
-/**
- * The text of every added line in `git diff --unified=0` output, by new-side file and line number.
- * Deleted files and binary changes contribute nothing.
+ * Added text by result file and line. In a combined merge diff, Git writes one
+ * prefix per parent. Only lines added against every parent belong to the merge.
  */
 export function parseAddedLines(diff: string): ReadonlyMap<string, ReadonlyMap<number, string>> {
   const files = new Map<string, Map<number, string>>();
   let current: Map<number, string> | null = null;
   let next = 0;
-  // Lines still owed to the current hunk: inside it, an added line such as `++ x` reads `+++ x`
-  // and a removed `-- x` reads `--- x`, so only the hunk's counts tell content from a header.
-  let oldLeft = 0;
-  let newLeft = 0;
+  let additions = "";
   for (const line of diff.split("\n")) {
-    if (oldLeft > 0 || newLeft > 0) {
-      if (line.startsWith("+")) {
-        current?.set(next, line.slice(1));
-        next += 1;
-        newLeft -= 1;
-      } else if (line.startsWith("-")) {
-        oldLeft -= 1;
-      } else if (line.startsWith(" ")) {
-        next += 1;
-        oldLeft -= 1;
-        newLeft -= 1;
-      }
-    } else if (line.startsWith("diff --git ")) {
+    // Git can underflow the result length on a deletion-only combined hunk.
+    // File and hunk headers are unambiguous even when added text begins with "+++".
+    if (line.startsWith("diff --")) {
       current = null;
-    } else if (line.startsWith("+++ ")) {
+      additions = "";
+    } else if (!additions && line.startsWith("+++ ")) {
       const path = diffPath(line.slice(4));
       current = path === null ? null : files.get(path) ?? new Map<number, string>();
       if (path !== null && current !== null) files.set(path, current);
-    } else if (line.startsWith("@@ ")) {
-      const hunk = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
-      next = Number(hunk?.[2] ?? 0);
-      oldLeft = hunk === null ? 0 : Number(hunk[1] ?? 1);
-      newLeft = hunk === null ? 0 : Number(hunk[3] ?? 1);
+    } else if (line.startsWith("@@")) {
+      const hunk = /^(@{2,}) (?:-\d+(?:,\d+)? )+\+(\d+)(?:,\d+)? \1/u.exec(line);
+      if (!hunk?.[1]) throw new Error("Malformed Git hunk");
+      additions = "+".repeat(hunk[1].length - 1);
+      next = Number(hunk[2]);
+    } else if (additions && line && !line.startsWith("\\")) {
+      const prefix = line.slice(0, additions.length);
+      if (prefix.includes("-")) continue;
+      if (!current || prefix.length !== additions.length || /[^ +]/u.test(prefix)) throw new Error("Malformed Git patch");
+      if (prefix === additions) current.set(next, line.slice(prefix.length));
+      next += 1;
     }
   }
   return files;
@@ -379,9 +367,14 @@ function diffPath(value: string): string | null {
 
 function unquote(path: string): string {
   if (!path.startsWith('"')) return path;
-  try {
-    return JSON.parse(path) as string;
-  } catch {
-    return path.slice(1, -1);
-  }
+  // Git quotes bytes outside printable ASCII in octal, plus C escapes absent from JSON.
+  const quoted = path.replace(/\\\\|\\a|\\v|(?:\\[0-7]{3})+/gu, (text) => {
+    if (text === "\\\\") return text;
+    if (text === "\\a") return "\\u0007";
+    if (text === "\\v") return "\\u000b";
+    const bytes = text.slice(1).split("\\").map((octal) => Number.parseInt(octal, 8));
+    const value = new TextDecoder("utf8", { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(bytes));
+    return JSON.stringify(value).slice(1, -1);
+  });
+  return JSON.parse(quoted) as string;
 }

@@ -1,16 +1,19 @@
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { lstat, mkdtemp, readFile, readlink, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import {
-  parseRenamedLines,
+  completeStdout,
   parseUnifiedDiff,
   type ChangedLines,
   type ChangeSet,
   type ChangeSetReader,
   type ProcessRunner,
 } from "../../../domain/verification/checks.js";
+import { withoutGitRepository } from "../process/node-process-runner.js";
+import { stagedDiff, stagedEntries } from "./staged-entries.js";
 
 const execute = promisify(execFile);
 const defaultBranchCandidates = ["origin/main", "origin/master", "main", "master"];
@@ -20,89 +23,107 @@ const defaultBranchCandidates = ["origin/main", "origin/master", "main", "master
  * uses the merge-base with the remote default branch (or a local main/master), so a branch is
  * judged by everything it adds. A repository with commits but no resolvable default branch, such
  * as a shallow CI checkout, is rejected instead of being compared with itself. With `staged` it reads
- * the index instead, so a commit is judged by exactly what it will hold; a commit that stages no
- * file holds nothing new.
+ * the index instead, so a commit is judged by exactly what it will hold. A push is the
+ * destination's previous commit to HEAD, independent of the local branch name.
  */
 export class NodeChangeSetReader implements ChangeSetReader {
   public constructor(private readonly process: ProcessRunner) {}
 
-  public async read(root: string, baseRef?: string, options: { readonly staged?: boolean } = {}): Promise<ChangeSet> {
+  public async read(root: string, baseRef?: string, options: Parameters<ChangeSetReader["read"]>[2] = {}): Promise<ChangeSet> {
     const staged = options.staged === true;
-    const head = await this.#git(root, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]);
-    const base = head === null ? null : await this.#base(root, baseRef);
+    const push = options.push === true;
+    const head = await this.#commit(root, "HEAD");
+    if (push && (head === null || !baseRef || staged)) {
+      throw new Error("A push requires HEAD and a destination base. Run railguard sync --yes to regenerate the hook.");
+    }
+    if (head === null) {
+      if (baseRef !== undefined && !(staged && baseRef === "HEAD")) throw new Error(`Cannot resolve base ${baseRef} without HEAD`);
+      // An unreadable HEAD must not silently turn a repository into an initial commit.
+      const branch = await this.#git(root, ["symbolic-ref", "--quiet", "HEAD"]);
+      if (!branch || (await this.process.run("git", ["show-ref", "--verify", "--quiet", branch.trim()], {
+        cwd: root, timeoutMs: 60_000,
+      })).exitCode !== 1) throw new Error("Cannot read the HEAD commit");
+    }
+    // An empty destination receives all history. Other pushes compare with the actual
+    // destination tip. A pre-commit check explicitly requests HEAD as its base.
+    const initial = push && head !== null && baseRef === "0".repeat(head.length);
+    const base = head === null || initial ? null
+      : baseRef === "HEAD" ? { commit: head, label: "HEAD" }
+      : await this.#base(root, baseRef, push);
     const files = new Map<string, ChangedLines>();
-    const deleted: string[] = [];
-    const renamed = new Map<string, string>();
-    const untracked = staged ? [] : ["--others", "--exclude-standard"];
-    if (base === null) {
-      for (const path of await this.#list(root, ["ls-files", "-z", "--cached", ...untracked])) {
-        files.set(path, "all");
-      }
-      return Object.freeze({ base: null, baseRef: null, files, deleted: Object.freeze(deleted), staged });
-    }
-    // A commit that stages no file, such as an empty commit carrying a trailer, adds nothing to judge.
-    if (staged && (await this.process.run("git", ["diff", "--cached", "--quiet", "HEAD", "--"], { cwd: root, timeoutMs: 60_000 })).exitCode === 0) {
-      return Object.freeze({ base: base.commit, baseRef: base.label, files, deleted: Object.freeze(deleted), staged });
-    }
-    const diff = await diffHeaders(root, [
-      "-c", "core.quotePath=false",
-      "diff", ...(staged ? ["--cached"] : []), "--no-ext-diff", "--no-color", "--no-renames", "--raw", "--patch", "--unified=0",
-      "--output-indicator-new=>", "--output-indicator-old=<", base.commit, "--",
-    ]);
-    if (diff === null) throw new Error(`Cannot diff the ${staged ? "index" : "working tree"} against ${base.label}`);
-    const parsed = parseUnifiedDiff(diff);
-    for (const [path, lines] of parsed.files) files.set(path, lines);
-    deleted.push(...parsed.deleted);
-    // A moved file is a deletion and an addition for the tests it carries, but only the lines the
-    // move changed are new: a second pass with rename detection, over those paths alone.
-    const added = [...parsed.files.keys()];
-    if (added.length > 0 && parsed.deleted.length > 0 && added.length + parsed.deleted.length <= 2000) {
-      const moves = await diffHeaders(root, [
-        "-c", "core.quotePath=false", "--literal-pathspecs",
-        "diff", ...(staged ? ["--cached"] : []), "--no-ext-diff", "--no-color", "-M", "--patch", "--unified=0",
-        "--output-indicator-new=>", "--output-indicator-old=<", base.commit, "--", ...added, ...parsed.deleted,
+    const deleted = new Set<string>();
+    let renamed: ReadonlyMap<string, string> | undefined;
+    if (base !== null) {
+      const diff = await diffHeaders(root, [
+        "-c", "core.quotePath=true", ...(staged ? stagedDiff : ["diff"]),
+        "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=none", "--submodule=short",
+        "--src-prefix=a/", "--dst-prefix=b/", "--no-abbrev", "-M100%", "--raw", "--numstat", "--patch",
+        "--unified=0", "--inter-hunk-context=0", "--output-indicator-new=>", "--output-indicator-old=<", base.commit,
+        ...(push && head ? [head] : []), "--",
       ]);
-      for (const [path, move] of moves === null ? [] : parseRenamedLines(moves)) {
-        files.set(path, new Set(move.lines));
-        renamed.set(path, move.from);
+      if (diff === null) throw new Error(`Cannot diff ${push ? "HEAD" : staged ? "the index" : "the working tree"} against ${base.label}`);
+      const parsed = parseUnifiedDiff(diff);
+      for (const [path, lines] of parsed.files) files.set(path, lines);
+      for (const path of parsed.deleted) deleted.add(path);
+      renamed = parsed.renamed;
+    } else if (initial) {
+      for (const entry of await this.#list(root, ["ls-tree", "-rz", head])) {
+        files.set(entry.slice(entry.indexOf("\t") + 1), entry.startsWith("100") ? "all" : new Set());
+      }
+    } else if (staged) {
+      for (const { path, mode } of await stagedEntries(root)) {
+        files.set(path, mode.startsWith("100") ? "all" : new Set());
       }
     }
-    if (untracked.length > 0) {
-      for (const path of await this.#list(root, ["ls-files", "-z", ...untracked])) files.set(path, "all");
+    if (!staged && !push) {
+      const cached = base === null ? ["--cached"] : [];
+      for (const entry of await this.#list(root, ["ls-files", "-z", ...cached, "--others", "--exclude-standard"])) {
+        const path = entry.replace(/\/$/u, "");
+        const stat = await lstat(join(root, path));
+        if (stat.isFile()) deleted.delete(path);
+        files.set(path, stat.isFile() ? "all" : new Set());
+      }
     }
     return Object.freeze({
-      base: base.commit,
-      baseRef: base.label,
+      head,
+      ...(push ? { push } : {}),
+      base: base?.commit ?? null,
+      baseRef: base?.label ?? null,
       files,
-      deleted: Object.freeze(deleted.sort()),
-      ...(renamed.size === 0 ? {} : { renamed }),
+      deleted: Object.freeze([...deleted].sort()),
+      ...(renamed?.size ? { renamed } : {}),
       staged,
     });
   }
 
   public async content(root: string, path: string, staged: boolean): Promise<Buffer | null> {
-    if (!staged) return await readFile(join(root, path)).catch(() => null);
-    return await this.#blob(root, path);
+    if (staged) return await this.#blob(root, path);
+    const file = join(root, path);
+    const stat = await lstat(file).catch(() => null);
+    if (stat?.isSymbolicLink()) return readlink(file, { encoding: "buffer" });
+    return stat?.isFile() ? readFile(file) : null;
   }
 
-  public async show(root: string, revision: string, path: string): Promise<string | null> {
-    return (await this.#blob(root, path, revision))?.toString("utf8") ?? null;
+  public async show(root: string, revision: string, path: string, maxBytes?: number): Promise<string | null> {
+    return (await this.#blob(root, path, revision, maxBytes))?.toString("utf8") ?? null;
   }
 
   /** Resolve the entry first so an absent file is distinct from a blob Git fails to read. */
-  async #blob(root: string, path: string, revision?: string): Promise<Buffer | null> {
+  async #blob(root: string, path: string, revision?: string, maxBytes?: number): Promise<Buffer | null> {
     const lookup = revision === undefined ? ["ls-files", "--stage", "-z"] : ["ls-tree", "-z", revision];
     const entry = await gitOutput(root, ["--literal-pathspecs", ...lookup, "--", path]);
     // Only blobs at stage zero or in the requested tree, excluding gitlinks and directory matches.
     const match = /^(?:100[0-7]{3}|120000) (?:blob )?([0-9a-f]+)(?: 0)?\t([^\0]+)\0$/u.exec(entry.toString("utf8"));
     if (match?.[1] === undefined || match[2] !== path) return null;
-    return await gitOutput(root, ["cat-file", "blob", match[1]]);
+    return await gitOutput(root, ["cat-file", "blob", match[1]], maxBytes);
   }
 
-  async #base(root: string, explicit: string | undefined): Promise<{ commit: string; label: string }> {
+  async #base(root: string, explicit: string | undefined, push: boolean): Promise<{ commit: string; label: string }> {
     if (explicit !== undefined) {
-      const commit = await this.#mergeBase(root, explicit);
-      if (commit === null) throw new Error(`Base ${explicit} is not a commit reachable from HEAD`);
+      const commit = push ? await this.#commit(root, explicit) : await this.#mergeBase(root, explicit);
+      if (commit === null) throw new Error(push
+        ? `Fetch the destination before pushing. Commit ${explicit} is unavailable.`
+        : `Base ${explicit} is not a commit reachable from HEAD`);
       return { commit, label: explicit };
     }
     const remoteHead = await this.#git(root, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]);
@@ -119,27 +140,51 @@ export class NodeChangeSetReader implements ChangeSetReader {
     );
   }
 
+  async #commit(root: string, ref: string): Promise<string | null> {
+    const commit = await this.#git(root, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`]);
+    return commit?.trim() ?? null;
+  }
+
   async #mergeBase(root: string, ref: string): Promise<string | null> {
-    if ((await this.#git(root, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])) === null) return null;
-    const output = await this.#git(root, ["merge-base", "HEAD", ref]);
+    const commit = await this.#commit(root, ref);
+    if (commit === null) return null;
+    const output = await this.#git(root, ["merge-base", "HEAD", commit]);
     return output === null ? null : output.trim();
   }
 
   async #list(root: string, args: readonly string[]): Promise<readonly string[]> {
     const output = await gitOutput(root, args);
-    return output.toString("utf8").split("\0").filter((path) => path.length > 0);
+    return new TextDecoder("utf8", { fatal: true, ignoreBOM: true }).decode(output).split("\0").filter((path) => path.length > 0);
   }
 
   async #git(root: string, args: readonly string[]): Promise<string | null> {
     const result = await this.process.run("git", args, { cwd: root, timeoutMs: 60_000 });
-    return result.exitCode === 0 ? result.stdout : null;
+    return result.exitCode === 0 ? completeStdout(result, "Git output") : null;
+  }
+}
+
+/**
+ * Keep workspace tools off unstaged inputs, including undeclared dependencies between units.
+ * The temporary repository shares local Git objects only. No checkout, stash, branch or
+ * worktree registration is changed in the caller. Git may supply a private commit index.
+ */
+export async function withStagedCheckout(root: string, run: (directory: string) => Promise<void>): Promise<void> {
+  const tree = (await gitOutput(root, ["write-tree"])).toString("ascii").trim();
+  const directory = await mkdtemp(join(tmpdir(), "railguard-index-"));
+  const options = { timeout: 60_000, windowsHide: true, env: withoutGitRepository(process.env) };
+  try {
+    await execute("git", ["clone", "--local", "--shared", "--no-checkout", "--quiet", "--", root, directory], options);
+    await execute("git", ["-C", directory, "read-tree", "--reset", "-u", tree], options);
+    await run(await realpath(directory));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 }
 
 /** Git data must reach the caller intact, unlike the bounded diagnostics of a process run. */
-async function gitOutput(root: string, args: readonly string[]): Promise<Buffer> {
+async function gitOutput(root: string, args: readonly string[], maxBuffer = Infinity): Promise<Buffer> {
   const { stdout } = await execute("git", args, {
-    cwd: root, encoding: "buffer", maxBuffer: Infinity, timeout: 60_000, windowsHide: true,
+    cwd: root, encoding: "buffer", maxBuffer, timeout: 60_000, windowsHide: true,
   });
   return stdout;
 }

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
@@ -41,6 +41,56 @@ describe("parseUnifiedDiff", () => {
 });
 
 describe("NodeChangeSetReader", () => {
+  it("limits the proposed commit to HEAD and keeps an explicit comparison branch available", async () => {
+    const root = await repository({ "a.go": "package a\n", "b.go": "package b\n" });
+    await git(root, "switch", "-qc", "topic");
+    await writeFile(join(root, "b.go"), "package previous\n");
+    await git(root, "commit", "-qam", "previous change");
+    await writeFile(join(root, "a.go"), "package next\n");
+    await git(root, "add", "a.go");
+    const reader = new NodeChangeSetReader(new NodeProcessRunner());
+    const next = await reader.read(root, "HEAD", { staged: true });
+    expect([...next.files.keys()]).toEqual(["a.go"]);
+    expect(next.base).toBe(next.head);
+    const branch = await reader.read(root, "main", { staged: true });
+    expect([...branch.files.keys()]).toEqual(["a.go", "b.go"]);
+  });
+
+  it("keeps the destination's own tree and policy on a divergent push", async () => {
+    const root = await repository({ "common.ts": "unchanged\n" });
+    await git(root, "checkout", "-qb", "remote");
+    await mkdir(join(root, ".railguard"));
+    await writeFile(join(root, ".railguard/project.yaml"), "remote policy\n");
+    await git(root, "add", ".");
+    await git(root, "commit", "-qm", "remote policy");
+    const previous = (await execute("git", ["rev-parse", "HEAD"], { cwd: root })).stdout.trim();
+    await git(root, "checkout", "-q", "main");
+    await writeFile(join(root, "new.ts"), "local\n");
+    await git(root, "add", ".");
+    await git(root, "commit", "-qm", "replacement");
+    const reader = new NodeChangeSetReader(new NodeProcessRunner());
+    const changes = await reader.read(root, previous, { push: true });
+
+    expect(changes.base).toBe(previous);
+    expect(changes.deleted).toEqual([".railguard/project.yaml"]);
+    expect([...changes.files.keys()]).toEqual(["new.ts"]);
+    expect(await reader.show(root, changes.base!, ".railguard/project.yaml")).toBe("remote policy\n");
+    expect((await reader.read(root, previous)).deleted).toEqual([]);
+    await expect(reader.read(root, "1".repeat(40), { push: true })).rejects.toThrow(/fetch/i);
+  });
+
+  it("distinguishes a first push from an unborn repository and lists only committed paths", async () => {
+    const root = await repository({ "nested/a.ts": "one\n" });
+    await writeFile(join(root, "local.ts"), "untracked\n");
+    const head = (await execute("git", ["rev-parse", "HEAD"], { cwd: root })).stdout.trim();
+    const reader = new NodeChangeSetReader(new NodeProcessRunner());
+    const changes = await reader.read(root, "0".repeat(head.length), { push: true });
+
+    expect(changes).toMatchObject({ base: null, head, push: true });
+    expect([...changes.files]).toEqual([["nested/a.ts", "all"]]);
+    await expect(reader.read(root, "0".repeat(head.length))).rejects.toThrow();
+  });
+
   it("judges a branch by everything it changed since the default branch, including untracked files", async () => {
     const root = await repository({ "a.go": "package a\n\nfunc A() {}\n", "keep.txt": "keep\n" });
     await git(root, "checkout", "-q", "-b", "feature");
@@ -109,6 +159,49 @@ describe("NodeChangeSetReader", () => {
     expect(changes.deleted).toEqual(["deleted.txt"]);
   });
 
+  it("distinguishes pure mode changes from mode changes with unpatched text", async () => {
+    const root = await repository({ "mode": "keep\n", "opaque": "old\n", ".gitattributes": "opaque -diff\n" });
+    await git(root, "config", "core.filemode", "true");
+    await writeFile(join(root, "opaque"), "new\n");
+    await chmod(join(root, "mode"), 0o755);
+    await chmod(join(root, "opaque"), 0o755);
+    await git(root, "add", "-A");
+    for (const staged of [false, true]) {
+      const changes = await new NodeChangeSetReader(new NodeProcessRunner()).read(root, undefined, { staged });
+      expect(changes.files.get("mode")).toEqual(new Set());
+      expect(changes.files.get("opaque")).toBe("all");
+    }
+  });
+
+  it("keeps literal paths through quoting, custom Git prefixes and renames", async () => {
+    const old = "a\told.go";
+    const path = "new\nfile.go";
+    const edited = "á\u0007\u0001\\a.go";
+    const root = await repository({ [old]: "move", [edited]: "first\n" });
+    await git(root, "config", "diff.noprefix", "true");
+    await git(root, "mv", old, path);
+    await writeFile(join(root, edited), "first\nsecond\n");
+    const changes = await new NodeChangeSetReader(new NodeProcessRunner()).read(root);
+    expect(changes.files.get(edited)).toEqual(new Set([2]));
+    expect(changes.renamed?.get(path)).toBe(old);
+    expect(changes.deleted).toEqual([old]);
+  });
+
+  it("retains special entries and never follows a symlink for its contents", async () => {
+    const root = await repository({ "test_a.py": "test", "target": "private", "unit_test.go": "package unit" });
+    await rm(join(root, "test_a.py"));
+    await symlink("target", join(root, "test_a.py"));
+    await git(root, "add", "test_a.py");
+    const { stdout } = await execute("git", ["rev-parse", "HEAD"], { cwd: root });
+    await git(root, "update-index", "--cacheinfo", "160000", stdout.trim(), "unit_test.go");
+    const reader = new NodeChangeSetReader(new NodeProcessRunner());
+    const changes = await reader.read(root, undefined, { staged: true });
+    expect(changes.deleted).toEqual(["test_a.py", "unit_test.go"]);
+    expect(changes.files.get("test_a.py")).toEqual(new Set());
+    expect(changes.files.get("unit_test.go")).toEqual(new Set());
+    for (const staged of [false, true]) expect((await reader.content(root, "test_a.py", staged))?.toString()).toBe("target");
+  });
+
   it("reads a 95 MiB staged blob through its last byte even after a working tree edit", async () => {
     const root = await repository({ "data.txt": "initial\n" });
     const size = 95 * 1024 * 1024;
@@ -132,7 +225,7 @@ describe("NodeChangeSetReader", () => {
     await expect(reader.content(root, "data.txt", true)).rejects.toThrow(/cat-file/);
   });
 
-  it("reads nothing for a commit that stages no file, such as an empty commit with a trailer", async () => {
+  it("keeps the branch changes when the staged tree equals HEAD", async () => {
     const root = await repository({ "src/a.go": "package a\n", "src/a_test.go": "package a\n" });
     await git(root, "checkout", "-q", "-b", "feature");
     await writeFile(join(root, "src/a.go"), "package a\n\nvar committed = 1\n");
@@ -144,22 +237,25 @@ describe("NodeChangeSetReader", () => {
     const changes = await new NodeChangeSetReader(new NodeProcessRunner()).read(root, undefined, { staged: true });
 
     expect(changes.staged).toBe(true);
-    expect([...changes.files.keys()]).toEqual([]);
+    expect([...changes.files.keys()]).toEqual(["src/a.go"]);
     expect(changes.deleted).toEqual([]);
   });
 
-  it("judges only the lines a move changed, and records where the file came from", async () => {
+  it("records only exact moves and keeps all lines visible at the destination", async () => {
     const body = Array.from({ length: 20 }, (_, index) => `func F${index}() {}\n`).join("");
     const root = await repository({ "old/a.go": `package a\n\n${body}` });
     await mkdir(join(root, "core"), { recursive: true });
     await git(root, "mv", "old/a.go", "core/a.go");
+    const exact = await new NodeChangeSetReader(new NodeProcessRunner()).read(root);
+    expect(exact.files.get("core/a.go")).toBe("all");
+    expect(exact.renamed?.get("core/a.go")).toBe("old/a.go");
     await writeFile(join(root, "core/a.go"), `package core\n\n${body}`);
 
     const changes = await new NodeChangeSetReader(new NodeProcessRunner()).read(root);
 
     expect(changes.deleted).toEqual(["old/a.go"]);
-    expect(changes.files.get("core/a.go")).toEqual(new Set([1]));
-    expect(changes.renamed?.get("core/a.go")).toBe("old/a.go");
+    expect(changes.files.get("core/a.go")).toHaveLength(22);
+    expect(changes.renamed).toBeUndefined();
   });
 
   it("uses only uncommitted work when HEAD is the default branch", async () => {
@@ -179,7 +275,44 @@ describe("NodeChangeSetReader", () => {
     const changes = await new NodeChangeSetReader(new NodeProcessRunner()).read(created.root);
 
     expect(changes.base).toBeNull();
+    expect(changes.head).toBeNull();
     expect(changedFilesInUnit(changes, "svc").get("main.go")).toBe("all");
+  });
+
+  it("excludes intent-to-add from the first commit but includes a staged empty file", { tags: ["portable"] }, async () => {
+    const config = "vitest.config.ts";
+    const { root, cleanup } = await createTempRepository({ [config]: "", "src/app.ts": "export {};\n" });
+    cleanups.push(cleanup);
+    await git(root, "init", "-q", "-b", "main");
+    await git(root, "add", "src/app.ts");
+    await git(root, "add", "-N", config);
+    const reader = new NodeChangeSetReader(new NodeProcessRunner());
+
+    const proposed = await reader.read(root, "HEAD", { staged: true });
+    expect([...proposed.files]).toEqual([["src/app.ts", "all"]]);
+    expect((await reader.read(root)).files.has(config)).toBe(true);
+
+    await git(root, "add", config);
+    expect((await reader.read(root, "HEAD", { staged: true })).files.has(config)).toBe(true);
+  });
+
+  it("rejects an unreadable HEAD instead of assuming an initial commit", async () => {
+    const root = await repository({ "a.go": "package a\n" });
+    await writeFile(join(root, ".git/refs/heads/main"), "1".repeat(40) + "\n");
+    await expect(new NodeChangeSetReader(new NodeProcessRunner()).read(root)).rejects.toThrow(/HEAD/);
+  });
+
+  it("rejects an unresolved staged conflict", async () => {
+    const root = await repository({ "a.go": "package a\n" });
+    await git(root, "switch", "-qc", "feature");
+    await writeFile(join(root, "a.go"), "package feature\n");
+    await git(root, "commit", "-qam", "feature");
+    await git(root, "switch", "-q", "main");
+    await writeFile(join(root, "a.go"), "package main\n");
+    await git(root, "commit", "-qam", "main");
+    await expect(git(root, "merge", "feature")).rejects.toThrow();
+    await expect(new NodeChangeSetReader(new NodeProcessRunner()).read(root, undefined, { staged: true }))
+      .rejects.toThrow(/unresolved Git change/);
   });
 
   it("rejects a change without a resolvable default branch instead of comparing HEAD with itself", async () => {
