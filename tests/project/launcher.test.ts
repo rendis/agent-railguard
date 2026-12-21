@@ -9,7 +9,7 @@ import { NodeRepositoryInventory } from "../../src/adapters/platform/repository-
 import { QualityProjector } from "../../src/adapters/project/quality/quality-projector.js";
 import { FilesystemCatalog } from "../../src/catalog/filesystem-catalog.js";
 import { DefaultResolver } from "../../src/domain/resolution/resolver.js";
-import { capabilityId, componentRef, harnessTargetId } from "../../src/domain/shared/types.js";
+import { ReadonlyBytes, capabilityId, componentRef, harnessTargetId } from "../../src/domain/shared/types.js";
 import { registeredLanguages } from "../helpers/languages.js";
 
 const execute = promisify(execFile);
@@ -32,13 +32,12 @@ beforeAll(async () => {
     catalog: catalogResult.catalog,
     directSelections: [
       componentRef("git-gate:pre-commit-check"),
-      componentRef("agent-hook:stop-check"),
       componentRef("verification-profile:change-guard"),
     ],
     projectUnits: [],
     targets: [{
       target: harnessTargetId("codex"),
-      capabilities: [capabilityId("project.instructions"), capabilityId("project.agent-hooks")],
+      capabilities: [capabilityId("project.instructions")],
     }],
   });
   if (resolution.kind !== "ready") throw new Error("Expected ready resolution");
@@ -49,7 +48,7 @@ beforeAll(async () => {
     { async executableDefaultHooks() { return []; } },
     { version: "1.2.3", repository: "example/railguard" },
     [],
-  ).project(resolution, catalogResult.catalog, await new NodeRepositoryInventory().snapshot(empty), { projectUnits: [] } as never, [], new Map());
+  ).project(resolution, catalogResult.catalog, await new NodeRepositoryInventory().snapshot(empty), { projectUnits: [] } as never, [], { state: { selections: [] }, bytes: new ReadonlyBytes(Buffer.alloc(0)) });
   files = new Map(projection.units.flatMap((unit) =>
     unit.kind === "artifact" && unit.intent.kind === "file"
       ? [[unit.intent.path, Buffer.from(unit.intent.bytes.copy()).toString("utf8")] as const]
@@ -130,17 +129,51 @@ describe("repository launcher", () => {
     expect(await readdir(join(sandbox.cache, "railguard", "1.2.3")).catch(() => [])).toEqual([]);
   });
 
-  it("lets hooks continue with a warning when the engine is unavailable", async () => {
+  it("checks staged changes before commit and verifies the full repository before push", async () => {
+    const sandbox = await launcherSandbox();
+    await executable(join(sandbox.cache, "railguard", "1.2.3", "railguard"), fakeEngine("1.2.3"));
+    expect(await sandbox.hook(".railguard/hooks/pre-commit", [])).toMatchObject({
+      code: 0, stdout: "ran check --changed --staged --git-hook pre-commit with \n",
+    });
+    expect(await sandbox.hook(".railguard/hooks/pre-push", [])).toMatchObject({
+      code: 0, stdout: "ran verify --git-hook pre-push with \n",
+    });
+  });
+
+  it("pushes only a clean HEAD, including annotated tags, and permits deletions", async () => {
+    const sandbox = await launcherSandbox();
+    await executable(join(sandbox.cache, "railguard", "1.2.3", "railguard"), fakeEngine("1.2.3"));
+    const remote = join(sandbox.root, "remote.git");
+    await execute("git", ["init", "--bare", "--quiet", remote]);
+    const git = (...args: string[]) => execute("git", [
+      "-C", sandbox.repository, "-c", "user.name=test", "-c", "user.email=test@example.com", ...args,
+    ], { env: sandbox.environment({}) });
+    await git("add", ".");
+    await git("commit", "-qm", "init");
+    await git("branch", "old");
+    await git("commit", "-qm", "second", "--allow-empty");
+    await git("tag", "-am", "release", "release");
+    await git("config", "core.hooksPath", ".railguard/hooks");
+    const push = (...refs: string[]) => git("push", remote, ...refs);
+    await expect(push("HEAD:refs/heads/review", "release")).resolves.toMatchObject({
+      stdout: expect.stringContaining("ran verify --git-hook pre-push"),
+    });
+    await expect(push("old")).rejects.toMatchObject({ stderr: expect.stringContaining("Only HEAD") });
+    await writeFile(join(sandbox.repository, "local.txt"), "uncommitted");
+    await expect(push("HEAD:refs/heads/work")).rejects.toMatchObject({ stderr: expect.stringContaining("commit or stash") });
+    await push(":refs/heads/review");
+  });
+
+  it("blocks Git hooks when the engine is unavailable", async () => {
     const sandbox = await launcherSandbox();
     const environment = { RAILGUARD_DOWNLOAD_URL: `file://${sandbox.root}/missing` };
 
-    const commit = await sandbox.hook(".railguard/hooks/pre-commit", [], environment);
-    const stop = await sandbox.hook(".railguard/agent-hooks/stop", ["codex"], environment);
-
-    expect(commit).toMatchObject({ code: 0, stdout: "" });
-    expect(commit.stderr).toContain("Railguard is unavailable; skipping the pre-commit check.");
-    expect(stop).toMatchObject({ code: 0, stdout: "" });
-    expect(stop.stderr).toContain("Railguard is unavailable; this change was not verified.");
+    for (const event of ["pre-commit", "pre-push"]) {
+      const result = await sandbox.hook(`.railguard/hooks/${event}`, [], environment);
+      expect(result.code).toBe(127);
+      expect(result.stderr).toContain("railguard 1.2.3 is not available");
+    }
+    expect(files.has(".railguard/hooks/commit-msg")).toBe(false);
   });
 
   it("passes the engine's exit status through a git hook", async () => {
@@ -184,6 +217,8 @@ async function launcherSandbox() {
     });
   return {
     root,
+    repository,
+    environment,
     cache,
     bin,
     run: (args: readonly string[], stdin = "", extra: Readonly<Record<string, string>> = {}) =>

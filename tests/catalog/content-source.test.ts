@@ -1,4 +1,4 @@
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -18,7 +18,7 @@ afterEach(async () => {
 describe("content sources", () => {
   it("loads a local checkout without copying it and reports its origin", async () => {
     const root = await temporaryRoot("railguard-local-source-");
-    await writeFile(join(root, "railguard.yaml"), minimalCatalog("0.1.0"), "utf8");
+    await writeFile(join(root, "railguard.yaml"), minimalCatalog("0.1.0"), { mode: 0o644 });
     const source = new LocalContentSource({ root });
     const realRoot = await realpath(root);
 
@@ -31,6 +31,16 @@ describe("content sources", () => {
       expect(loaded.catalog.revision).toBe("0.1.0");
       expect(loaded.diagnostics.some((entry) => entry.code === "catalog.source.local")).toBe(true);
     }
+  });
+
+  it.runIf(process.platform !== "win32")("rejects a group-writable local catalog with otherwise valid content", async () => {
+    const root = await temporaryRoot("railguard-unsafe-source-");
+    const catalog = join(root, "railguard.yaml");
+    await writeFile(catalog, minimalCatalog("0.1.0"));
+    await chmod(catalog, 0o664);
+    const source = new LocalContentSource({ root });
+    const loaded = await new SourcedCatalog({ source, supportedLanguages: registeredLanguages() }).load();
+    expect(loaded).toMatchObject({ kind: "invalid", diagnostics: [{ code: "catalog.source.unreadable" }] });
   });
 
   it("rejects a local source whose catalog is absent or not a regular file", async () => {
@@ -165,12 +175,9 @@ function minimalCatalog(revision: string): string {
     `version: ${revision}`,
     "catalog:",
     "  skills: {}",
-    "  mcps: {}",
     "  verification-profiles: {}",
     "  git-gates: {}",
-    "  instruction-fragments: {}",
     "  packs: {}",
-    "  agents: {}",
     "",
   ].join("\n");
 }

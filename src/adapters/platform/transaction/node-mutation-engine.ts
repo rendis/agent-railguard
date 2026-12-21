@@ -81,6 +81,10 @@ export class NodeMutationEngine implements DurableMutationEngine {
         if (isAborted(options.signal)) throw new OperationCancelledError();
         this.#emit("apply", "started", `Applying ${operation.unitId}`, operation.unitId, index + 1, plan.operations.length);
         const before = await captureBefore(plan.rootRealPath, operation);
+        if (operation.kind === "configure-git" &&
+            !sameGitValue(await this.gitConfig.get(plan.rootRealPath, operation.key), operation.before)) {
+          throw new Error("Git config changed during apply");
+        }
         applied.push({ operation, before });
         await applyOperation(plan.rootRealPath, operation, this.gitConfig);
         await verifyOperation(plan.rootRealPath, operation, this.gitConfig);
@@ -316,7 +320,7 @@ async function applyOperation(
       await rmdir(destination);
       return;
     case "configure-git":
-      await gitConfig.set(root, operation.key, operation.value);
+      await gitConfig.set(root, operation.key, activation(operation));
       return;
     case "remove-file":
     case "remove-symlink":
@@ -350,9 +354,18 @@ async function restoreOperation(
       });
       await chmod(destination, operation.mode);
       return;
-    case "configure-git":
-      await gitConfig.set(root, operation.key, operation.before.kind === "value" ? operation.before.value : null);
+    case "configure-git": {
+      const current = await gitConfig.get(root, operation.key, operation.before.scope === "worktree" ? "worktree" : "local");
+      const previous = operation.before;
+      if (sameGitValue(current, previous)) return;
+      const value = current.kind === "value" ? current.value : null;
+      if (current.scope !== previous.scope || value !== operation.value ||
+          (current.ownedPath !== previous.ownedPath && current.ownedPath !== (operation.value ?? undefined))) {
+        throw new Error("Git config changed during rollback");
+      }
+      await gitConfig.set(root, operation.key, previous);
       return;
+    }
     case "write-symlink":
     case "remove-symlink":
       if (operation.before.kind === "symlink") {
@@ -399,11 +412,10 @@ async function verifyOperation(
     return;
   }
   if (operation.kind === "configure-git") {
-    const current = await gitConfig.get(root, operation.key);
-    const expected: GitConfigValue = operation.value === null
-      ? Object.freeze({ kind: "absent" })
-      : Object.freeze({ kind: "value", value: operation.value });
-    if (!sameGitValue(current, expected)) throw new Error("Git config verification failed");
+    const current = await gitConfig.get(root, operation.key, operation.before.scope === "worktree" ? "worktree" : "local");
+    // Removing a local value can expose an inherited setting.
+    if (operation.value === null && current.kind === "absent" && current.ownedPath === undefined && current.scope === operation.before.scope) return;
+    if (!sameGitValue(current, activation(operation))) throw new Error("Git config verification failed");
     return;
   }
   if (operation.kind === "remove-symlink") {
@@ -566,9 +578,17 @@ function matchesSymlinkState(
     : current !== null && current.target === expected.target;
 }
 
+function activation({ value, before }: Extract<TransactionOperation, { kind: "configure-git" }>): GitConfigValue {
+  const scope = before.scope === undefined ? {} : { scope: before.scope };
+  return value === null ? { kind: "absent", ...scope } : { kind: "value", value, ownedPath: value, ...scope };
+}
+
 function sameGitValue(left: GitConfigValue, right: GitConfigValue): boolean {
   return (
     left.kind === right.kind &&
+    left.scope === right.scope &&
+    left.ownedPath === right.ownedPath &&
+    left.override === right.override &&
     (left.kind === "absent" || (right.kind === "value" && left.value === right.value))
   );
 }

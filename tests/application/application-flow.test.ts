@@ -89,6 +89,7 @@ describe("RailguardApplication", () => {
         "claude-code",
         "codex",
         "cursor",
+        "gemini",
         "opencode",
         "vscode",
       ]);
@@ -96,17 +97,14 @@ describe("RailguardApplication", () => {
         target: "codex",
         detected: true,
         capabilities: [
-          "project.agent-hooks",
-          "project.agents",
           "project.instructions",
-          "project.mcp",
           "project.skills",
         ],
       });
       const recommendations = await runtime.application.recommendations(baseline);
       expect(recommendations.candidates.map((candidate) => candidate.ref)).toContain(selection);
 
-      const prepared = await runtime.application.prepareInstall(baseline, [selection], [codex]);
+      const prepared = await runtime.application.prepareInstall(baseline, [selection, goQuality], [codex]);
       expect(prepared.resolution.kind).toBe("ready");
       expect(
         prepared.plan?.kind,
@@ -123,13 +121,13 @@ describe("RailguardApplication", () => {
       expect((await runtime.application.apply(prepared.plan)).kind).toBe("applied");
       await expect(
         readFile(`${repository.root}/.railguard/hooks/pre-commit`, "utf8"),
-      ).rejects.toMatchObject({ code: "ENOENT" });
+      ).resolves.toContain("--git-hook pre-commit");
       const status = await runtime.application.status(repository.root, [codex]);
       expect(status.verification?.materialization).toBe("verified");
       expect(status.verification?.hostDiscovery).toBe("not-observable");
 
       const installedScan = status.scan;
-      const noOp = await runtime.application.prepareInstall(installedScan, [selection], [codex]);
+      const noOp = await runtime.application.prepareInstall(installedScan, [selection, goQuality], [codex]);
       expect(noOp.plan?.kind).toBe("ready");
       if (noOp.plan?.kind === "ready") {
         expect(noOp.plan.operations).toEqual([]);
@@ -162,14 +160,14 @@ describe("RailguardApplication", () => {
     }
   });
 
-  it("installs and removes one deduplicated configuration across all five harnesses", async () => {
+  it("installs and removes one deduplicated configuration across all six harnesses", async () => {
     const repository = await createTempRepository({
       "go.mod": "module example.com/multi-harness\n\ngo 1.24\n",
       "README.md": "# Multi harness\n",
     });
     await exec("git", ["init", "--quiet", repository.root]);
     const runtime = await createDefaultApplication({ executableProbe: probe });
-    const targets = ["claude-code", "codex", "cursor", "opencode", "vscode"].map(
+    const targets = ["claude-code", "codex", "cursor", "gemini", "opencode", "vscode"].map(
       harnessTargetId,
     );
     try {
@@ -177,7 +175,7 @@ describe("RailguardApplication", () => {
       if (baseline.kind !== "ready") throw new Error("Expected ready baseline");
       const prepared = await runtime.application.prepareInstall(
         baseline,
-        [componentRef("agent:go-reviewer"), componentRef("mcp:context7")],
+        [componentRef("skill:review-go-quality")],
         targets,
       );
       expect(
@@ -187,34 +185,12 @@ describe("RailguardApplication", () => {
       if (prepared.plan?.kind !== "ready") throw new Error("Expected multi-target plan");
       expect((await runtime.application.apply(prepared.plan)).kind).toBe("applied");
 
-      expect(await readFile(`${repository.root}/AGENTS.md`, "utf8")).toContain(
-        "## Delegation",
-      );
-      await expect(readFile(`${repository.root}/CLAUDE.md`, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
-      expect(await readFile(`${repository.root}/.codex/config.toml`, "utf8")).toContain(
-        "[mcp_servers.context7]",
-      );
-      expect(await readFile(`${repository.root}/.mcp.json`, "utf8")).toContain(
-        '"mcpServers"',
-      );
-      expect(await readFile(`${repository.root}/.cursor/mcp.json`, "utf8")).toContain(
-        '"mcpServers"',
-      );
-      expect(await readFile(`${repository.root}/.vscode/mcp.json`, "utf8")).toContain(
-        '"servers"',
-      );
-      expect(await readFile(`${repository.root}/opencode.json`, "utf8")).toContain(
-        '"type": "local"',
-      );
-      for (const path of [
-        ".codex/agents/go-reviewer.toml",
-        ".claude/agents/go-reviewer.md",
-        ".cursor/agents/go-reviewer.md",
-        ".github/agents/go-reviewer.agent.md",
-        ".opencode/agents/go-reviewer.md",
-        ".agents/skills/review-go-quality/SKILL.md",
-      ]) {
-        await expect(readFile(`${repository.root}/${path}`, "utf8")).resolves.toBeTruthy();
+      const instructions = await readFile(join(repository.root, "AGENTS.md"), "utf8");
+      expect(instructions.match(/^## Railguard$/gm)).toHaveLength(1);
+      expect(instructions).toContain(".agents/skills/<skill>/SKILL.md");
+      expect(prepared.plan.operations.filter(({ path }) => path === ".agents/skills/review-go-quality/SKILL.md")).toHaveLength(1);
+      for (const path of ["CLAUDE.md", "GEMINI.md", ".codex/config.toml", ".mcp.json", ".cursor/mcp.json", ".vscode/mcp.json", "opencode.json"]) {
+        await expect(lstat(join(repository.root, path))).rejects.toMatchObject({ code: "ENOENT" });
       }
       const claudeSkill = `${repository.root}/.claude/skills/review-go-quality`;
       expect((await lstat(claudeSkill)).isSymbolicLink()).toBe(true);
@@ -329,7 +305,7 @@ describe("RailguardApplication", () => {
     { profiles: ["change-guard"], hasScript: false },
     { profiles: ["go-quality"], hasScript: true },
     { profiles: ["go-quality", "change-guard"], hasScript: true },
-  ])("documents changed checks and only installed scripts for $profiles", async ({ profiles, hasScript }) => {
+  ])("documents local commands and installs only applicable CI scripts for $profiles", async ({ profiles, hasScript }) => {
     const repository = await createTempRepository({
       "go.mod": "module example.com/quality\n\ngo 1.24\n",
     });
@@ -349,13 +325,12 @@ describe("RailguardApplication", () => {
       const script = join(repository.root, ".railguard/verify.sh");
       if (hasScript) {
         expect((await lstat(script)).isFile()).toBe(true);
-        expect(instructions).toContain(".railguard/verify.sh");
+        expect(await readFile(script, "utf8")).toContain("go test");
       } else {
         await expect(lstat(script)).rejects.toMatchObject({ code: "ENOENT" });
-        expect(instructions).not.toContain(".railguard/verify.sh");
       }
       expect(instructions).toContain("`.railguard/bin/railguard check --changed`");
-      expect(instructions).toContain("`.railguard/bin/railguard verify --changed`");
+      expect(instructions).toContain("`.railguard/bin/railguard verify`");
     } finally {
       await Promise.all([runtime.dispose(), repository.cleanup()]);
     }
@@ -395,7 +370,6 @@ describe("RailguardApplication", () => {
         ".railguard/bin",
         ".railguard/hooks",
         ".railguard/bin/railguard",
-        ".railguard/hooks/commit-msg",
         ".railguard/hooks/pre-commit",
         ".railguard/hooks/pre-push",
         ".railguard/verify.sh",
@@ -409,11 +383,9 @@ describe("RailguardApplication", () => {
       expect(await readFile(`${repository.root}/.railguard/hooks/pre-commit`, "utf8")).toContain(
         "railguard check --changed",
       );
-      expect(await readFile(`${repository.root}/.railguard/hooks/commit-msg`, "utf8")).toContain(
-        'railguard check --changed --staged --git-hook commit-msg --commit-message "$1"',
-      );
+      await expect(lstat(join(repository.root, ".railguard/hooks/commit-msg"))).rejects.toMatchObject({ code: "ENOENT" });
       expect(await readFile(`${repository.root}/.railguard/hooks/pre-push`, "utf8")).toContain(
-        "railguard verify --changed",
+        "railguard verify --git-hook pre-push",
       );
       expect(
         (await exec("git", ["-C", repository.root, "config", "--local", "--get", "core.hooksPath"]))
@@ -472,7 +444,7 @@ describe("RailguardApplication", () => {
       expect(composedHook).not.toContain("railguard check --changed");
       await expect(
         readFile(`${repository.root}/.railguard/hooks/pre-push`, "utf8"),
-      ).rejects.toMatchObject({ code: "ENOENT" });
+      ).resolves.toContain("railguard verify --git-hook pre-push");
 
       const installed = await runtime.application.scan(repository.root);
       const partial = await runtime.application.prepareRemove(installed, {
@@ -481,6 +453,7 @@ describe("RailguardApplication", () => {
 
       expect(partial.resolution.components.map((component) => component.ref)).toEqual([
         "git-gate:pre-commit-check",
+        "git-gate:pre-push-verify",
         "verification-profile:go-quality",
       ]);
       if (partial.plan?.kind !== "ready") throw new Error("Expected ready partial removal");

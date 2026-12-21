@@ -1,4 +1,3 @@
-import type { ComponentSelectionDraft } from "../application/model.js";
 import type {
   CatalogItemView,
   InteractionAction,
@@ -21,7 +20,6 @@ import {
   exitSummary,
   families,
   familyTitle,
-  mcpSessionSummary,
   planReview,
   receiptSummary,
   scanDetails,
@@ -82,8 +80,7 @@ type MenuAction =
   | "remove-all"
   | "rescan"
   | "versions"
-  | "quit"
-  | { readonly mcp: ComponentRef; readonly operation: "inspect" | "login" | "logout" };
+  | "quit";
 
 /**
  * Linear interactive flow over the same interaction session the CLI uses: scan, choose
@@ -97,51 +94,42 @@ export async function runWizard(
   engines?: EngineVersions,
 ): Promise<InteractionSnapshot> {
   ui.intro(`Railguard ${version}`);
-  let snapshot = await withProgress(ui, session, "Scanning the repository", { type: "scan", root });
-  // The terminal keeps what was printed, so the summary is shown again only when it changes.
-  let summarized: InteractionSnapshot | null = null;
-  for (;;) {
+  const scan = async () => {
+    const snapshot = await withProgress(ui, session, "Scanning the repository", { type: "scan", root });
     if (snapshot.phase === "blocked") {
       ui.error(snapshot.diagnostics.map(diagnosticLine).join("\n") || "The scan is blocked.");
-      const next = await ui.select("The repository cannot be configured yet.", [
-        { value: "rescan", label: "Scan again" },
-        { value: "quit", label: "Quit" },
-      ] as const);
-      if (next !== "rescan") break;
-      snapshot = await withProgress(ui, session, "Scanning the repository", { type: "scan", root });
-      continue;
-    }
-    if (summarized !== snapshot) {
+    } else {
       ui.note(scanSummary(snapshot), "Repository");
-      summarized = snapshot;
     }
-    const action = await ui.select<MenuAction>("What do you want to do?", menu(snapshot, engines !== undefined), { quitKey: true });
+    return snapshot;
+  };
+  let snapshot = await scan();
+  let lastReceipt: InteractionSnapshot["receipt"] = null;
+  for (;;) {
+    const action = snapshot.phase === "blocked"
+      ? await ui.select("The repository cannot be configured yet.", [
+          { value: "rescan", label: "Scan again" },
+          { value: "quit", label: "Quit" },
+        ] as const)
+      : await ui.select("What do you want to do?", menu(snapshot, engines !== undefined), { quitKey: true });
     if (action === null || action === "quit") break;
     if (action === "details") {
       ui.note(scanDetails(snapshot), "Scan details");
-      continue;
-    }
-    if (action === "rescan") {
-      snapshot = await withProgress(ui, session, "Scanning the repository", { type: "scan", root });
-      continue;
-    }
-    if (action === "versions") {
+    } else if (action === "rescan") {
+      snapshot = await scan();
+    } else if (action === "versions") {
       if (engines !== undefined) await manageVersions(ui, engines);
-      continue;
-    }
-    if (typeof action === "object") {
-      snapshot = await runMcpSession(session, ui, snapshot, action.mcp, action.operation);
-      continue;
-    }
-    const applied = action === "configure"
-      ? await configure(session, ui, snapshot)
-      : await removeEverything(session, ui, root);
-    snapshot = applied ?? snapshot;
-    if (applied !== null && applied.receipt !== null) {
-      snapshot = await withProgress(ui, session, "Scanning the repository", { type: "scan", root });
+    } else {
+      const applied = action === "configure"
+        ? await configure(session, ui, snapshot)
+        : await removeEverything(session, ui, snapshot);
+      if (applied?.receipt) {
+        lastReceipt = applied.receipt;
+        snapshot = await scan();
+      }
     }
   }
-  ui.outro(exitSummary(snapshot));
+  ui.outro(exitSummary(lastReceipt));
   return snapshot;
 }
 
@@ -154,14 +142,6 @@ function menu(snapshot: InteractionSnapshot, versions: boolean): Choice<MenuActi
       ...(managed ? {} : { hint: "choose components, then harnesses, then review" }),
     },
   ];
-  for (const mcp of installedOauthMcps(snapshot)) {
-    const name = mcp.slice(mcp.indexOf(":") + 1);
-    choices.push(
-      { value: { mcp, operation: "inspect" }, label: `MCP ${name}: check authentication` },
-      { value: { mcp, operation: "login" }, label: `MCP ${name}: log in` },
-      { value: { mcp, operation: "logout" }, label: `MCP ${name}: log out` },
-    );
-  }
   if (managed) choices.push({ value: "remove-all", label: "Remove everything Railguard manages" });
   choices.push(
     { value: "details", label: "Show scan details" },
@@ -178,20 +158,9 @@ async function configure(
   scanned: InteractionSnapshot,
 ): Promise<InteractionSnapshot | null> {
   const managed = scanned.repository?.management !== "uninitialized";
-  let snapshot = await session.dispatch({
-    type: "compose-draft",
-    base: managed ? "installed" : "empty",
-    recommended: false,
-    add: [],
-    remove: [],
-    setInputs: [],
-    targets: managed ? null : [],
-  });
-  if (!managed) {
-    const picked = await pickComponents(ui, snapshot, "family");
-    if (picked === null) return null;
-    snapshot = await replaceSelections(session, snapshot, picked);
-  }
+  const picked = await pickComponents(ui, scanned, "family");
+  if (picked === null) return null;
+  let snapshot = await replaceSelections(session, scanned, picked);
   for (;;) {
     ui.note(draftSummary(snapshot), "Selection");
     showBlockers(ui, snapshot);
@@ -231,18 +200,12 @@ async function configure(
 async function removeEverything(
   session: InteractionSession,
   ui: WizardUi,
-  root: string,
+  scanned: InteractionSnapshot,
 ): Promise<InteractionSnapshot | null> {
-  const scanned = await session.dispatch({ type: "scan", root });
-  if (scanned.phase !== "browsing") return scanned;
   const drafted = await session.dispatch({
-    type: "compose-draft",
-    base: "installed",
-    recommended: false,
-    add: [],
-    remove: scanned.repository?.installedDirectSelections ?? [],
-    setInputs: [],
-    targets: null,
+    type: "replace-draft",
+    selections: [],
+    targets: scanned.repository?.installedTargets ?? [],
   });
   if (drafted.draft?.blocked === true) {
     showBlockers(ui, drafted);
@@ -292,7 +255,7 @@ async function pickComponents(
   snapshot: InteractionSnapshot,
   mode: "family" | "search",
 ): Promise<ComponentRef[] | null> {
-  const selected = snapshot.draft?.directSelections ?? [];
+  const selected = snapshot.draft?.directSelections ?? snapshot.repository?.installedDirectSelections ?? [];
   const catalog = snapshot.catalog;
   const choice = (item: CatalogItemView): Choice<ComponentRef> => ({
     value: item.ref,
@@ -338,38 +301,20 @@ async function showComponentInformation(ui: WizardUi, snapshot: InteractionSnaps
   if (item !== undefined) ui.note(componentDetails(item), componentLabel(item));
 }
 
-async function runMcpSession(
-  session: InteractionSession,
-  ui: WizardUi,
-  snapshot: InteractionSnapshot,
-  component: ComponentRef,
-  operation: "inspect" | "login" | "logout",
-): Promise<InteractionSnapshot> {
-  if (operation === "logout") {
-    const confirmed = await ui.confirm(`Log out ${component} in every configured harness? The MCP stays installed.`);
-    if (confirmed !== true) return snapshot;
-  }
-  const result = await withProgress(ui, session, `MCP ${operation}`, {
-    type: "mcp-session",
-    component,
-    targets: snapshot.repository?.installedTargets ?? [],
-    operation,
-  });
-  ui.note(mcpSessionSummary(result), "MCP authentication");
-  return result;
-}
-
 async function replaceSelections(
   session: InteractionSession,
   snapshot: InteractionSnapshot,
   refs: readonly ComponentRef[],
 ): Promise<InteractionSnapshot> {
-  const previous = new Map((snapshot.draft?.selectionInputs ?? []).map((entry) => [entry.ref, entry]));
-  const selections: ComponentSelectionDraft[] = refs.map((ref) => previous.get(ref) ?? { ref });
+  // Rebuild from the installed state so unchecking a re-enabled member restores its exclusion.
   return await session.dispatch({
-    type: "replace-draft",
-    selections,
-    targets: snapshot.draft?.targets ?? [],
+    type: "compose-draft",
+    base: "installed",
+    recommended: false,
+    add: refs.map((ref) => ({ ref })),
+    remove: (snapshot.repository?.installedDirectSelections ?? []).filter((ref) => !refs.includes(ref)),
+    setInputs: [],
+    targets: snapshot.draft?.targets ?? null,
   });
 }
 
@@ -406,13 +351,6 @@ async function withProgress(
   } finally {
     unsubscribe();
   }
-}
-
-function installedOauthMcps(snapshot: InteractionSnapshot): ComponentRef[] {
-  const installed = new Set(snapshot.repository?.installedComponents ?? []);
-  return snapshot.catalog
-    .filter((item) => item.kind === "mcp-integration" && item.mcpAuth === "oauth" && installed.has(item.ref))
-    .map((item) => item.ref);
 }
 
 function firstLine(value: string | null): string {

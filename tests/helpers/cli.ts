@@ -53,13 +53,10 @@ export async function localCatalogSource(version: string): Promise<string> {
     `      version: ${version}`,
     "      details: Apply a complete test-driven development workflow with explicit red, green and refactor evidence.",
     "      source: skills/tdd",
-    "  mcps: {}",
     "  verification-profiles: {}",
     "  git-gates: {}",
-    "  instruction-fragments: {}",
     "  packs: {}",
-    "  agents: {}",
     "",
-  ].join("\n"), "utf8");
+  ].join("\n"), { mode: 0o644 });
   return root;
 }

@@ -10,12 +10,12 @@ import type {
   ComponentSelectionDraft,
   ScanResult,
 } from "../application/model.js";
+import { selectionRefs } from "../domain/project-state/desired-state.js";
 import type { DurableApplyResult, DurableProjectPlan } from "../domain/transaction/model.js";
 import type {
   ComponentRef,
   HarnessTargetId,
 } from "../domain/shared/types.js";
-import type { McpSessionAggregateResult } from "../domain/mcp/session.js";
 import { rehydratePublicPlan, type PublicPlan } from "../application/serialization/public-plan.js";
 import {
   initialInteractionSnapshot,
@@ -58,6 +58,8 @@ export interface DefaultInteractionSessionOptions {
   readonly operationId?: string;
   readonly attachApplicationEvents?: AttachApplicationEvents;
 }
+
+export class InvalidRemovalError extends TypeError {}
 
 class DefaultInteractionSession implements InteractionSession {
   readonly #application: RailguardCases;
@@ -119,8 +121,6 @@ class DefaultInteractionSession implements InteractionSession {
           return await this.#requestManagedPlan(action.mode);
         case "approve-plan":
           return await this.#approvePlan(action.planId);
-        case "mcp-session":
-          return await this.#runMcpSession(action.component, action.targets, action.operation);
       }
     } finally {
       this.#inFlight = false;
@@ -189,13 +189,9 @@ class DefaultInteractionSession implements InteractionSession {
     this.#targets = canonical(targets);
     this.#plan = null;
     this.#emitState("drafting");
+    const refs = selectionRefs(this.#selections);
     const resolution = this.#withTaskScope("resolve", () =>
-      this.#application.resolve(
-        scan,
-        this.#selections.filter((selection) => selection.disabled !== true).map((selection) => selection.ref),
-        this.#targets,
-        this.#selections.filter((selection) => selection.disabled === true).map((selection) => selection.ref),
-      ),
+      this.#application.resolve(scan, refs.direct, this.#targets, refs.disabled),
     );
     this.#emit({
       type: "draft-resolved",
@@ -224,7 +220,10 @@ class DefaultInteractionSession implements InteractionSession {
       }
     }
     for (const selection of action.add) {
-      selections.set(selection.ref, selection);
+      const existing = selections.get(selection.ref);
+      if (existing === undefined || existing.disabled === true || selection.inputs !== undefined) {
+        selections.set(selection.ref, selection);
+      }
     }
     for (const assignment of action.setInputs) {
       // Setting an input selects the component directly, so its value is kept in the project state
@@ -239,9 +238,10 @@ class DefaultInteractionSession implements InteractionSession {
         },
       });
     }
+    const direct = new Set(selectionRefs(base).direct);
     for (const ref of action.remove) {
-      if (!selections.delete(ref)) {
-        throw new TypeError(`${ref} is not a direct selection in the chosen draft base`);
+      if (!direct.has(ref) || !selections.delete(ref)) {
+        throw new InvalidRemovalError(`${ref} is not a direct selection in the chosen draft base`);
       }
     }
     const targets =
@@ -454,43 +454,15 @@ class DefaultInteractionSession implements InteractionSession {
           ),
         ]
       : [];
-    this.#emitReceipt(
-      receiptFromApply(
-        this.#operationId,
-        apply,
-        status.verification,
-        cancellationDiagnostics,
-      ),
-    );
-    this.#emitState("receipted");
-    return this.#snapshot;
-  }
-
-  async #runMcpSession(
-    component: ComponentRef,
-    targets: readonly HarnessTargetId[],
-    operation: "inspect" | "login" | "logout",
-  ): Promise<InteractionSnapshot> {
-    const scan = this.#requireReadyScan();
-    this.#cancellationRequested = false;
-    const abortController = new AbortController();
-    this.#activeAbortController = abortController;
-    this.#emitState("authenticating");
-    let result: McpSessionAggregateResult;
-    try {
-      result = await this.#withAsyncTaskScope("mcp-session", () =>
-        this.#application.mcpSession(
-          scan.snapshot.realRoot,
-          component,
-          targets,
-          operation,
-          abortController.signal,
-        ),
-      );
-    } finally {
-      this.#activeAbortController = null;
-    }
-    this.#emit({ type: "mcp-session-result", result });
+    const readiness = status.scan.diagnostics.filter((entry) => entry.code.startsWith("readiness."));
+    this.#emit({
+      type: "receipt",
+      repository: status.scan.kind === "ready" ? repositoryView(status.scan) : blockedRepositoryView(status.scan),
+      receipt: receiptFromApply(this.#operationId, apply, status.verification, [
+        ...diagnosticViews(status.scan.kind === "blocked" ? status.scan.diagnostics : readiness),
+        ...cancellationDiagnostics,
+      ]),
+    });
     this.#emitState("receipted");
     return this.#snapshot;
   }
@@ -503,8 +475,7 @@ class DefaultInteractionSession implements InteractionSession {
       this.#snapshot.phase === "scanning" ||
       this.#snapshot.phase === "planning" ||
       this.#snapshot.phase === "applying" ||
-      this.#snapshot.phase === "verifying" ||
-      this.#snapshot.phase === "authenticating"
+      this.#snapshot.phase === "verifying"
     ) {
       return this.#snapshot;
     }

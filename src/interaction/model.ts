@@ -2,7 +2,6 @@ import type { ComponentRef, HarnessTargetId } from "../domain/shared/types.js";
 import type { ReviewModel } from "../domain/review/review-model.js";
 import type { ComponentSelectionDraft } from "../application/model.js";
 import type { PublicPlan } from "../application/serialization/public-plan.js";
-import type { McpSessionAggregateResult, McpSessionOperation } from "../domain/mcp/session.js";
 
 export type InteractionPhase =
   | "idle"
@@ -13,7 +12,6 @@ export type InteractionPhase =
   | "reviewing"
   | "applying"
   | "verifying"
-  | "authenticating"
   | "receipted"
   | "blocked"
   | "cancelled";
@@ -77,12 +75,9 @@ export interface CatalogItemView {
   readonly ref: ComponentRef;
   readonly kind:
     | "skill"
-    | "mcp-integration"
     | "verification-profile"
     | "git-gate"
-    | "agent-hook"
-    | "pack"
-    | "agent";
+    | "pack";
   readonly version: string;
   readonly description: string;
   readonly details: string;
@@ -93,12 +88,8 @@ export interface CatalogItemView {
   readonly trust:
     | "passive"
     | "project-write"
-    | "local-git-execution"
-    | "local-agent-execution"
-    | "third-party-network"
-    | "agent-instruction";
+    | "local-git-execution";
   readonly recommended: boolean;
-  readonly mcpAuth?: "none" | "oauth";
   readonly gitGate?: {
     readonly event: "pre-commit" | "pre-push";
     readonly operation: string;
@@ -168,7 +159,6 @@ export interface InteractionSnapshot {
   readonly draft: DraftView | null;
   readonly plan: PlanView | null;
   readonly receipt: ReceiptView | null;
-  readonly mcpSession: McpSessionAggregateResult | null;
   readonly diagnostics: readonly DiagnosticView[];
   readonly cancellationRequested: boolean;
 }
@@ -204,8 +194,7 @@ export type InteractionEvent = EventBase &
         readonly plan: PlanView;
         readonly diagnostics: readonly DiagnosticView[];
       }
-    | { readonly type: "receipt"; readonly receipt: ReceiptView }
-    | { readonly type: "mcp-session-result"; readonly result: McpSessionAggregateResult }
+    | { readonly type: "receipt"; readonly receipt: ReceiptView; readonly repository?: RepositoryView }
   );
 
 type WithoutEventEnvelope<Event> = Event extends unknown
@@ -242,12 +231,6 @@ export type InteractionAction =
   | { readonly type: "load-plan"; readonly root: string; readonly plan: PublicPlan }
   | { readonly type: "request-managed-plan"; readonly mode: "sync" | "repair" }
   | { readonly type: "approve-plan"; readonly planId: string }
-  | {
-      readonly type: "mcp-session";
-      readonly component: ComponentRef;
-      readonly targets: readonly HarnessTargetId[];
-      readonly operation: McpSessionOperation;
-    }
   | { readonly type: "cancel-operation" };
 
 export interface InteractionUpdate {
@@ -274,7 +257,6 @@ export function initialInteractionSnapshot(operationId: string): InteractionSnap
     draft: null,
     plan: null,
     receipt: null,
-    mcpSession: null,
     diagnostics: Object.freeze([]),
     cancellationRequested: false,
   });
@@ -300,7 +282,6 @@ export function reduceInteraction(
               draft: null,
               plan: null,
               receipt: null,
-              mcpSession: null,
               diagnostics: Object.freeze([]),
               cancellationRequested: false,
             }
@@ -342,10 +323,9 @@ export function reduceInteraction(
     case "receipt":
       return Object.freeze({
         ...snapshot,
+        repository: event.repository ?? snapshot.repository,
         receipt: event.receipt,
         diagnostics: event.receipt.diagnostics,
       });
-    case "mcp-session-result":
-      return Object.freeze({ ...snapshot, mcpSession: event.result });
   }
 }

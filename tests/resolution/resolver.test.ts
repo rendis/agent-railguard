@@ -20,7 +20,7 @@ const projectSkills = capabilityId("project.skills");
 const codexCapabilities = [projectInstructions, projectSkills] as const;
 
 describe("DefaultResolver", () => {
-  it("resolves the real skill and verification closure with every immediate cause", async () => {
+  it("resolves the Go skill dependencies and only recommends verification", async () => {
     const result = new DefaultResolver().resolve({
       catalog: await loadCatalog(),
       directSelections: [direct],
@@ -30,13 +30,12 @@ describe("DefaultResolver", () => {
 
     expect(result.kind).toBe("ready");
     expect(result.components.map((component) => component.ref)).toEqual([
+      "skill:configure-go-quality",
       "skill:design-tests",
       "skill:build-e2e-test-suite",
       "skill:tdd",
       "skill:develop-hexagonal-service",
       "skill:test-go-service",
-      "verification-profile:go-quality",
-      "skill:configure-go-quality",
       "skill:review-go-quality",
       "skill:develop-go-hexagonal-service",
     ]);
@@ -47,10 +46,7 @@ describe("DefaultResolver", () => {
       result.components.find((component) => component.ref === "skill:configure-go-quality")
         ?.includedBy.map((cause) => cause.from),
     ).toEqual(["skill:develop-go-hexagonal-service", "skill:review-go-quality"]);
-    expect(
-      result.components.find((component) => component.ref === "verification-profile:go-quality")
-        ?.includedBy.map((cause) => cause.from),
-    ).toEqual(["skill:configure-go-quality"]);
+    expect(result.recommendations.map(({ ref }) => ref)).toContain("verification-profile:go-quality");
     expect(
       result.components.find((component) => component.ref === "skill:design-tests")?.includedBy
         .map((cause) => cause.from)
@@ -61,6 +57,23 @@ describe("DefaultResolver", () => {
       "skill:tdd",
       "skill:test-go-service",
     ]);
+    expect(result.blockers).toEqual([]);
+  });
+
+  it("includes both default Git gates when Go quality is selected explicitly", async () => {
+    const result = new DefaultResolver().resolve({
+      catalog: await loadCatalog(),
+      directSelections: [componentRef("verification-profile:go-quality")],
+      projectUnits: [goUnit()],
+      targets: [],
+    });
+
+    expect(result.kind).toBe("ready");
+    for (const gate of ["git-gate:pre-commit-check", "git-gate:pre-push-verify"]) {
+      expect(result.components.find(({ ref }) => ref === gate)?.includedBy).toMatchObject([
+        { kind: "includes", from: "verification-profile:go-quality" },
+      ]);
+    }
     expect(result.blockers).toEqual([]);
   });
 
@@ -88,7 +101,7 @@ describe("DefaultResolver", () => {
     const unknown = componentRef("skill:not-in-catalog");
     const result = new DefaultResolver().resolve({
       catalog,
-      directSelections: [unknown, direct, unknown],
+      directSelections: [unknown, direct, componentRef("verification-profile:go-quality"), unknown],
       projectUnits: [goUnit()],
       targets: [{ target: codex, capabilities: [] }],
     });
@@ -100,7 +113,7 @@ describe("DefaultResolver", () => {
     expect(
       result.blockers.filter((blocker) => blocker.kind === "unsupported-capability"),
     ).toHaveLength(8);
-    expect(result.components).toHaveLength(9);
+    expect(result.components).toHaveLength(11);
   });
 
   it("accepts an empty desired state", async () => {
@@ -128,12 +141,12 @@ describe("DefaultResolver", () => {
     expect(result.kind).toBe("blocked");
     if (result.kind === "blocked") {
       expect(result.blockers).toContainEqual({
-        kind: "non-selectable-component",
+        kind: "unknown-selection",
         component: mapping,
       });
       expect(result.components).toEqual([]);
       expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toContain(
-        "resolution.selection.non-selectable",
+        "resolution.selection.unknown",
       );
     }
   });
@@ -179,15 +192,46 @@ describe("DefaultResolver", () => {
     });
 
     expect(result.kind).toBe("ready");
-    expect(result.components.map((component) => component.ref)).toEqual([gate, secretGuard]);
+    expect(result.components.map((component) => component.ref)).toEqual([gate, "git-gate:pre-push-verify", secretGuard]);
     expect(result.diagnostics).toEqual([]);
+  });
+
+  it("respects disabled defaults and an alternative gate for the same event", async () => {
+    const profile = componentRef("verification-profile:secret-guard");
+    const push = componentRef("git-gate:pre-push-check");
+    const result = new DefaultResolver().resolve({
+      catalog: await loadCatalog(), directSelections: [profile, push], targets: [], projectUnits: [],
+      disabled: [componentRef("git-gate:pre-commit-check")],
+    });
+    expect(result.kind).toBe("ready");
+    expect(result.components.map(({ ref }) => ref)).toEqual([push, profile]);
+  });
+
+  it("applies the same gate defaults, substitutions and opt-outs through the Go pack", async () => {
+    const catalog = await loadCatalog();
+    const gates = (add: string[], disable: string[] = []) => {
+      const result = new DefaultResolver().resolve({
+        catalog,
+        directSelections: ["pack:go-service-foundation", ...add].map(componentRef),
+        disabled: disable.map(componentRef),
+        projectUnits: [goUnit()],
+        targets: [{ target: codex, capabilities: codexCapabilities }],
+      });
+      expect(result.kind).toBe("ready");
+      return result.components.map(({ ref }) => ref).filter(ref => ref.startsWith("git-gate:"));
+    };
+    const defaults = ["git-gate:pre-commit-check", "git-gate:pre-push-verify"];
+    const replacements = ["git-gate:pre-commit-verify", "git-gate:pre-push-check"];
+    expect(gates([])).toEqual(defaults);
+    expect(gates(replacements)).toEqual(replacements);
+    expect(gates([], defaults)).toEqual([]);
   });
 
   it("accepts a Git gate whose profile arrives through another selection", async () => {
     const gate = componentRef("git-gate:pre-push-check");
     const result = new DefaultResolver().resolve({
       catalog: await loadCatalog(),
-      directSelections: [gate, componentRef("skill:configure-go-quality")],
+      directSelections: [gate, componentRef("pack:go-service-foundation")],
       projectUnits: [goUnit()],
       targets: [{ target: codex, capabilities: codexCapabilities }],
     });
@@ -238,17 +282,19 @@ describe("DefaultResolver", () => {
     );
   });
 
-  it("leaves out a component the project disabled even though a pack includes it", async () => {
+  it.each(["change-guard", "go-quality"])("allows disabling %s in the Go pack while retaining its skills", async (id) => {
     const catalog = await loadCatalog();
     const resolver = new DefaultResolver();
     const pack = componentRef("pack:go-service-foundation");
-    const changeGuard = componentRef("verification-profile:change-guard");
+    const profile = componentRef(`verification-profile:${id}`);
     const targets = [{ target: codex, capabilities: codexCapabilities }] as const;
     const included = resolver.resolve({ catalog, directSelections: [pack], projectUnits: [goUnit()], targets });
-    const disabled = resolver.resolve({ catalog, directSelections: [pack], disabled: [changeGuard], projectUnits: [goUnit()], targets });
+    const disabled = resolver.resolve({ catalog, directSelections: [pack], disabled: [profile], projectUnits: [goUnit()], targets });
 
-    expect(included.components.map((component) => component.ref)).toContain(changeGuard);
-    expect(disabled.components.map((component) => component.ref)).not.toContain(changeGuard);
+    expect(included.components.map((component) => component.ref)).toContain(profile);
+    expect(disabled.kind).toBe("ready");
+    expect(disabled.components.map((component) => component.ref)).not.toContain(profile);
+    expect(disabled.components.map((component) => component.ref)).toContain("skill:configure-go-quality");
     expect(disabled.components.map((component) => component.ref)).toContain("verification-profile:secret-guard");
   });
 

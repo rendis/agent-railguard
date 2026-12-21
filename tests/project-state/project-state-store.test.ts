@@ -41,6 +41,26 @@ describe("NodeProjectStateStore", () => {
     }
   });
 
+  it("keeps the file bytes for drift checks and normalizes only the desired digest", async () => {
+    const loaded = await new FilesystemCatalog({
+      catalogFile: resolve("railguard.yaml"),
+      supportedLanguages: registeredLanguages(),
+    }).load();
+    if (loaded.kind !== "ready") throw new Error("Expected catalog to load");
+    const source = "# project\r\nschema: railguard/project/v1\r\ntargets: [gemini]\r\nselections: []\r\n";
+    const repository = await createTempRepository({ ".railguard/project.yaml": source });
+    try {
+      const observed = await new NodeProjectStateStore().loadDesired(repository.root, loaded.catalog);
+      const draft = new DesiredStateModule().evaluate({ kind: "draft", targets: ["gemini"], selections: [] }, loaded.catalog);
+      if (observed.kind !== "ready" || draft.kind !== "ready") throw new Error("Expected valid desired state");
+      expect(observed.digest).toBe(draft.digest);
+      expect(observed.bytes.toString()).toBe(source);
+      expect(observed.bytes.digest()).not.toBe(draft.bytes.digest());
+    } finally {
+      await repository.cleanup();
+    }
+  });
+
   it("loads a generated portable lock in a new store instance", async () => {
     const loaded = await new FilesystemCatalog({
       catalogFile: resolve("railguard.yaml"),

@@ -65,14 +65,26 @@ describe("production shared CLI/TUI interaction contract", () => {
         command: "init",
         root: repository.root,
         recommended: false,
-        add: [goHexagonal],
+        add: [goHexagonal, componentRef("verification-profile:go-quality")],
         targets: [codex],
         setInputs: [],
         approve: true,
       });
       expect(install.result.verdict).toBe("SUCCEEDED");
       expect(install.result.receipt?.materialization).toBe("committed");
-      expect(install.result.components).toHaveLength(9);
+      expect(install.result.components.map(({ ref }) => ref).sort()).toEqual([
+        "git-gate:pre-commit-check",
+        "git-gate:pre-push-verify",
+        "skill:build-e2e-test-suite",
+        "skill:configure-go-quality",
+        "skill:design-tests",
+        "skill:develop-go-hexagonal-service",
+        "skill:develop-hexagonal-service",
+        "skill:review-go-quality",
+        "skill:tdd",
+        "skill:test-go-service",
+        "verification-profile:go-quality",
+      ]);
 
       const removal = await runProductCommand(interaction, {
         command: "remove",
@@ -119,7 +131,7 @@ describe("production shared CLI/TUI interaction contract", () => {
         plan: planned.result.plan,
       });
 
-      expect(applied.result.verdict).toBe("SUCCEEDED");
+      expect(applied.result.verdict, JSON.stringify(applied.result.diagnostics)).toBe("SUCCEEDED");
       expect(applied.result.receipt?.plan_id).toBe(planned.result.plan.plan_id);
       expect(applied.result.plan?.plan_id).toBe(planned.result.plan.plan_id);
     } finally {

@@ -19,9 +19,9 @@ catalog:
       applies:
         languages: [go]
       relations:
-        - kind: requires
+        - kind: recommends
           target: verification-profile:go-quality
-          reason: The skill configures and operates the canonical Go verification contract.
+          reason: Select the profile to run the Go checks this skill describes.
 
     define-acceptance-criteria:
       version: 0.1.0
@@ -93,7 +93,7 @@ catalog:
           reason: Configuration candidates and readiness claims require the configuration assessment semantics.
         - kind: requires
           target: skill:test-go-service
-          reason: Go coverage reviews require the installed gap-analysis contract and deterministic profile reporter.
+          reason: Use the testing skill to investigate gaps in Go coverage.
 
     tdd:
       version: 0.1.0
@@ -118,46 +118,11 @@ catalog:
           target: skill:design-tests
           reason: Creating or materially redesigning a Go test requires an explicit behavioral proof contract.
 
-  mcps:
-    context7:
-      version: 0.1.0
-      description: Use Context7 when current third-party library behavior cannot be established from repository code, types or pinned documentation.
-      details: Install Context7 as a project-scoped MCP integration using its pinned npx command without login or an API key. Agents can resolve library identities and query current upstream documentation when repository evidence is insufficient.
-      trust: third-party-network
-      connection:
-        type: stdio
-        command: npx
-        args: ["-y", "@upstash/context7-mcp@4.0.0"]
-      tools: [query-docs, resolve-library-id]
-      network: runtime-required
-      auth:
-        type: none
-    atlassian-rovo:
-      version: 0.1.0
-      description: Use only when Jira or Confluence context or actions are required for the task.
-      details: Configure the official cloud-hosted Atlassian Rovo MCP endpoint in each selected project harness. The harness owns OAuth consent and credentials. The server can search and read Jira and Confluence and can expose write operations when the authenticated user and organization permit them; native approvals remain in force.
-      trust: third-party-network
-      connection:
-        type: remote-http
-        url: https://mcp.atlassian.com/v1/mcp/authv2
-      tools:
-        - createConfluencePage
-        - createJiraIssue
-        - editJiraIssue
-        - getConfluencePage
-        - getJiraIssue
-        - searchConfluenceUsingCql
-        - searchJiraIssuesUsingJql
-        - updateConfluencePage
-      network: runtime-required
-      auth:
-        type: oauth
-        activation: harness-native
   verification-profiles:
     go-quality:
       version: 0.2.0
-      description: "Run `railguard check --changed` while developing and `railguard verify --changed` before delivery for Go changes."
-      details: "Check formatting of changed Go files and vet and test the packages that contain changes. Vet runs again with each of build_tags (`e2e` by default; `none` turns it off) on the packages whose changed files name that tag in a //go:build line, so a suite behind a build tag that no longer compiles fails. Verify additionally runs those tests with the race detector and a shuffled order, and reports functions that no program reaches (golang.org/x/tools deadcode v0.53.0, fetched by `go run`, starting from the main packages of dead_code_roots; code only tests use is dead) in changed production files. A module without a main package skips dead code detection, and `disabled` turns it off. Without --changed every detected Go module is checked completely through .railguard/verify.sh, the script CI runs."
+      description: "Run `railguard check --changed` while developing and `railguard verify` before delivery for Go changes."
+      details: "Check formatting of changed Go files and vet and test the packages that contain changes. Changes to module dependencies, go.work or go.work.sum and Go file deletions trigger checks of all packages in affected modules. Vet runs again with each of build_tags (`e2e` by default; `none` turns it off) on the changed packages Go selects for that build, so a suite behind a build tag that no longer compiles fails. Verify additionally runs those tests with the race detector and a shuffled order, and reports functions that no program reaches (golang.org/x/tools deadcode v0.53.0, fetched by `go run`, starting from the main packages of dead_code_roots; code only tests use is dead) in changed production files. A module without a main package skips dead code detection, and `disabled` turns it off. Full verification checks every detected Go module through .railguard/verify.sh, the script CI runs."
       applies:
         languages: [go]
       executables: [go, gofmt]
@@ -196,11 +161,26 @@ catalog:
     go-assurance:
       version: 0.2.0
       description: Add strict static analysis, changed-line coverage and reachable-vulnerability checks to Go verification.
-      details: Check runs the repository-configured golangci-lint only on issues introduced by the change and verifies modules when go.mod or go.sum change. Verify requires coverage of changed lines (100% in core packages, 80% elsewhere); when untagged tests leave a changed line uncovered or a changed file names one of build_tags (none by default), the packages whose tests name it run again with those tags and their coverage counts too, while a tagged run that fails or cannot start is a warning and counts nothing. It runs govulncheck when dependencies change. Without --changed the thresholds apply to all statements (100% core, 85% overall). The repository owns pinned Go tool directives and .golangci.yml; a missing prerequisite is reported as unavailable, never as a pass.
+      details: Check runs the configured golangci-lint on new issues and verifies modules when go.mod or go.sum change. Changed verification measures changed lines (100% in core packages, 80% elsewhere by default). Active changed files with coverage blocks must appear in the profile. When coverage is missing, build_tags can select extra suites. A failed tagged suite warns, contributes no coverage and cannot suppress a later suite. Go resolves package patterns and identifies equivalent builds. Dependency changes also run govulncheck. Full verification measures statements in scope, applying core_min to core_packages and other_min elsewhere. Positive floors require measurable statements in the module and a positive core_min requires statements in each core pattern. Pin Go tools in the repository and configure .golangci.yml. Missing prerequisites are reported as unavailable. Go cannot enforce branch_min.
       applies:
         languages: [go]
       executables: [go]
       inputs:
+        core_min:
+          type: string-list
+          default: ["100"]
+          max_items: 1
+          item_pattern: "^(?:100|[1-9]?[0-9])$"
+        other_min:
+          type: string-list
+          default: ["80"]
+          max_items: 1
+          item_pattern: "^(?:100|[1-9]?[0-9])$"
+        branch_min:
+          type: string-list
+          default: ["disabled"]
+          max_items: 1
+          item_pattern: "^(?:disabled|100|[1-9]?[0-9])$"
         tool_modfile:
           type: string-list
           default: ["go.mod"]
@@ -236,9 +216,7 @@ catalog:
           kind: go-coverage
           stage: verify
           params:
-            core_min: 100
-            changed_min: 80
-            overall_min: 85
+            includes_test: go-quality/test
         - id: vulnerabilities
           kind: govulncheck
           stage: verify
@@ -263,7 +241,7 @@ catalog:
     go-mutation:
       version: 0.2.0
       description: Require that tests kill every mutant on changed Go lines.
-      details: "Verify runs the repository-pinned Gremlins configuration on changed packages inside the selected scope and fails when a mutant on a changed line survives or is not covered. A NOT COVERED mutant in a switch or select case header whose clause body the package's tests ran is reported as an engine limitation instead: Go's coverage profile gives a case header no block of its own, so Gremlins can never cover it. With a comparison base and Gremlins v0.9.1 or later pinned in the tool modfile, Gremlins mutates only the changed lines (--diff) with its thresholds off; a mutant it skips on a changed line fails, and earlier versions keep the whole-package run. Without --changed every selected package is mutated and any surviving mutant fails. git_hooks lists the Git hooks that run it (pre-commit, pre-push, or none); a hook it leaves out reports it as skipped, while `railguard verify --changed` without a hook, as CI or a merge script runs it, always runs it."
+      details: "Verify uses an isolated temporary Go build cache and runs the repository-pinned Gremlins configuration on changed packages inside the selected scope and fails when a mutant on a changed line survives or is not covered. A NOT COVERED mutant in a switch or select case header whose clause body the package's tests ran is reported as an engine limitation instead: Go's coverage profile gives a case header no block of its own, so Gremlins can never cover it. With a comparison base and Gremlins v0.9.1 or later pinned in the tool modfile, Gremlins mutates only the changed lines (--diff) with its thresholds off; a mutant it skips on a changed line fails, and earlier versions keep the whole-package run. Without --changed every selected package is mutated and any surviving mutant fails. git_hooks lists the Git hooks that run it (pre-commit, pre-push, or none); a hook it leaves out reports it as skipped, while `railguard verify --changed` without a hook, as CI or a merge script runs it, always runs it."
       applies:
         languages: [go]
       executables: [go]
@@ -292,11 +270,16 @@ catalog:
     go-e2e:
       version: 0.2.0
       description: Run the repository's Go end-to-end acceptance packages during verification.
-      details: Run the selected packages with the e2e build tag and a five-minute bound whenever the module changed. At least one end-to-end test must pass, counting only leaf tests since Go reports a parent as passed when every subtest skipped; Go also reports packages whose tests all skipped, or that hold none, as passing. A run where every test skipped, or whose TestMain skipped the suite, is unavailable, and one where no test exists fails. Skipped tests are listed with their reason. Acceptance suites that use containers own that prerequisite.
+      details: Set packages to the service suite. Go selects test files that build only with the e2e tag. Run the selected tests with a five-minute bound per package. At least one end-to-end test must pass, counting only leaf tests since Go reports a parent as passed when every subtest skipped; Go also reports packages whose tests all skipped, or that hold none, as passing. A run where every test skipped, or whose TestMain skipped the suite, is unavailable, and one where no test exists fails. Skipped tests are listed with their reason. Acceptance suites that use containers own that prerequisite. Optional ecosystem_command runs only locally and writes {reports}/junit.xml, which requires Python 3.
       applies:
         languages: [go]
       executables: [go]
       inputs:
+        ecosystem_command:
+          type: string-list
+          default: ["disabled"]
+          max_items: 1
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
         packages:
           type: string-list
           default: ["disabled"]
@@ -321,7 +304,7 @@ catalog:
         core_allowed_imports:
           type: string-list
           default: ["none"]
-          item_pattern: "^(?:none|[a-z0-9-]+(?:\\.[a-z0-9-]+)+(?:/[A-Za-z0-9_.~-]+)*)$"
+          item_pattern: "^[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*(?:/[A-Za-z0-9_.~-]+)*$"
         core_denied_stdlib:
           type: string-list
           default: ["database/sql", "net/http", "net/rpc", "os/exec"]
@@ -341,7 +324,7 @@ catalog:
 
     typescript-quality:
       version: 0.1.0
-      description: "Run `railguard check --changed` while developing and `railguard verify --changed` before delivery for TypeScript changes."
+      description: "Run `railguard check --changed` while developing and `railguard verify` before delivery for TypeScript changes."
       details: "Run the project's own formatter, linter, type checker and test runner, each judged by its exit status: Prettier (`prettier --check .`), ESLint (`eslint .`), the TypeScript compiler in build mode (`tsc -b --noEmit`, which also checks the projects a solution tsconfig references) and Vitest (`vitest run`, which fails when no test runs). Tools are found in node_modules/.bin of the unit or of any directory above it up to the repository root, so a workspace package uses the versions its lockfile pins and CI runs the same tools without Railguard. A tool that is not installed makes its check unavailable, never a pass. Each command can be replaced by the project's own (`--set 'verification-profile:typescript-quality.test_command=[\"jest --ci\"]'`) or set to disabled. With --changed a check runs when the change touches the unit or a workspace package it depends on (by name in its package.json); without it every TypeScript unit is checked through .railguard/verify.sh."
       applies:
         languages: [typescript]
@@ -351,22 +334,22 @@ catalog:
           type: string-list
           default: ["prettier --check ."]
           max_items: 1
-          item_pattern: "^[^\\n]+$"
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
         lint_command:
           type: string-list
           default: ["eslint ."]
           max_items: 1
-          item_pattern: "^[^\\n]+$"
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
         typecheck_command:
           type: string-list
           default: ["tsc -b --noEmit"]
           max_items: 1
-          item_pattern: "^[^\\n]+$"
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
         test_command:
           type: string-list
           default: ["vitest run"]
           max_items: 1
-          item_pattern: "^[^\\n]+$"
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
       checks:
         - id: format
           kind: command
@@ -396,16 +379,35 @@ catalog:
     typescript-assurance:
       version: 0.1.0
       description: Hold changed TypeScript lines to coverage thresholds measured by the project's own test runner.
-      details: "Verify runs Vitest with V8 coverage (`vitest run --coverage.enabled …`, which needs @vitest/coverage-v8) and reads its LCOV report: changed source lines must be covered at core_min (100%) in core_paths and changed_min (80%) elsewhere. A changed source file the report leaves out fails, since its lines could not be measured; set coverage.include in the Vitest configuration so files no test loads are reported. Tests, declaration files and tool configuration (`*.config.ts`) are not sources. The command can be replaced by the project's own if it writes LCOV to {reports}/lcov.info, or set to disabled. Without --changed, .railguard/verify.sh runs the same command and the tool's own coverage thresholds decide."
+      details: "Verify runs Vitest with V8 coverage (`vitest run --coverage.enabled …`, which needs @vitest/coverage-v8) and reads its LCOV report: changed source lines must be covered at core_min (100%) in core_paths and other_min (80%) elsewhere. A changed source file the report leaves out fails, since its lines could not be measured; set coverage.include in the Vitest configuration so files no test loads are reported. Tests, declaration files and tool configuration (`*.config.ts`) are not sources. The command can be replaced by the project's own if it writes LCOV to {reports}/lcov.info, or set to disabled. Full runs require every source in the report. List files or directories with no instrumentable code in coverage_exclude, relative to the unit. Optional branch_min judges eligible production branches across the unit in both scopes and requires branch data. Reading coverage reports requires Python 3."
       applies:
         languages: [typescript]
-      executables: [node]
+      executables: [node, python3]
       inputs:
+        core_min:
+          type: string-list
+          default: ["100"]
+          max_items: 1
+          item_pattern: "^(?:100|[1-9]?[0-9])$"
+        other_min:
+          type: string-list
+          default: ["80"]
+          max_items: 1
+          item_pattern: "^(?:100|[1-9]?[0-9])$"
+        branch_min:
+          type: string-list
+          default: ["disabled"]
+          max_items: 1
+          item_pattern: "^(?:disabled|100|[1-9]?[0-9])$"
+        coverage_exclude:
+          type: string-list
+          default: ["none"]
+          item_pattern: '^(?!\.\.?(?:/|$))(?!.*?/\.\.?(?:/|$))(?:[A-Za-z0-9_.@-]+/)*[A-Za-z0-9_.@-]+$'
         coverage_command:
           type: string-list
           default: ["vitest run --coverage.enabled --coverage.provider=v8 --coverage.reporter=lcov --coverage.reportsDirectory={reports}"]
           max_items: 1
-          item_pattern: "^[^\\n]+$"
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
         core_paths:
           type: string-list
           default: ["none"]
@@ -415,27 +417,31 @@ catalog:
           kind: command-coverage
           stage: verify
           params:
+            includes_test: typescript-quality/test
             input: coverage_command
             tool_dir: node_modules/.bin
             format: lcov
             report: "{reports}/lcov.info"
-            sources: '^(?!(?:.*/)?(?:node_modules|dist|build|coverage|__tests__|__mocks__|tests?|e2e|playwright|fixtures)/)(?!(?:.*/)?[^/]*\.config\.[cm]?[jt]s$).*(?<!\.test|\.spec|\.d)\.[cm]?[jt]sx?$'
-            core_min: 100
-            changed_min: 80
+            sources: '^(?!(?:.*/)?(?:node_modules|dist|build|coverage|__tests__|__mocks__|tests?|e2e|playwright|fixtures)/)(?!(?:.*/)?[^/]*\.config\.[cm]?[jt]s$).*(?<!\.test)(?<!\.spec)(?<!\.d)\.[cm]?[jt]sx?$'
 
     typescript-e2e:
       version: 0.1.0
       description: Require the project's end-to-end suite to pass at least one test for TypeScript changes.
-      details: "Verify runs Playwright (`playwright test --reporter=junit`) and reads its JUnit report: at least one test must pass. A run whose every test skipped (a missing browser or service, say) cannot count and is reported as unable to run; a suite that finds no test fails, as Playwright does by default. The command can be replaced by the project's own if it writes JUnit XML to {reports}/junit.xml, or set to disabled. Without --changed, .railguard/verify.sh runs the same command and applies the same rule to the report."
+      details: "Verify runs Playwright (`playwright test --reporter=junit`) and reads its JUnit report: at least one test must pass. A run whose every test skipped (a missing browser or service, say) cannot count and is reported as unable to run; a suite that finds no test fails, as Playwright does by default. The command can be replaced by the project's own if it writes JUnit XML to {reports}/junit.xml. Remove this profile to turn off the service suite. Without --changed, .railguard/verify.sh runs the same command and applies the same rule to the report. Optional ecosystem_command runs only locally and writes {reports}/junit.xml. Reading JUnit reports requires Python 3.8 or newer."
       applies:
         languages: [typescript]
-      executables: [node]
+      executables: [node, python3]
       inputs:
+        ecosystem_command:
+          type: string-list
+          default: ["disabled"]
+          max_items: 1
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
         e2e_command:
           type: string-list
           default: ["PLAYWRIGHT_JUNIT_OUTPUT_FILE={reports}/junit.xml playwright test --reporter=junit"]
           max_items: 1
-          item_pattern: "^[^\\n]+$"
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
       checks:
         - id: e2e
           kind: command-e2e
@@ -457,7 +463,7 @@ catalog:
           type: string-list
           default: ["stryker run --reporters json,clear-text --mutate {changed_ranges}"]
           max_items: 1
-          item_pattern: "^[^\\n]+$"
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
       checks:
         - id: mutation
           kind: command-mutation
@@ -466,7 +472,7 @@ catalog:
             input: mutation_command
             tool_dir: node_modules/.bin
             report: reports/mutation/mutation.json
-            sources: '^(?!(?:.*/)?(?:node_modules|dist|build|coverage|__tests__|__mocks__|tests?|e2e|playwright|fixtures)/)(?!(?:.*/)?[^/]*\.config\.[cm]?[jt]s$).*(?<!\.test|\.spec|\.d)\.[cm]?[jt]sx?$'
+            sources: '^(?!(?:.*/)?(?:node_modules|dist|build|coverage|__tests__|__mocks__|tests?|e2e|playwright|fixtures)/)(?!(?:.*/)?[^/]*\.config\.[cm]?[jt]s$).*(?<!\.test)(?<!\.spec)(?<!\.d)\.[cm]?[jt]sx?$'
             exclusive: true
 
     typescript-css:
@@ -481,7 +487,7 @@ catalog:
           type: string-list
           default: ["stylelint \"**/*.{css,scss,sass,less}\" --allow-empty-input"]
           max_items: 1
-          item_pattern: "^[^\\n]+$"
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
       checks:
         - id: stylelint
           kind: command
@@ -492,7 +498,7 @@ catalog:
 
     python-quality:
       version: 0.1.0
-      description: "Run `railguard check --changed` while developing and `railguard verify --changed` before delivery for Python changes."
+      description: "Run `railguard check --changed` while developing and `railguard verify` before delivery for Python changes."
       details: "Run the project's own formatter, linter, type checker and test runner, each judged by its exit status: Ruff (`ruff format --check .` and `ruff check .`), mypy (`mypy .`) and pytest (`pytest`, which fails when it collects no test). Tools are found in the .venv/bin of the unit or of any directory above it, as uv and venv create it, so the versions the lockfile pins run here and in CI; a tool that is not installed makes its check unavailable, never a pass. Each command can be replaced by the project's own (`uv run pytest`, or basedpyright or pyright instead of mypy) or set to disabled. With --changed a check runs when the change touches the unit or a sibling project it requires (by normalized name in its pyproject.toml, or as an editable install in a requirements file)."
       applies:
         languages: [python]
@@ -502,22 +508,22 @@ catalog:
           type: string-list
           default: ["ruff format --check ."]
           max_items: 1
-          item_pattern: "^[^\\n]+$"
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
         lint_command:
           type: string-list
           default: ["ruff check ."]
           max_items: 1
-          item_pattern: "^[^\\n]+$"
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
         typecheck_command:
           type: string-list
           default: ["mypy ."]
           max_items: 1
-          item_pattern: "^[^\\n]+$"
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
         test_command:
           type: string-list
           default: ["pytest"]
           max_items: 1
-          item_pattern: "^[^\\n]+$"
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
       checks:
         - id: format
           kind: command
@@ -543,20 +549,41 @@ catalog:
           params:
             input: "test_command"
             tool_dir: ".venv/bin"
+            separate_suite: python-e2e/e2e
+            exclude_args: "--ignore=tests/e2e --deselect=tests/e2e/"
 
     python-assurance:
       version: 0.1.0
       description: "Hold changed Python lines to coverage thresholds measured by coverage.py."
-      details: "Verify runs pytest with pytest-cov (`pytest --cov --cov-report=xml:{reports}/coverage.xml`) and reads its Cobertura report: changed source lines must be covered at core_min (100%) in core_paths and changed_min (80%) elsewhere. A changed source the report leaves out fails; set `[tool.coverage.run] source` so files no test imports are reported. Tests, conftest.py and virtual environments are not sources. The command can be replaced by the project's own if it writes Cobertura XML to {reports}/coverage.xml, or set to disabled."
+      details: "Verify runs pytest with pytest-cov (`pytest --cov --cov-report=xml:{reports}/coverage.xml`) and reads its Cobertura report: changed source lines must be covered at core_min (100%) in core_paths and other_min (80%) elsewhere. A changed source the report leaves out fails; set `[tool.coverage.run] source` so files no test imports are reported. Tests, conftest.py and virtual environments are not sources. The command can be replaced by the project's own if it writes Cobertura XML to {reports}/coverage.xml, or set to disabled. Full runs require every source in the report. List files or directories with no instrumentable code in coverage_exclude, relative to the unit. Optional branch_min judges eligible production branches across the unit in both scopes and requires branch data. Reading coverage reports requires Python 3."
       applies:
         languages: [python]
       executables: [python3]
       inputs:
+        core_min:
+          type: string-list
+          default: ["100"]
+          max_items: 1
+          item_pattern: "^(?:100|[1-9]?[0-9])$"
+        other_min:
+          type: string-list
+          default: ["80"]
+          max_items: 1
+          item_pattern: "^(?:100|[1-9]?[0-9])$"
+        branch_min:
+          type: string-list
+          default: ["disabled"]
+          max_items: 1
+          item_pattern: "^(?:disabled|100|[1-9]?[0-9])$"
+        coverage_exclude:
+          type: string-list
+          default: ["none"]
+          item_pattern: '^(?!\.\.?(?:/|$))(?!.*?/\.\.?(?:/|$))(?:[A-Za-z0-9_.@-]+/)*[A-Za-z0-9_.@-]+$'
         coverage_command:
           type: string-list
           default: ["pytest --cov --cov-report=xml:{reports}/coverage.xml"]
           max_items: 1
-          item_pattern: "^[^\\n]+$"
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
         core_paths:
           type: string-list
           default: ["none"]
@@ -566,27 +593,33 @@ catalog:
           kind: command-coverage
           stage: verify
           params:
+            includes_test: python-quality/test
+            separate_suite: python-e2e/e2e
+            exclude_args: "--ignore=tests/e2e --deselect=tests/e2e/"
             input: "coverage_command"
             tool_dir: ".venv/bin"
             format: "cobertura"
             report: "{reports}/coverage.xml"
             sources: "^(?!(?:.*/)?(?:\\.venv|venv|build|dist|docs)/)(?!(?:.*/)?(?:tests?/|test_[^/]*\\.py$|[^/]*_test\\.py$|conftest\\.py$|setup\\.py$|noxfile\\.py$)).*\\.py$"
-            core_min: 100
-            changed_min: 80
 
     python-e2e:
       version: 0.1.0
       description: "Require the project's end-to-end suite to pass at least one test for Python changes."
-      details: "Verify runs the end-to-end tests with pytest (`pytest tests/e2e --junitxml={reports}/junit.xml`) and reads the JUnit report: at least one test must pass, and a run whose every test skipped (a missing service, say) cannot count. pytest fails when it collects no test. The command can be replaced by the project's own if it writes JUnit XML to {reports}/junit.xml, or set to disabled."
+      details: "Verify runs the end-to-end tests with pytest (`pytest tests/e2e --junitxml={reports}/junit.xml`) and reads the JUnit report: at least one test must pass, and a run whose every test skipped (a missing service, say) cannot count. pytest fails when it collects no test. With this default service command, default Python test and coverage commands exclude tests/e2e. The command can be replaced by the project's own if it writes JUnit XML to {reports}/junit.xml. Remove this profile to turn off the service suite. Optional ecosystem_command runs only locally and writes {reports}/junit.xml. Reading JUnit reports requires Python 3.8 or newer."
       applies:
         languages: [python]
       executables: [python3]
       inputs:
+        ecosystem_command:
+          type: string-list
+          default: ["disabled"]
+          max_items: 1
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
         e2e_command:
           type: string-list
           default: ["pytest tests/e2e --junitxml={reports}/junit.xml"]
           max_items: 1
-          item_pattern: "^[^\\n]+$"
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
       checks:
         - id: e2e
           kind: command-e2e
@@ -598,8 +631,8 @@ catalog:
 
     java-quality:
       version: 0.1.0
-      description: "Run `railguard check --changed` while developing and `railguard verify --changed` before delivery for Java changes."
-      details: "Run the project's own build tool, judged by its exit status: Maven when the unit has a pom.xml, else Gradle. Each runs through the build's wrapper (`mvnw`, `gradlew`), found from the unit up to the repository root as Maven and Gradle recommend, or the installed `mvn` or `gradle` without one. Spotless checks the formatting (`mvn -q com.diffplug.spotless:spotless-maven-plugin:check` or `spotlessCheck`, which need the plugin configured in the build) and the build compiles and runs the unit tests of the module and, when judging a change, of the modules that depend on it when the change touches the module itself: a Maven module runs from its reactor's root (`mvn -q -pl <module> -am -amd test`, from the outermost pom.xml that lists it as a module, above it through any aggregators between them or as its `<relativePath>` parent in a sibling directory; a project no pom lists runs on its own), which also resolves its sibling modules, and Gradle runs the `test` of the projects its own `buildDependents` plan names. The verify script runs every unit, so there each module is tested once: a reactor's root runs its modules, and a module is left to it once Maven confirms (`validate`) that it sits in that reactor; when judging a change the root runs alone (`-N`). Gradle skips there, as up to date, the tests its build already ran; the coverage, end-to-end and mutation commands run a Maven module the same way with `-am`. The tests run with the compiler checks the build configures (Error Prone with NullAway is the common choice). A build tool that is not installed makes its check unavailable, never a pass. Each command can be replaced or set to disabled."
+      description: "Run `railguard check --changed` while developing and `railguard verify` before delivery for Java changes."
+      details: "Run the project's own build tool, judged by its exit status: Maven when the unit has a pom.xml, else Gradle. Each runs through the build's wrapper (`mvnw`, `gradlew`), found from the unit up to the repository root as Maven and Gradle recommend, or the installed `mvn` or `gradle` without one. Spotless checks the formatting (`mvn -q com.diffplug.spotless:spotless-maven-plugin:check` or `spotlessCheck`, which need the plugin configured in the build) and the build compiles and runs the unit tests of the module and, when judging a change, of the modules that depend on it when the change touches the module itself: a Maven module runs from its reactor's root (`mvn -q -pl <module> -am -amd test`, from the outermost pom.xml that lists it as a module, above it through any aggregators between them or as its `<relativePath>` parent in a sibling directory; a project no pom lists runs on its own), which also resolves its sibling modules, and Gradle runs the `test` of the projects its own `buildDependents` plan names. The verify script runs every unit, so there each module is tested once: a reactor's root runs its modules, and a module is left to it once Maven confirms (`validate`) that it sits in that reactor; when judging a change the root runs alone (`-N`). Gradle skips there, as up to date, the tests its build already ran; the coverage, end-to-end and mutation commands run a Maven module the same way with `-am`. Maven project discovery uses Python 3.8 or newer to read POM files. The tests run with the compiler checks the build configures (Error Prone with NullAway is the common choice). A build tool that is not installed makes its check unavailable, never a pass. Each command can be replaced or set to disabled."
       applies:
         languages: [java]
       executables: [java]
@@ -610,7 +643,7 @@ catalog:
             - >-
               if [ -f pom.xml ]; then "$mvn" -q -N com.diffplug.spotless:spotless-maven-plugin:check; else "$gradle" -q spotlessCheck; fi
           max_items: 1
-          item_pattern: "^[^\\n]+$"
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
         test_command:
           type: string-list
           default:
@@ -618,68 +651,60 @@ catalog:
               if [ -f pom.xml ]; then
               if [ -n "$mod" ] && [ -z "$RAILGUARD_CHANGED" ] && "$mvn" -q -f "$top/pom.xml" -pl "$mod" validate >/dev/null 2>&1; then skip "The reactor at $top runs this module with the rest of its build"; fi;
               "$mvn" -q -f "$top/pom.xml" ${mod:+-pl "$mod" -am $amd} $alone test;
-              else
-              tasks=; [ -z "$amd" ] || tasks=$("$gradle" -q buildDependents --dry-run 2>/dev/null | tr -d '\r' | sed -n 's/^\(.*\):buildDependents SKIPPED$/\1:test/p' | tr '\n' ' ');
-              "$gradle" -q ${tasks:-test};
+              else railguard_gradle_tests;
               fi
           max_items: 1
-          item_pattern: "^[^\\n]+$"
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
       checks:
         - id: format
           kind: command
           stage: check
           params:
             input: "format_command"
-            prelude: >-
-              mvn={nearest:mvnw|mvn}; gradle={nearest:gradlew|gradle}; top=.; mod=;
-              if [ -f pom.xml ]; then
-              rel=$(git rev-parse --show-prefix 2>/dev/null); rel=${rel%/}; up=; down=; t=;
-              while [ -n "$rel" ]; do seg=${rel##*/}; rel=${rel%"$seg"}; rel=${rel%/}; up=../$up; down=$seg${down:+/$down}; t=$seg${t:+/$t};
-              if [ -f "${up}pom.xml" ] && tr -d ' \t\r\n' < "${up}pom.xml" | grep -qF -e "<module>$t</module>" -e "<subproject>$t</subproject>";
-              then top=${up%/}; mod=$down; t=; fi; done;
-              if [ -z "$mod" ]; then
-              parent=$(tr -d ' \t\r\n' < pom.xml | sed -n 's/.*<parent>.*<relativePath>\([^<]*\)<\/relativePath>.*<\/parent>.*/\1/p'); parent=${parent%pom.xml}; parent=${parent%/};
-              if [ -n "$parent" ] && [ -f "$parent/pom.xml" ]; then
-              for m in $(tr -d ' \t\r\n' < "$parent/pom.xml" | grep -oE '<(module|subproject)>[^<]*</' | sed 's/<[^>]*>//; s/<\/$//'); do
-              if [ "$(cd "$parent/$m" 2>/dev/null && pwd -P)" = "$(pwd -P)" ]; then top=$parent; mod=$m; fi; done;
-              fi; fi; fi;
-              alone=; amd=; if [ -n "$RAILGUARD_CHANGED" ]; then amd=-amd; [ -n "$mod" ] || alone=-N; fi
+            prelude: "{java-build}"
         - id: test
           kind: command
           stage: check
           params:
             input: "test_command"
-            prelude: >-
-              mvn={nearest:mvnw|mvn}; gradle={nearest:gradlew|gradle}; top=.; mod=;
-              if [ -f pom.xml ]; then
-              rel=$(git rev-parse --show-prefix 2>/dev/null); rel=${rel%/}; up=; down=; t=;
-              while [ -n "$rel" ]; do seg=${rel##*/}; rel=${rel%"$seg"}; rel=${rel%/}; up=../$up; down=$seg${down:+/$down}; t=$seg${t:+/$t};
-              if [ -f "${up}pom.xml" ] && tr -d ' \t\r\n' < "${up}pom.xml" | grep -qF -e "<module>$t</module>" -e "<subproject>$t</subproject>";
-              then top=${up%/}; mod=$down; t=; fi; done;
-              if [ -z "$mod" ]; then
-              parent=$(tr -d ' \t\r\n' < pom.xml | sed -n 's/.*<parent>.*<relativePath>\([^<]*\)<\/relativePath>.*<\/parent>.*/\1/p'); parent=${parent%pom.xml}; parent=${parent%/};
-              if [ -n "$parent" ] && [ -f "$parent/pom.xml" ]; then
-              for m in $(tr -d ' \t\r\n' < "$parent/pom.xml" | grep -oE '<(module|subproject)>[^<]*</' | sed 's/<[^>]*>//; s/<\/$//'); do
-              if [ "$(cd "$parent/$m" 2>/dev/null && pwd -P)" = "$(pwd -P)" ]; then top=$parent; mod=$m; fi; done;
-              fi; fi; fi;
-              alone=; amd=; if [ -n "$RAILGUARD_CHANGED" ]; then amd=-amd; [ -n "$mod" ] || alone=-N; fi
+            prelude: "{java-build}"
             # Maven builds share target/ and hold no lock on it; Gradle builds share build/.
             exclusive: true
 
     java-assurance:
       version: 0.1.0
       description: "Hold changed Java lines to coverage thresholds measured by JaCoCo."
-      details: "Verify runs the tests with the JaCoCo agent (`mvn -q org.jacoco:jacoco-maven-plugin:prepare-agent test org.jacoco:jacoco-maven-plugin:report`, a module from its reactor's root with `-pl <module> -am`), after removing any report and execution data an earlier build left, and reads target/site/jacoco/jacoco.xml: changed lines under src/main/java must be covered at core_min (100%) in core_paths and changed_min (80%) elsewhere; a changed source the report leaves out fails. A unit without a pom.xml runs Gradle (`./gradlew test jacocoTestReport`, or `gradle` without a wrapper) and reads build/reports/jacoco/test/jacocoTestReport.xml, which needs the jacoco plugin and `reports { xml.required = true }` in the build, since Gradle writes only HTML by default. The command can be replaced by the project's own if it copies JaCoCo's XML to {reports}/jacoco.xml, or set to disabled."
+      details: "Verify runs the tests with the JaCoCo agent (`mvn -q org.jacoco:jacoco-maven-plugin:prepare-agent test org.jacoco:jacoco-maven-plugin:report`, a module from its reactor's root with `-pl <module> -am`), after removing any report and execution data an earlier build left, and reads target/site/jacoco/jacoco.xml: changed lines under src/main/java must be covered at core_min (100%) in core_paths and other_min (80%) elsewhere; a changed source the report leaves out fails. A unit without a pom.xml runs Gradle (`./gradlew test jacocoTestReport`, or `gradle` without a wrapper) and reads build/reports/jacoco/test/jacocoTestReport.xml, which needs the jacoco plugin and `reports { xml.required = true }` in the build, since Gradle writes only HTML by default. The command can be replaced by the project's own if it copies JaCoCo's XML to {reports}/jacoco.xml, or set to disabled. Full runs require every source in the report. List files or directories with no instrumentable code in coverage_exclude, relative to the unit. Optional branch_min judges eligible production branches across the unit in both scopes and requires branch data. Reading coverage reports requires Python 3."
       applies:
         languages: [java]
-      executables: [java]
+      executables: [java, python3]
       inputs:
+        core_min:
+          type: string-list
+          default: ["100"]
+          max_items: 1
+          item_pattern: "^(?:100|[1-9]?[0-9])$"
+        other_min:
+          type: string-list
+          default: ["80"]
+          max_items: 1
+          item_pattern: "^(?:100|[1-9]?[0-9])$"
+        branch_min:
+          type: string-list
+          default: ["disabled"]
+          max_items: 1
+          item_pattern: "^(?:disabled|100|[1-9]?[0-9])$"
+        coverage_exclude:
+          type: string-list
+          default: ["none"]
+          item_pattern: '^(?!\.\.?(?:/|$))(?!.*?/\.\.?(?:/|$))(?:[A-Za-z0-9_.@-]+/)*[A-Za-z0-9_.@-]+$'
         coverage_command:
           type: string-list
           default:
             - >-
+              [ -d src/main/java ] || skip "No src/main/java in this build unit";
               if [ -f pom.xml ]; then
-              if [ -n "$mod" ] && [ -z "$RAILGUARD_CHANGED" ] && "$mvn" -q -f "$top/pom.xml" -pl "$mod" validate >/dev/null 2>&1; then skip "The reactor at $top runs this module with the rest of its build"; fi;
+              [ -n "$mod" ] || alone=-N;
               rm -rf target/site/jacoco target/jacoco.exec
               && "$mvn" -q -f "$top/pom.xml" ${mod:+-pl "$mod" -am} $alone org.jacoco:jacoco-maven-plugin:prepare-agent test org.jacoco:jacoco-maven-plugin:report
               && { cp target/site/jacoco/jacoco.xml {reports}/jacoco.xml 2>/dev/null || :; };
@@ -688,7 +713,7 @@ catalog:
               && { cp build/reports/jacoco/test/jacocoTestReport.xml {reports}/jacoco.xml 2>/dev/null || :; };
               fi
           max_items: 1
-          item_pattern: "^[^\\n]+$"
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
         core_paths:
           type: string-list
           default: ["none"]
@@ -699,36 +724,26 @@ catalog:
           stage: verify
           params:
             input: "coverage_command"
-            prelude: >-
-              mvn={nearest:mvnw|mvn}; gradle={nearest:gradlew|gradle}; top=.; mod=;
-              if [ -f pom.xml ]; then
-              rel=$(git rev-parse --show-prefix 2>/dev/null); rel=${rel%/}; up=; down=; t=;
-              while [ -n "$rel" ]; do seg=${rel##*/}; rel=${rel%"$seg"}; rel=${rel%/}; up=../$up; down=$seg${down:+/$down}; t=$seg${t:+/$t};
-              if [ -f "${up}pom.xml" ] && tr -d ' \t\r\n' < "${up}pom.xml" | grep -qF -e "<module>$t</module>" -e "<subproject>$t</subproject>";
-              then top=${up%/}; mod=$down; t=; fi; done;
-              if [ -z "$mod" ]; then
-              parent=$(tr -d ' \t\r\n' < pom.xml | sed -n 's/.*<parent>.*<relativePath>\([^<]*\)<\/relativePath>.*<\/parent>.*/\1/p'); parent=${parent%pom.xml}; parent=${parent%/};
-              if [ -n "$parent" ] && [ -f "$parent/pom.xml" ]; then
-              for m in $(tr -d ' \t\r\n' < "$parent/pom.xml" | grep -oE '<(module|subproject)>[^<]*</' | sed 's/<[^>]*>//; s/<\/$//'); do
-              if [ "$(cd "$parent/$m" 2>/dev/null && pwd -P)" = "$(pwd -P)" ]; then top=$parent; mod=$m; fi; done;
-              fi; fi; fi;
-              alone=; amd=; if [ -n "$RAILGUARD_CHANGED" ]; then amd=-amd; [ -n "$mod" ] || alone=-N; fi
+            prelude: "{java-build}"
             format: "jacoco"
             source_root: "src/main/java"
             report: "{reports}/jacoco.xml"
             sources: "(?:^|/)src/main/java/(?:.*/)?(?!(?:package|module)-info\\.java$)[^/]+\\.java$"
             exclusive: true
-            core_min: 100
-            changed_min: 80
 
     java-e2e:
       version: 0.1.0
       description: "Require the project's integration suite to pass at least one test for Java changes."
-      details: "Verify runs the integration tests and reads their JUnit reports: at least one test must pass, and a run whose every test skipped (a missing container, say) cannot count. Maven runs them with Failsafe (`mvn -q verify`, reports in target/failsafe-reports); a unit without a pom.xml runs Gradle's `integrationTest` suite (`./gradlew integrationTest`, reports in build/test-results/integrationTest), which the build declares with the JVM Test Suite plugin, as Gradle documents. The reports are copied into {reports} so a stale directory from an earlier run never counts. The command can be replaced by the project's own if it leaves JUnit XML in {reports}/junit, or set to disabled."
+      details: "Verify runs the integration tests and reads their JUnit reports: at least one test must pass, and a run whose every test skipped (a missing container, say) cannot count. Maven runs them with Failsafe (`mvn -q verify`, reports in target/failsafe-reports); a unit without a pom.xml runs Gradle's `integrationTest` suite (`./gradlew integrationTest`, reports in build/test-results/integrationTest), which the build declares with the JVM Test Suite plugin, as Gradle documents. The reports are copied into {reports} so a stale directory from an earlier run never counts. The command can be replaced by the project's own if it leaves JUnit XML in {reports}/junit. Remove this profile to turn off the service suite. Optional ecosystem_command runs only locally and writes {reports}/junit.xml. Reading JUnit reports requires Python 3.8 or newer."
       applies:
         languages: [java]
-      executables: [java]
+      executables: [java, python3]
       inputs:
+        ecosystem_command:
+          type: string-list
+          default: ["disabled"]
+          max_items: 1
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
         e2e_command:
           type: string-list
           default:
@@ -739,27 +754,14 @@ catalog:
               rm -rf build/test-results/integrationTest && "$gradle" -q integrationTest && cp -R build/test-results/integrationTest {reports}/junit;
               fi
           max_items: 1
-          item_pattern: "^[^\\n]+$"
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
       checks:
         - id: e2e
           kind: command-e2e
           stage: verify
           params:
             input: "e2e_command"
-            prelude: >-
-              mvn={nearest:mvnw|mvn}; gradle={nearest:gradlew|gradle}; top=.; mod=;
-              if [ -f pom.xml ]; then
-              rel=$(git rev-parse --show-prefix 2>/dev/null); rel=${rel%/}; up=; down=; t=;
-              while [ -n "$rel" ]; do seg=${rel##*/}; rel=${rel%"$seg"}; rel=${rel%/}; up=../$up; down=$seg${down:+/$down}; t=$seg${t:+/$t};
-              if [ -f "${up}pom.xml" ] && tr -d ' \t\r\n' < "${up}pom.xml" | grep -qF -e "<module>$t</module>" -e "<subproject>$t</subproject>";
-              then top=${up%/}; mod=$down; t=; fi; done;
-              if [ -z "$mod" ]; then
-              parent=$(tr -d ' \t\r\n' < pom.xml | sed -n 's/.*<parent>.*<relativePath>\([^<]*\)<\/relativePath>.*<\/parent>.*/\1/p'); parent=${parent%pom.xml}; parent=${parent%/};
-              if [ -n "$parent" ] && [ -f "$parent/pom.xml" ]; then
-              for m in $(tr -d ' \t\r\n' < "$parent/pom.xml" | grep -oE '<(module|subproject)>[^<]*</' | sed 's/<[^>]*>//; s/<\/$//'); do
-              if [ "$(cd "$parent/$m" 2>/dev/null && pwd -P)" = "$(pwd -P)" ]; then top=$parent; mod=$m; fi; done;
-              fi; fi; fi;
-              alone=; amd=; if [ -n "$RAILGUARD_CHANGED" ]; then amd=-amd; [ -n "$mod" ] || alone=-N; fi
+            prelude: "{java-build}"
             report: "{reports}/junit"
             exclusive: true
 
@@ -784,27 +786,14 @@ catalog:
               rm -rf build/reports/pitest && "$gradle" -q pitest && cp build/reports/pitest/mutations.xml {reports}/mutations.xml;
               fi
           max_items: 1
-          item_pattern: "^[^\\n]+$"
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
       checks:
         - id: mutation
           kind: command-mutation
           stage: verify
           params:
             input: mutation_command
-            prelude: >-
-              mvn={nearest:mvnw|mvn}; gradle={nearest:gradlew|gradle}; top=.; mod=;
-              if [ -f pom.xml ]; then
-              rel=$(git rev-parse --show-prefix 2>/dev/null); rel=${rel%/}; up=; down=; t=;
-              while [ -n "$rel" ]; do seg=${rel##*/}; rel=${rel%"$seg"}; rel=${rel%/}; up=../$up; down=$seg${down:+/$down}; t=$seg${t:+/$t};
-              if [ -f "${up}pom.xml" ] && tr -d ' \t\r\n' < "${up}pom.xml" | grep -qF -e "<module>$t</module>" -e "<subproject>$t</subproject>";
-              then top=${up%/}; mod=$down; t=; fi; done;
-              if [ -z "$mod" ]; then
-              parent=$(tr -d ' \t\r\n' < pom.xml | sed -n 's/.*<parent>.*<relativePath>\([^<]*\)<\/relativePath>.*<\/parent>.*/\1/p'); parent=${parent%pom.xml}; parent=${parent%/};
-              if [ -n "$parent" ] && [ -f "$parent/pom.xml" ]; then
-              for m in $(tr -d ' \t\r\n' < "$parent/pom.xml" | grep -oE '<(module|subproject)>[^<]*</' | sed 's/<[^>]*>//; s/<\/$//'); do
-              if [ "$(cd "$parent/$m" 2>/dev/null && pwd -P)" = "$(pwd -P)" ]; then top=$parent; mod=$m; fi; done;
-              fi; fi; fi;
-              alone=; amd=; if [ -n "$RAILGUARD_CHANGED" ]; then amd=-amd; [ -n "$mod" ] || alone=-N; fi
+            prelude: "{java-build}"
             format: pit
             report: "{reports}/mutations.xml"
             source_root: "src/main/java"
@@ -814,96 +803,98 @@ catalog:
 
     rust-quality:
       version: 0.1.0
-      description: "Run `railguard check --changed` while developing and `railguard verify --changed` before delivery for Rust changes."
-      details: "Run Cargo's own tools, each judged by its exit status: rustfmt (`cargo fmt --check`), Clippy with warnings as errors (`cargo clippy --all-targets -- -D warnings`) and the tests of the unit's own crate (`-p <crate>`, as Cargo names the package at the unit) and, when the change touches the crate itself, of the workspace crates that depend on it, as `cargo tree -i` lists them (`cargo test -p …`; a workspace root that holds no crate of its own skips, as its member crates are units; projects with cargo-nextest set `cargo nextest run`, which fails when no test runs). The toolchain the project pins in rust-toolchain.toml runs here and in CI. Each command can be replaced or set to disabled."
+      description: "Run `railguard check --changed` while developing and `railguard verify` before delivery for Rust changes."
+      details: "Use Python 3 to read Cargo metadata. Run Cargo's own tools, each judged by its exit status: rustfmt (`cargo fmt --check`), Clippy with warnings as errors (`cargo clippy --all-targets -- -D warnings`) and the tests of the unit's own crate (`-p <crate>`, as Cargo names the package at the unit) and, when the change touches the crate itself, of the workspace crates that depend on it, as `cargo tree -i` lists them (`cargo test -p …`; a workspace root that holds no crate of its own skips, as its member crates are units; projects with cargo-nextest set `cargo nextest run`, which fails when no test runs). The toolchain the project pins in rust-toolchain.toml runs here and in CI. Each command can be replaced or set to disabled."
       applies:
         languages: [rust]
-      executables: [cargo]
+      executables: [cargo, python3]
       inputs:
         format_command:
           type: string-list
           default:
             - >-
-              [ -z "$virtual" ] || skip "$virtual"; cargo fmt --check ${crate:+-p "${crate%@*}"}
+              [ -z "$virtual" ] || skip "$virtual";
+              cargo fmt --check -p "${crate%@*}"
           max_items: 1
-          item_pattern: "^[^\\n]+$"
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
         lint_command:
           type: string-list
           default:
             - >-
-              [ -z "$virtual" ] || skip "$virtual"; cargo clippy ${crate:+-p "$crate"} --all-targets -- -D warnings
+              [ -z "$virtual" ] || skip "$virtual";
+              cargo clippy -p "$crate" --all-targets -- -D warnings
           max_items: 1
-          item_pattern: "^[^\\n]+$"
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
         test_command:
           type: string-list
           default:
             - >-
               [ -z "$virtual" ] || skip "$virtual";
-              run=${crate:+-p $crate};
-              if [ -n "$crate" ] && [ -n "$RAILGUARD_CHANGED" ]; then
-              users=$(cargo tree --workspace -i "$crate" --prefix none -e normal,build,dev) || exit 1;
+              run="-p $crate";
+              if [ -n "$RAILGUARD_CHANGED" ]; then
+              users=$(railguard_cargo_users) || exit 1;
               run=$(printf '%s\n' "$users" | awk '{print "-p", $1"@"substr($2,2)}' | sort -u); fi;
+              [ -n "$run" ] || { echo "Cargo listed no packages to test" >&2; exit 1; };
               cargo test $run
           max_items: 1
-          item_pattern: "^[^\\n]+$"
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
       checks:
         - id: format
           kind: command
           stage: check
           params:
             input: "format_command"
-            prelude: >-
-              [ "$(cargo locate-project --message-format plain 2>/dev/null)" = "$(cargo locate-project --workspace --message-format plain 2>/dev/null)" ]
-              && meta=$(cargo metadata --no-deps --format-version 1 2>/dev/null)
-              && ws=$(printf '%s' "$meta" | sed -n 's/.*"workspace_root":"\([^"]*\)".*/\1/p') && [ -n "$ws" ]
-              && ! printf '%s' "$meta" | grep -qF -e "\"manifest_path\":\"$ws/Cargo.toml\"" -e "\"manifest_path\":\"$ws\\\\Cargo.toml\""
-              && virtual="A virtual manifest holds no crate of its own: its member crates are checked as units";
-              here=$(cargo locate-project --message-format plain 2>/dev/null);
-              crate=$(cargo tree --depth 0 --prefix none 2>/dev/null | grep -F "(${here%?Cargo.toml})" | awk 'NR==1{print $1"@"substr($2,2)}')
+            prelude: "{cargo-package}"
             requires: "cargo fmt --version"
         - id: lint
           kind: command
           stage: check
           params:
             input: "lint_command"
-            prelude: >-
-              [ "$(cargo locate-project --message-format plain 2>/dev/null)" = "$(cargo locate-project --workspace --message-format plain 2>/dev/null)" ]
-              && meta=$(cargo metadata --no-deps --format-version 1 2>/dev/null)
-              && ws=$(printf '%s' "$meta" | sed -n 's/.*"workspace_root":"\([^"]*\)".*/\1/p') && [ -n "$ws" ]
-              && ! printf '%s' "$meta" | grep -qF -e "\"manifest_path\":\"$ws/Cargo.toml\"" -e "\"manifest_path\":\"$ws\\\\Cargo.toml\""
-              && virtual="A virtual manifest holds no crate of its own: its member crates are checked as units";
-              here=$(cargo locate-project --message-format plain 2>/dev/null);
-              crate=$(cargo tree --depth 0 --prefix none 2>/dev/null | grep -F "(${here%?Cargo.toml})" | awk 'NR==1{print $1"@"substr($2,2)}')
+            prelude: "{cargo-package}"
             requires: "cargo clippy --version"
         - id: test
           kind: command
           stage: check
           params:
             input: "test_command"
-            prelude: >-
-              [ "$(cargo locate-project --message-format plain 2>/dev/null)" = "$(cargo locate-project --workspace --message-format plain 2>/dev/null)" ]
-              && meta=$(cargo metadata --no-deps --format-version 1 2>/dev/null)
-              && ws=$(printf '%s' "$meta" | sed -n 's/.*"workspace_root":"\([^"]*\)".*/\1/p') && [ -n "$ws" ]
-              && ! printf '%s' "$meta" | grep -qF -e "\"manifest_path\":\"$ws/Cargo.toml\"" -e "\"manifest_path\":\"$ws\\\\Cargo.toml\""
-              && virtual="A virtual manifest holds no crate of its own: its member crates are checked as units";
-              here=$(cargo locate-project --message-format plain 2>/dev/null);
-              crate=$(cargo tree --depth 0 --prefix none 2>/dev/null | grep -F "(${here%?Cargo.toml})" | awk 'NR==1{print $1"@"substr($2,2)}')
+            prelude: "{cargo-package}"
 
     rust-assurance:
       version: 0.1.0
       description: "Hold changed Rust lines to coverage thresholds measured by cargo-llvm-cov."
-      details: "Verify runs the tests under cargo-llvm-cov (`cargo llvm-cov --lcov --output-path {reports}/lcov.info`) and reads its LCOV report: changed lines must be covered at core_min (100%) in core_paths and changed_min (80%) elsewhere, and a changed source the report leaves out fails. Integration tests, benches, examples and target/ are not sources. The command can be replaced by the project's own (`cargo llvm-cov nextest \u2026`) if it writes LCOV to {reports}/lcov.info, or set to disabled."
+      details: "Verify runs the tests under cargo-llvm-cov (`cargo llvm-cov --lcov --output-path {reports}/lcov.info`) and reads its LCOV report: changed lines must be covered at core_min (100%) in core_paths and other_min (80%) elsewhere, and a changed source the report leaves out fails. Integration tests, benches, examples and target/ are not sources. The command can be replaced by the project's own (`cargo llvm-cov nextest \u2026`) if it writes LCOV to {reports}/lcov.info, or set to disabled. Full runs require every source in the report. List files or directories with no instrumentable code in coverage_exclude, relative to the unit. Optional branch_min judges eligible production branches across the unit in both scopes and requires branch data. Reading coverage reports requires Python 3."
       applies:
         languages: [rust]
-      executables: [cargo]
+      executables: [cargo, python3]
       inputs:
+        core_min:
+          type: string-list
+          default: ["100"]
+          max_items: 1
+          item_pattern: "^(?:100|[1-9]?[0-9])$"
+        other_min:
+          type: string-list
+          default: ["80"]
+          max_items: 1
+          item_pattern: "^(?:100|[1-9]?[0-9])$"
+        branch_min:
+          type: string-list
+          default: ["disabled"]
+          max_items: 1
+          item_pattern: "^(?:disabled|100|[1-9]?[0-9])$"
+        coverage_exclude:
+          type: string-list
+          default: ["none"]
+          item_pattern: '^(?!\.\.?(?:/|$))(?!.*?/\.\.?(?:/|$))(?:[A-Za-z0-9_.@-]+/)*[A-Za-z0-9_.@-]+$'
         coverage_command:
           type: string-list
           default:
             - >-
-              [ -z "$virtual" ] || skip "$virtual"; cargo llvm-cov ${crate:+-p "$crate"} --lcov --output-path {reports}/lcov.info
+              [ -z "$virtual" ] || skip "$virtual";
+              cargo llvm-cov -p "$crate" --lcov --output-path {reports}/lcov.info
           max_items: 1
-          item_pattern: "^[^\\n]+$"
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
         core_paths:
           type: string-list
           default: ["none"]
@@ -914,20 +905,37 @@ catalog:
           stage: verify
           params:
             input: "coverage_command"
-            prelude: >-
-              [ "$(cargo locate-project --message-format plain 2>/dev/null)" = "$(cargo locate-project --workspace --message-format plain 2>/dev/null)" ]
-              && meta=$(cargo metadata --no-deps --format-version 1 2>/dev/null)
-              && ws=$(printf '%s' "$meta" | sed -n 's/.*"workspace_root":"\([^"]*\)".*/\1/p') && [ -n "$ws" ]
-              && ! printf '%s' "$meta" | grep -qF -e "\"manifest_path\":\"$ws/Cargo.toml\"" -e "\"manifest_path\":\"$ws\\\\Cargo.toml\""
-              && virtual="A virtual manifest holds no crate of its own: its member crates are checked as units";
-              here=$(cargo locate-project --message-format plain 2>/dev/null);
-              crate=$(cargo tree --depth 0 --prefix none 2>/dev/null | grep -F "(${here%?Cargo.toml})" | awk 'NR==1{print $1"@"substr($2,2)}')
+            prelude: "{cargo-package}"
             requires: "cargo llvm-cov --version"
             format: "lcov"
             report: "{reports}/lcov.info"
             sources: "^(?!(?:.*/)?(?:target|tests|benches|examples)/)(?!(?:.*/)?build\\.rs$).*\\.rs$"
-            core_min: 100
-            changed_min: 80
+
+    rust-e2e:
+      version: 0.1.0
+      description: Require at least one passing service end-to-end test for Rust changes.
+      details: "Configure e2e_command to run the service suite and write JUnit XML to {reports}/junit.xml. Selecting this profile requires that command. Optional ecosystem_command runs only locally and writes {reports}/junit.xml. Reading JUnit reports requires Python 3.8 or newer."
+      applies:
+        languages: [rust]
+      executables: [cargo, python3]
+      inputs:
+        ecosystem_command:
+          type: string-list
+          default: ["disabled"]
+          max_items: 1
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
+        e2e_command:
+          type: string-list
+          default: ["disabled"]
+          max_items: 1
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
+      checks:
+        - id: e2e
+          kind: command-e2e
+          stage: verify
+          params:
+            input: e2e_command
+            report: "{reports}/junit.xml"
 
     rust-mutation:
       version: 0.1.0
@@ -935,53 +943,70 @@ catalog:
       details: "Verify runs cargo-mutants on the changed lines of changed sources only (`cargo mutants --in-diff {changed_diff} --test-package <the crate and its dependents>`, after their tests pass unmutated, as cargo-mutants' own baseline runs only the mutated crate's): {changed_diff} holds those lines as a diff with paths from the Cargo workspace's root, where cargo-mutants reads them, and cargo-mutants mutates a copy of the tree, so the project's files stay untouched. A missed mutant, a timeout or failing baseline tests fail the check, by cargo-mutants' exit status. Integration tests, benches, examples, build.rs and target/ are not sources; a change that only touches tests mutates nothing. Projects with cargo-nextest add `--test-tool=nextest`, which does not run doctests. The command can be replaced by the project's own or set to disabled. Mutation judges a change, so .railguard/verify.sh leaves it out."
       applies:
         languages: [rust]
-      executables: [cargo]
+      executables: [cargo, python3]
       inputs:
         mutation_command:
           type: string-list
           default:
             - >-
               [ -z "$virtual" ] || skip "$virtual";
-              users=$(cargo tree --workspace -i "$crate" --prefix none -e normal,build,dev) || exit 1;
+              users=$(railguard_cargo_users) || exit 1;
               pkgs=$(printf '%s\n' "$users" | awk '{print $1}' | sort -u | paste -sd, -);
+              [ -n "$pkgs" ] || { echo "Cargo listed no packages to test" >&2; exit 1; };
               cargo test -q $(printf '%s' "$pkgs" | sed 's/[^,][^,]*/-p &/g; s/,/ /g')
-              && cargo mutants --in-diff {changed_diff} ${pkgs:+--test-package "$pkgs"} --output {reports} --no-shuffle
+              && cargo mutants --in-diff {changed_diff} --test-package "$pkgs" --output {reports} --no-shuffle
           max_items: 1
-          item_pattern: "^[^\\n]+$"
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
       checks:
         - id: mutation
           kind: command-mutation
           stage: verify
           params:
             input: mutation_command
-            prelude: >-
-              [ "$(cargo locate-project --message-format plain 2>/dev/null)" = "$(cargo locate-project --workspace --message-format plain 2>/dev/null)" ]
-              && meta=$(cargo metadata --no-deps --format-version 1 2>/dev/null)
-              && ws=$(printf '%s' "$meta" | sed -n 's/.*"workspace_root":"\([^"]*\)".*/\1/p') && [ -n "$ws" ]
-              && ! printf '%s' "$meta" | grep -qF -e "\"manifest_path\":\"$ws/Cargo.toml\"" -e "\"manifest_path\":\"$ws\\\\Cargo.toml\""
-              && virtual="A virtual manifest holds no crate of its own: its member crates are checked as units";
-              here=$(cargo locate-project --message-format plain 2>/dev/null);
-              crate=$(cargo tree --depth 0 --prefix none 2>/dev/null | grep -F "(${here%?Cargo.toml})" | awk 'NR==1{print $1"@"substr($2,2)}')
+            prelude: "{cargo-package}"
             requires: "cargo mutants --version"
             diff_root: "cargo locate-project --workspace --message-format plain"
             sources: "^(?!(?:.*/)?(?:target|tests|benches|examples)/)(?!(?:.*/)?build\\.rs$).*\\.rs$"
 
+    architecture:
+      version: 0.1.0
+      description: Enforce each project's architecture using its own dependency or boundary tests.
+      details: Set architecture_command for each participating root. Use a native command that fails when a forbidden dependency is introduced.
+      applies:
+        languages: [go, typescript, java, python, rust]
+      executables: [sh]
+      inputs:
+        architecture_command:
+          type: string-list
+          default: ["disabled"]
+          max_items: 1
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
+      checks:
+        - id: boundaries
+          kind: command
+          stage: check
+          params:
+            input: architecture_command
+            required: true
+
     change-guard:
       version: 0.1.0
-      description: Block changes that silence checks, delete tests or grow past a reviewable size; the agent justifies a removed test with a reason, and only a person accepts the rest, with a Railguard-Allow trailer or by approving the pull request.
-      details: "Check fails when the change adds a suppression marker (nolint, nosec, NOSONAR, skipped or focused tests, lint or coverage exclusions) to a source file, edits or deletes a protected quality configuration, deletes a test file, or removes a test declaration (Go Test/Benchmark/Fuzz/Example functions, it/test calls, Python test functions, JUnit test methods, Rust #[test], #[rstest] and #[test_case] functions in any Rust source, Gherkin scenarios) that a changed test file held at the base; a test moved to another changed file under its name is not reported when it still mostly uses the same identifiers; a same-named but unrelated test there does not stand in for it. A test whose name disappears while a new one takes its place in the same file, after the same surviving declaration and with as many tests arriving there as leaving, is renamed rather than removed; so is a test of more than one line whose text, up to whitespace and the swap of its old file's subject for its new one's, reappears under a new name in its file or another changed test file. A removed test, or a deleted test file whose tests all left, is obsolete when its text at the base mentions a function, type, class, constant or variable that the change removed from a production file, not merely renamed with the same text (or, for a constant or variable, the same value), and that no file left in the repository mentions anymore, or when its code calls a helper of its file that the change removed and whose every statement uses such code; a helper that also did something else keeps its tests removed, one level only, and a local of a test is not a helper. finding_policy sets each relaxable kind of finding (suppression, test-deleted, test-removed, test-renamed, test-obsolete) to block, justify or report: a reported finding is shown and does not fail, and a justified one passes once a commit of the branch carries a `Railguard-Justify: <kind>: <reason>` trailer, which the coding agent may write, naming the finding kind or change-integrity; `Railguard-Justify: <kind> <path>: <reason>` keeps the reason with that file's findings, and every reason a kind received is kept; the reasons are shown and recorded by `railguard report`. By default the four test kinds are justify and suppression blocks; a protected configuration change blocks unless Railguard verifies a Vitest formatting edit, unambiguous sibling import extension, stricter literal coverage percentages, a lower explicit max_changed_lines or a supported Go complexity threshold edit. Only the base revision can grant go_complexity_ranges (for example cyclop=4..6). Other edits to .railguard/project.yaml stay protected. A test file moved with its tests is no finding. Changed text over max_scanned_bytes (16777216 by default) blocks integrity checks. Set a positive byte count or `unlimited` to scan larger files in full. Verify also fails when the change adds or modifies more than max_changed_lines lines outside tests (a file Git detects as moved counts only the lines the move changed), generated code, lockfiles, harness configuration and data files (size_excluded_data, `*.jsonl`, `*.csv`, `*.tsv` and `*.parquet` by default; `none` counts them). A person, never the coding agent, may accept what the branch holds at one commit with a `Railguard-Allow: <check-kind>: <reason>` trailer; later changes are still judged. A coding agent may instead ask for that acceptance with a `Railguard-Request: <check-kind>: <reason>` trailer: the finding then stays pending, which does not block locally, and `railguard gate --pull-request` in CI passes it only when one of the approvers approved the pull request's head commit, or an earlier commit whose findings for the check include every finding of the head, so a rebase keeps the approval and a new finding needs a new one. It judges only changes; a full run skips it."
+      description: Check protected paths, disappearing test files and the number of added lines outside tests.
+      details: >-
+        Check compares the base with the working tree or staged index. Any change to a protected
+        path blocks by default, including additions, mode changes and either side of a move.
+        To protect Railguard settings or scripts, include their paths explicitly.
+        Removing, moving or replacing a file matching test_paths warns by default.
+        Verify warns about additions above max_changed_lines outside test_paths and the configured
+        size_excluded_paths and size_excluded_data globs. Exact Git moves add no lines.
+        Each finding_policy level is block, warn or off. A whole-repository run skips this profile.
       executables: [git]
       inputs:
-        approvers:
-          type: string-list
-          default: []
-          item_pattern: "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$"
         protected_paths:
           type: string-list
           default:
             - ".golangci.*"
             - ".gremlins.yaml"
-            - ".railguard/project.yaml"
             - "sonar-project.properties"
             - ".eslintrc*"
             - "eslint.config.*"
@@ -993,6 +1018,36 @@ catalog:
             - ".betterleaksignore"
             - ".gitleaks.toml"
             - ".gitleaksignore"
+          item_pattern: "^(?![/~])[^\\s]+$"
+        test_paths:
+          type: string-list
+          default:
+            - "*_test.go"
+            - "*.feature"
+            - "test_*.py"
+            - "*_test.py"
+            - "**/tests/**/*.rs"
+            - "*Test.java"
+            - "*Tests.java"
+            - "**/src/test/**/*.java"
+            - "**/src/integrationTest/**/*.java"
+            - "**/__tests__/**"
+            - "*.test.js"
+            - "*.test.jsx"
+            - "*.test.mjs"
+            - "*.test.cjs"
+            - "*.test.ts"
+            - "*.test.tsx"
+            - "*.test.mts"
+            - "*.test.cts"
+            - "*.spec.js"
+            - "*.spec.jsx"
+            - "*.spec.mjs"
+            - "*.spec.cjs"
+            - "*.spec.ts"
+            - "*.spec.tsx"
+            - "*.spec.mts"
+            - "*.spec.cts"
           item_pattern: "^(?![/~])[^\\s]+$"
         size_excluded_paths:
           type: string-list
@@ -1015,28 +1070,19 @@ catalog:
             - ".codex/**"
             - ".cursor/**"
           item_pattern: "^(?![/~])[^\\s]+$"
-        go_complexity_ranges:
-          type: string-list
-          default: []
-          max_items: 2
-          item_pattern: "^(?:cyclop|gocognit)=[1-9][0-9]{0,2}[.][.][1-9][0-9]{0,2}$"
         max_changed_lines:
           type: string-list
+          max_items: 1
           default: ["400"]
           item_pattern: "^[1-9][0-9]{0,5}$"
-        max_scanned_bytes:
-          type: string-list
-          max_items: 1
-          default: ["16777216"]
-          item_pattern: "^(?:[1-9][0-9]{0,14}|unlimited)$"
         size_excluded_data:
           type: string-list
           default: ["*.jsonl", "*.csv", "*.tsv", "*.parquet"]
           item_pattern: "^(?:none|(?![/~])[^\\s]+)$"
         finding_policy:
           type: string-list
-          default: ["suppression=block", "test-deleted=justify", "test-removed=justify", "test-renamed=justify", "test-obsolete=justify"]
-          item_pattern: "^(?:suppression|test-deleted|test-removed|test-renamed|test-obsolete)=(?:block|justify|report)$"
+          default: ["protected-config=block", "test-deleted=warn", "change-size=warn"]
+          item_pattern: "^(?:protected-config|test-deleted|change-size)=(?:block|warn|off)$"
       checks:
         - id: integrity
           kind: change-integrity
@@ -1047,14 +1093,9 @@ catalog:
 
     secret-guard:
       version: 0.1.0
-      description: Block changes that expose secrets, found locally by a pinned Betterleaks; only a person, never the agent, may accept a finding, with a Railguard-Allow trailer or by approving the pull request.
-      details: "Check scans the commits since the base and every uncommitted changed line with Betterleaks 1.8.1, downloaded once from its GitHub release and verified against pinned SHA-256 digests. The scan runs locally: live validation of secrets stays off and reports never show a secret value. Only findings of medium or high confidence count, which leaves out the generic low-confidence guesses such as test passwords. Exceptions come from .betterleaks.toml and .betterleaksignore as the base holds them, and inline allow comments are ignored, so a change cannot exempt itself. A person, never the coding agent, may accept what the branch holds at one commit with a `Railguard-Allow: secret-exposure: <reason>` trailer; later changes are still judged. A coding agent may instead ask for that acceptance with a `Railguard-Request: secret-exposure: <reason>` trailer: the finding then stays pending and `railguard gate --pull-request` in CI passes it only when one of the approvers approved the pull request's head commit. When Betterleaks cannot be obtained the check is unavailable, never passed. It judges only changes; a full run skips it."
+      description: Scan new and modified lines and branch commits locally for exposed secrets.
+      details: Use pinned Betterleaks with live validation disabled. Only the base can supply ignore rules.
       executables: [git]
-      inputs:
-        approvers:
-          type: string-list
-          default: []
-          item_pattern: "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$"
       checks:
         - id: secrets
           kind: secret-exposure
@@ -1064,134 +1105,50 @@ catalog:
     pre-commit-check:
       version: 0.4.0
       description: Run `railguard check --changed --staged` before a local commit.
-      details: Add the check stage of every selected verification profile to the managed pre-commit hook. Only what the commit will hold is judged, the staged change since the base branch; unstaged edits and untracked files wait for their own commit, and a commit that stages no file, such as an empty commit with a trailer, has nothing to judge. The plan blocks until at least one verification profile is selected.
+      details: Run fast checks on the staged change since the base branch. Workspace checks need affected projects and their dependencies to match the index.
       event: pre-commit
       operation: check
 
     pre-commit-verify:
       version: 0.4.0
       description: Run `railguard verify --changed --staged` before a local commit.
-      details: Add the verify stage of every selected verification profile to the managed pre-commit hook for teams that require full verification before every commit. Only what the commit will hold is judged, the staged change since the base branch; a commit that stages no file has nothing to judge. The plan blocks until at least one verification profile is selected.
+      details: Run both stages on the staged change since the base branch. Workspace checks need affected projects and their dependencies to match the index.
       event: pre-commit
       operation: verify
 
     pre-push-check:
       version: 0.3.0
       description: Run `railguard check --changed` before a local push.
-      details: Add the check stage of every selected verification profile to the managed pre-push hook. It provides a faster push gate than full verification. The plan blocks until at least one verification profile is selected.
+      details: Run fast checks on a clean HEAD before pushing. For updates, Git supplies the previous destination commit as the base.
       event: pre-push
       operation: check
 
     pre-push-verify:
       version: 0.3.0
-      description: Run `railguard verify --changed` before a local push.
-      details: Add the verify stage of every selected verification profile to the managed pre-push hook. The plan blocks until at least one verification profile is selected.
+      description: Run `railguard verify` before a local push.
+      details: Run complete local verification on a clean HEAD. Change checks use the previous destination commit when updating a branch.
       event: pre-push
       operation: verify
-  agent-hooks:
-    stop-check:
-      version: 0.1.0
-      description: Keep a coding agent working until `railguard check --changed` passes.
-      details: Adds a Stop hook to Claude Code, Codex and Cursor. When the agent tries to finish, the check stage of every selected verification profile runs on the change; failures return to the agent as its next instruction, at most three times per session, after which the agent may stop and the change is reported as not verified. A SessionStart hook then tells the next agent session which checks were failing until a later --changed run passes. Missing tools never trap the agent, and while Claude Code reports a subagent in flight the hook judges nothing, since the subagent may hold a temporary edit. Codex asks each developer to trust the hook once; Cursor runs it in the editor and its interactive CLI.
-      event: stop
-      operation: check
-
-    action-guard:
-      version: 0.1.0
-      description: Refuse agent commands and file edits that would bypass the guardrails, before they run.
-      details: "Adds a pre-action hook to Claude Code, Codex and Cursor. Before the agent runs a shell command, it refuses skipping Git hooks (--no-verify), writing a Railguard-Allow trailer (the Railguard-Request and Railguard-Justify trailers stay allowed) and changing core.hooksPath (git config writing or unsetting it, git -c, GIT_CONFIG_* or an edit of .git/config; a text that only names the key, such as a heredoc written to a file, passes); before the agent edits, adds or deletes a file with its file tools, it refuses paths under .railguard/, .git/, the Codex and Cursor hook files and the protected paths of change-guard except for verified Vitest edits. The refusal comes back to the agent with its reason. It is a guardrail, not a sandbox: a harness may run tools that skip hooks, and commands that write files are judged afterwards by change-guard. Codex asks each developer to trust the hook once."
-      event: pre-action
-
-    edit-feedback:
-      version: 0.1.0
-      description: Tell a coding agent right after each file edit about suppressions, weakened configuration or secrets it introduced.
-      details: "Adds a post-edit hook to Claude Code, Codex and Cursor. After the agent edits, adds or deletes files with its file tools, the file-scoped checks of the selected profiles run on those files only: change-integrity from change-guard (suppression markers, protected configuration, deleted test files and removed tests) and secret-exposure from secret-guard (uncommitted changed lines, without the commit history). Failures reach the agent as context while it still works on that edit; formatting, tests and other stack checks stay with the stop hook. Codex asks each developer to trust the hook once."
-      event: post-edit
-
-  instruction-fragments:
-    agents-mapping:
-      version: 0.1.0
-      description: Route bounded review work to a matching specialist agent.
-      details: Generate a concise delegation index with an observable criterion and required workflow for each available specialist.
-      section: agents.mapping
-      content:
-        kind: catalog-index
-        group: agents
-
-    automation-mapping:
-      version: 0.1.0
-      description: Explain when automatic project gates run and how to respond to failures.
-      details: Generate a concise automation index with each gate's trigger and canonical reproduction command.
-      section: automation.mapping
-      content:
-        kind: catalog-index
-        group: automation
-
-    mcps-mapping:
-      version: 0.1.0
-      description: Route external-context work to the relevant project integration.
-      details: Generate a concise external-tool index with observable use criteria and material network or authorization boundaries.
-      section: mcps.mapping
-      content:
-        kind: catalog-index
-        group: mcps
-
-    quality-mapping:
-      version: 0.1.0
-      description: Route project verification through its canonical deterministic commands.
-      details: Generate a concise verification index with the command, timing and meaningful scope controls for each profile.
-      section: quality.mapping
-      content:
-        kind: catalog-index
-        group: quality
-
-    skills-mapping:
-      version: 0.1.0
-      description: Route applicable work to the relevant skill workflow.
-      details: Generate a concise skill index with an observable use criterion and one canonical SKILL.md pointer per workflow.
-      section: skills.mapping
-      content:
-        kind: catalog-index
-        group: skills
-
   packs:
     go-service-foundation:
       version: 0.1.0
-      description: Install the complete project-scoped foundation for developing and reviewing a Go service.
-      details: Select the curated Go service setup as one direct choice while transparently including its skills, Context7 integration, quality profile, Git gates and reviewer agent. The review step still lists every dependency and file effect before installation.
+      description: Install Go service skills, quality checks, architecture rules and change and secret checks.
+      details: The verification profiles activate the default Git gates. Add verification-profile:go-assurance for coverage and verification-profile:go-e2e with the service test packages for end-to-end verification.
       applies:
         languages: [go]
       relations:
         - kind: includes
-          target: agent:go-reviewer
-          reason: The foundation includes a focused Go review workflow.
-        - kind: includes
-          target: agent-hook:edit-feedback
-          reason: The foundation tells agents about suppressions and secrets in the edit that introduced them.
-        - kind: includes
-          target: agent-hook:action-guard
-          reason: The foundation refuses agent actions that would bypass the guardrails before they run.
-        - kind: includes
-          target: agent-hook:stop-check
-          reason: The foundation keeps agents working until their change passes the fast checks.
+          target: verification-profile:go-quality
+          reason: The foundation runs formatting, vet and tests on Go projects.
         - kind: includes
           target: verification-profile:go-architecture
           reason: The foundation keeps the hexagonal core free of adapter and infrastructure imports.
         - kind: includes
           target: verification-profile:change-guard
-          reason: The foundation rejects changes that silence checks, delete tests or grow past a reviewable size.
+          reason: The foundation checks protected paths, deleted tests and the size of the change.
         - kind: includes
           target: verification-profile:secret-guard
           reason: The foundation blocks changes that expose secrets before they are committed or pushed.
-        - kind: includes
-          target: git-gate:pre-commit-check
-          reason: The foundation checks fast verification before commits.
-        - kind: includes
-          target: git-gate:pre-push-verify
-          reason: The foundation runs complete verification before pushes.
-        - kind: includes
-          target: mcp:context7
-          reason: Go services commonly depend on external libraries whose current APIs require documentation.
         - kind: includes
           target: skill:develop-go-hexagonal-service
           reason: The foundation includes the complete Go delivery workflow.
@@ -1210,17 +1167,3 @@ catalog:
         - kind: includes
           target: skill:define-acceptance-criteria
           reason: The foundation starts each behavior change from testable acceptance criteria.
-
-  agents:
-    go-reviewer:
-      version: 0.1.0
-      description: Review a Go change for correctness, architecture, verification evidence and operational risk.
-      details: Install a specialized read-only Go reviewer for supported harnesses. It inspects repository rules, the exact change and verification evidence, then reports only actionable findings with precise locations and severity.
-      applies:
-        languages: [go]
-      prompt: |
-        Review the current Go change without editing it. Inspect the repository contract, the exact diff and available verification evidence. Report only actionable findings ordered by severity, cite precise paths, and state plainly when no finding remains.
-      relations:
-        - kind: requires
-          target: skill:review-go-quality
-          reason: The specialized agent follows the canonical Go quality review procedure.

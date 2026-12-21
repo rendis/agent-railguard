@@ -32,19 +32,8 @@ export interface ChangeSetReader {
   read(root: string, baseRef?: string, options?: { readonly staged?: boolean; readonly push?: boolean }): Promise<ChangeSet>;
   /** A changed file as the change holds it, or null when it is not a readable file. */
   content(root: string, path: string, staged: boolean): Promise<Buffer | null>;
-  /** A file as a revision holds it, or null when the revision has no such file. */
-  show(root: string, revision: string, path: string): Promise<string | null>;
-}
-
-/** A commit of the repository checked out apart from the working tree, to judge it as it was. */
-export interface RevisionCheckout {
-  readonly root: string;
-  release(): Promise<void>;
-}
-
-export interface RevisionCheckouts {
-  /** Checks out a commit, fetching it from `origin` when the clone lacks it; null when it cannot. */
-  checkout(root: string, commit: string): Promise<RevisionCheckout | null>;
+  /** Null only for an absent file. Reject unreadable blobs and those exceeding maxBytes. */
+  show(root: string, revision: string, path: string, maxBytes?: number): Promise<string | null>;
 }
 
 export type CheckParams = Readonly<Record<string, string | number | boolean>>;
@@ -63,40 +52,19 @@ export interface CheckRequest {
    * Checks that run the unit's tools whole run anyway.
    */
   readonly inheritedChange?: boolean;
-  /**
-   * The repository paths of an agent's latest edit, when the check judges only them instead of the
-   * whole change; `changes` then holds only those paths.
-   */
-  readonly paths?: readonly string[];
-  /**
-   * The message of the commit being made, at the `commit-msg` hook. Its `Railguard-Justify`
-   * trailers count as the newest of the branch; nothing else in it does.
-   */
-  readonly commitMessage?: string;
   readonly signal?: AbortSignal;
 }
 
 /**
  * `failed` is a product finding about the code; `unavailable` means the check could not run
  * (missing tool or configuration) and is reported as a readiness problem, never as a pass.
- * `pending` is a finding that a commit asked a person to accept: it does not block locally and
- * fails in CI until the pull request carries that person's approval.
  */
-export type CheckStatus = "passed" | "failed" | "skipped" | "unavailable" | "pending";
+export type CheckStatus = "passed" | "failed" | "skipped" | "unavailable";
 
 export interface CheckOutcome {
   readonly status: CheckStatus;
   readonly summary: string;
   readonly details: readonly string[];
-  /** For `pending`: the reason the request gave for the person who is asked to accept. */
-  readonly requested?: string;
-  /**
-   * For `failed` and `pending`: a stable key for each finding that fails the check, such as its
-   * kind, path and test name, free of line numbers and commit ids. An approval of an earlier commit
-   * still accepts the change when its findings are a subset of the ones that commit had. Absent
-   * when a check cannot name its findings that way: then only an approval of the head counts.
-   */
-  readonly findings?: readonly string[];
 }
 
 export interface FullCheckRequest {
@@ -125,17 +93,19 @@ export interface CheckProvider {
   full(kind: string, request: FullCheckRequest): FullCheck;
 }
 
-export interface ProcessResult {
+export type ProcessResult = {
   /** Null when the process could not start or was killed. */
   readonly exitCode: number | null;
-  readonly stdout: string;
   readonly stderr: string;
   readonly timedOut: boolean;
-}
+} & (
+  | { readonly stdout: string }
+  | { readonly stdout: null; readonly stdoutTail: string }
+);
 
 /** Only diagnostic output may be shortened. */
 export function processDetails(result: ProcessResult): string[] {
-  const text = `${result.stdout}\n${result.stderr}`.trim();
+  const text = `${result.stdout ?? result.stdoutTail}\n${result.stderr}`.trim();
   const all = text.length === 0 ? [] : text.split("\n");
   const tail = all.slice(-60);
   return [
@@ -265,17 +235,6 @@ export function inheritsChange(changes: ChangeSet, unitRoot: string, surrounding
 export function deletedFilesInUnit(changes: ChangeSet, unitRoot: string): readonly string[] {
   const prefix = unitRoot === "." ? "" : `${unitRoot}/`;
   return changes.deleted.filter((path) => path.startsWith(prefix)).map((path) => path.slice(prefix.length));
-}
-
-/** The change restricted to some repository paths, such as the files an agent just edited. */
-export function changesAt(changes: ChangeSet, paths: readonly string[] | undefined): ChangeSet {
-  if (paths === undefined) return changes;
-  const wanted = new Set(paths);
-  return Object.freeze({
-    ...changes,
-    files: new Map([...changes.files].filter(([path]) => wanted.has(path))),
-    deleted: Object.freeze(changes.deleted.filter((path) => wanted.has(path))),
-  });
 }
 
 export function isLineChanged(lines: ChangedLines | undefined, line: number): boolean {

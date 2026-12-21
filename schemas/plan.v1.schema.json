@@ -82,6 +82,35 @@
           "uniqueItems": true,
           "items": { "$ref": "#/$defs/stableId" }
         },
+        "projects": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^(?:\\.|(?![A-Za-z]:)(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000]+(?:/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000]+)*)$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "inputs"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "inputs": {
+                "type": "object",
+                "minProperties": 1,
+                "propertyNames": {
+                  "pattern": "^verification-profile:[a-z0-9]+(?:-[a-z0-9]+)*$",
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "$ref": "#/$defs/inputs",
+                  "minProperties": 1,
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
         "selections": {
           "type": "array",
           "items": { "$ref": "#/$defs/selection" }
@@ -95,18 +124,19 @@
       "properties": {
         "ref": { "$ref": "#/$defs/componentRef" },
         "disabled": { "const": true },
-        "inputs": {
-          "type": "object",
-          "propertyNames": {
-            "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$"
-          },
-          "additionalProperties": {
-            "type": "array",
-            "minItems": 1,
-            "uniqueItems": true,
-            "items": { "type": "string", "minLength": 1 }
-          }
-        }
+        "inputs": { "$ref": "#/$defs/inputs" }
+      }
+    },
+    "inputs": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$"
+      },
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": { "type": "string", "minLength": 1 }
       }
     },
     "cause": {
@@ -131,10 +161,7 @@
           "enum": [
             "passive",
             "project-write",
-            "local-git-execution",
-            "local-agent-execution",
-            "third-party-network",
-            "agent-instruction"
+            "local-git-execution"
           ]
         },
         "causes": {
@@ -149,7 +176,7 @@
       "required": ["action", "kind", "path", "section", "owner"],
       "properties": {
         "action": { "enum": ["create", "replace", "remove"] },
-        "kind": { "enum": ["directory", "file", "symlink", "managed-section", "json-member", "git-config"] },
+        "kind": { "enum": ["directory", "file", "symlink", "managed-section", "git-config"] },
         "path": { "type": "string", "minLength": 1 },
         "section": {
           "oneOf": [
@@ -185,43 +212,6 @@
         "command": { "type": "string", "minLength": 1 }
       }
     },
-    "runtime": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["component", "connection", "timing", "network", "auth"],
-      "properties": {
-        "component": { "$ref": "#/$defs/componentRef" },
-        "connection": {
-          "oneOf": [
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["type", "command"],
-              "properties": {
-                "type": { "const": "stdio" },
-                "command": {
-                  "type": "array",
-                  "minItems": 1,
-                  "items": { "type": "string" }
-                }
-              }
-            },
-            {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["type", "url"],
-              "properties": {
-                "type": { "const": "remote-http" },
-                "url": { "type": "string", "pattern": "^https://[^\\s]+$" }
-              }
-            }
-          ]
-        },
-        "timing": { "const": "harness-runtime" },
-        "network": { "const": "runtime-required" },
-        "auth": { "enum": ["none", "oauth"] }
-      }
-    },
     "review": {
       "type": "object",
       "additionalProperties": false,
@@ -233,7 +223,6 @@
         "changes",
         "git_config",
         "hooks",
-        "runtimes",
         "prerequisites",
         "apply_executes"
       ],
@@ -259,10 +248,6 @@
         "hooks": {
           "type": "array",
           "items": { "$ref": "#/$defs/hook" }
-        },
-        "runtimes": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/runtime" }
         },
         "prerequisites": {
           "type": "array",

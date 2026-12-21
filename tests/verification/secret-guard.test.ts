@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -192,6 +192,133 @@ describe("secret-exposure", () => {
     Match: "REDACTED", Secret: "REDACTED", ...extra,
   });
 
+  it.each([".betterleaks.toml", ".betterleaksignore"])("distinguishes a missing %s blob from an absent file", async (name) => {
+    const fake = await scanner();
+    const repo = await repository({ [name]: "# base policy\n" });
+    await repo.commit("feature", { "sample.txt": "sample\n" });
+    const oid = await repo.git("rev-parse", `${repo.base}:${name}`);
+    await rename(join(repo.root, ".git/objects", oid.slice(0, 2), oid.slice(2)), join(repo.root, ".git/held-blob"));
+
+    const result = await check(repo.root, fake.locator);
+
+    expect(result.status).toBe("unavailable");
+    expect(result.details.join("\n")).toContain(name);
+    expect(await fake.read("args-history.txt")).toBeNull();
+  });
+
+  it.each([".betterleaks.toml", ".betterleaksignore"])("refuses a truncated %s from the base before scanning", async (name) => {
+    const fake = await scanner();
+    const repo = await repository({ [name]: "#".repeat(9 * 1024 * 1024) + "\n# valid tail\n" });
+    await repo.commit("feature", { "sample.txt": "sample\n" });
+
+    const result = await check(repo.root, fake.locator);
+
+    expect(result.status).toBe("unavailable");
+    expect(result.details.join("\n")).toContain(name);
+    expect(await fake.read("args-history.txt")).toBeNull();
+  });
+
+  it("refuses an incomplete git log even when its tail contains no commit header", async () => {
+    const repo = await repository();
+    await repo.commit("large change", { "data.txt": "x".repeat(9 * 1024 * 1024) + "\n" });
+
+    const result = await check(repo.root, (await scanner()).locator);
+
+    expect(result.status).toBe("unavailable");
+    expect(result.details.join("\n")).toContain("scan them in smaller changes");
+  });
+
+  it("scans text commits independently of diff attributes while keeping binary files out", async () => {
+    const fake = await scanner();
+    const repo = await repository();
+    const commit = await repo.commit("add", {
+      ".gitattributes": "sample.txt -diff\nimage.bin diff\n",
+      "sample.txt": "marker\n",
+      "image.bin": "a\0b\n",
+    });
+    await repo.commit("remove", { "sample.txt": "" });
+
+    expect((await check(repo.root, fake.locator)).status).toBe("passed");
+    const files = await fake.read("history-files.txt");
+    expect(files).toContain(`${commit}/sample.txt\nmarker\n`);
+    expect(files).not.toContain(`${commit}/image.bin`);
+  });
+
+  it("scans only the new resolution lines in a merge, retaining line numbers and both branches' commits", async () => {
+    const fake = await scanner();
+    const repo = await repository({ "shared.txt": "common\nbase\n", "trim.txt": "first\nbase\n" });
+    const left = await repo.commit("left", { "shared.txt": "common\nleft\n", "trim.txt": "first\nleft\n" });
+    await repo.git("checkout", "-qb", "other", "main");
+    const right = await repo.commit("right", {
+      "shared.txt": "common\nright\n", "trim.txt": "first\nright\n", "other.txt": "inherited\n",
+    });
+    await repo.git("checkout", "-q", "feature");
+    await expect(repo.git("merge", "--no-commit", "other")).rejects.toThrow();
+    const merge = await repo.commit("resolve", {
+      "shared.txt": "common\nleft\nright\nresolution\n", "trim.txt": "first\n",
+    });
+    await repo.commit("remove", { "shared.txt": "common\nleft\nright\n" });
+
+    const result = await check(repo.root, fake.locator);
+
+    expect(result.status).toBe("passed");
+    const files = await fake.read("history-files.txt");
+    expect(files).toContain(`${left}/shared.txt\n\nleft\n`);
+    expect(files).toContain(`${right}/shared.txt\n\nright\n`);
+    expect(files).toContain(`${merge}/shared.txt\n\n\n\nresolution\n`);
+    expect(files).not.toContain(`${merge}/other.txt`);
+    expect(files).not.toContain(`${merge}/trim.txt`);
+  });
+
+  it("scans additions against all three parents, even when the diff body looks like file headers", async () => {
+    const fake = await scanner();
+    const repo = await repository();
+    for (const branch of ["left", "right"]) {
+      await repo.git("checkout", "-qb", branch, "main");
+      await repo.commit(branch, { [branch]: branch + "\n" });
+    }
+    await repo.git("checkout", "-q", "feature");
+    await repo.commit("third", { third: "third\n" });
+    await repo.git("merge", "--no-commit", "-s", "ours", "left", "right");
+    const merge = await repo.commit("join", { "resolution.txt": " value\nnext\n" });
+
+    expect((await check(repo.root, fake.locator)).status).toBe("passed");
+    expect(await fake.read("history-files.txt")).toContain(`${merge}/resolution.txt\n value\nnext\n`);
+  });
+
+  it("scans the root and later commits on an initial push, without rescanning the final tree", async () => {
+    const fake = await scanner();
+    const repo = await repository({ "root.txt": "first\n" });
+    const head = await repo.commit("replace", { "root.txt": "second\n" });
+    const changes = await changeSets.read(repo.root, "0".repeat(head.length), { push: true });
+    await writeFile(join(repo.root, "local.log"), "suite output\n");
+    const outcome = await new SecretCheckProvider(runner, changeSets, fake.locator).run("secret-exposure", {
+      repositoryRoot: repo.root, unitRoot: ".", params: {}, inputs: {}, changes,
+    });
+
+    expect(outcome.status).toBe("passed");
+    const files = await fake.read("history-files.txt");
+    expect(files).toContain(`${repo.base}/root.txt\nfirst\n`);
+    expect(files).toContain(`${head}/root.txt\nsecond\n`);
+    expect(await fake.read("args-dir.txt")).toBeNull();
+  });
+
+  it("blocks an incomplete outgoing history at a shallow boundary", async () => {
+    const fake = await scanner();
+    const repo = await repository();
+    const head = await repo.commit("feature", { "a.txt": "present\n" });
+    const copy = await temporaryDirectory("railguard-shallow-");
+    await repo.git("clone", "--no-local", "--depth=1", repo.root, copy);
+    const changes = await changeSets.read(copy, "0".repeat(head.length), { push: true });
+    const outcome = await new SecretCheckProvider(runner, changeSets, fake.locator).run("secret-exposure", {
+      repositoryRoot: copy, unitRoot: ".", params: {}, inputs: {}, changes,
+    });
+
+    expect(outcome.status).toBe("unavailable");
+    expect(outcome.details.join(" ")).toContain("shallow");
+    expect(await fake.read("args-history.txt")).toBeNull();
+  });
+
   it("scans the branch's commits and its uncommitted files locally, hiding secret values", async () => {
     const fake = await scanner();
     const repo = await repository();
@@ -228,7 +355,6 @@ describe("secret-exposure", () => {
     expect(outcome.details[0]).toBe(
       `config.go:3: github-pat in commit ${leaked.slice(0, 12)} (fingerprint ${leaked}:config.go:github-pat:3)`,
     );
-    expect(outcome.details.join("\n")).toContain("Never write a `Railguard-Allow` trailer yourself");
     expect(outcome.details.join("\n")).not.toContain("REDACTED");
   });
 
@@ -242,7 +368,7 @@ describe("secret-exposure", () => {
 
     expect(outcome.status).toBe("failed");
     expect(outcome.details[0]).toBe("settings.env:2: github-pat, not committed (fingerprint settings.env:github-pat:2)");
-    expect(outcome.details).toHaveLength(4);
+    expect(outcome.details).toHaveLength(3);
   });
 
   it("scans the staged content of a staged change, leaving unstaged and untracked files out", async () => {
@@ -293,39 +419,16 @@ describe("secret-exposure", () => {
     expect(await fake.read("ignore-history.txt")).toBeNull();
   });
 
-  it("judges only what follows a commit where a person accepted the finding", async () => {
+  it("always inspects the branch history, including changes before empty commits", async () => {
     const fake = await scanner();
     const repo = await repository();
-    await repo.commit("leak", { "a.go": "package a\n" });
-    await repo.git("commit", "--allow-empty", "-qm", "accept\n\nRailguard-Allow: secret-exposure: test fixture key");
-    const accepted = await repo.git("rev-parse", "HEAD");
+    const first = await repo.commit("first", { "a.go": "package a\n" });
+    await repo.git("commit", "--allow-empty", "-qm", "checkpoint");
     const later = await repo.commit("later", { "b.go": "package b\n" });
-
     const outcome = await check(repo.root, fake.locator);
-
-    expect(outcome.summary).toBe(`No secret in the change since ${accepted.slice(0, 12)} (accepted: test fixture key)`);
+    expect(outcome.status).toBe("passed");
     const scanned = (await fake.read("args-history.txt"))?.split("\n") ?? [];
-    expect(scanned.slice(scanned.indexOf("--") + 1).filter(Boolean)).toEqual([`${later}/b.go`]);
-  });
-
-  it("judges an agent's edit in the working tree only, without the commit history", async () => {
-    const fake = await scanner();
-    const repo = await repository();
-    await repo.commit("leak", { "config.go": "package config\n" });
-    await writeFile(join(repo.root, "edited.env"), "TOKEN=x\n");
-    await writeFile(join(repo.root, "other.env"), "TOKEN=y\n");
-    await fake.report("dir", [finding("edited.env", 1)]);
-    const changes = await changeSets.read(repo.root);
-
-    const outcome = await new SecretCheckProvider(runner, changeSets, fake.locator).run("secret-exposure", {
-      repositoryRoot: repo.root, unitRoot: ".", params: {}, inputs: {}, paths: ["edited.env"],
-      changes: { ...changes, files: new Map([...changes.files].filter(([path]) => path === "edited.env")) },
-    });
-
-    expect(outcome.details[0]).toBe("edited.env:1: github-pat, not committed (fingerprint edited.env:github-pat:1)");
-    expect(await fake.read("args-history.txt")).toBeNull();
-    const scanned = (await fake.read("args-dir.txt"))?.split("\n") ?? [];
-    expect(scanned.slice(scanned.indexOf("--") + 1).filter(Boolean)).toEqual(["edited.env"]);
+    expect(scanned.slice(scanned.indexOf("--") + 1).filter(Boolean).sort()).toEqual([`${later}/b.go`, `${first}/a.go`].sort());
   });
 
   it("is unavailable, never passed, when Betterleaks cannot run", async () => {

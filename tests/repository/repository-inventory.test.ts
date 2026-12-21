@@ -3,11 +3,7 @@ import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
-import { ClaudeCodeAdapter } from "../../src/adapters/harness/claude-code/claude-code-adapter.js";
-import { CodexAdapter } from "../../src/adapters/harness/codex/codex-adapter.js";
-import { CursorAdapter } from "../../src/adapters/harness/cursor/cursor-adapter.js";
-import { OpenCodeAdapter } from "../../src/adapters/harness/opencode/opencode-adapter.js";
-import { VsCodeAdapter } from "../../src/adapters/harness/vscode/vscode-adapter.js";
+import { portableHarnessAdapters } from "../../src/adapters/harness/portable-adapters.js";
 import {
   NodeRepositoryInventory,
   inventoriedConfigurationPaths,
@@ -125,7 +121,7 @@ describe("NodeRepositoryInventory", () => {
     const paths = snapshot.entries.map((entry) => entry.path);
 
     expect(paths.some((path) => path.startsWith("tmp"))).toBe(false);
-    expect(paths).toContain(relativePosixPath(".claude/settings.local.json"));
+    expect(paths).not.toContain(relativePosixPath(".claude/settings.local.json"));
   });
 
   it("skips ignored directories that appear after Git listed the ignored ones", async () => {
@@ -177,7 +173,7 @@ describe("NodeRepositoryInventory", () => {
     );
   });
 
-  it("skips ignored hidden output without deleting reports or excluding agent configuration", async () => {
+  it("skips ignored hidden output and vendor settings without deleting reports", async () => {
     const report = "x".repeat(256);
     const repository = await createTempRepository({
       ".gitignore": ".runs/\n.cache/\n.claude/\n",
@@ -193,7 +189,7 @@ describe("NodeRepositoryInventory", () => {
     const paths = snapshot.entries.map((entry) => entry.path);
 
     expect(paths.some((path) => path.startsWith(".runs/") || path.startsWith(".cache/"))).toBe(false);
-    expect(paths).toContain(relativePosixPath(".claude/settings.local.json"));
+    expect(paths).not.toContain(relativePosixPath(".claude/settings.local.json"));
     expect(paths).toContain(relativePosixPath(".local/source.ts"));
     expect(await readFile(join(repository.root, ".runs/history/report.json"), "utf8")).toBe(report);
     expect(await readFile(join(repository.root, ".cache/snapshot.txt"), "utf8")).toBe(report);
@@ -220,7 +216,6 @@ describe("NodeRepositoryInventory", () => {
     expect(paths.filter((path) => /compare|sessions|cache/u.test(path))).toEqual([]);
     expect(paths).toEqual(expect.arrayContaining([
       ".claude/settings.json",
-      ".codex/config.toml",
       ".agents/skills/tdd/SKILL.md",
     ].map((path) => relativePosixPath(path))));
   });
@@ -230,7 +225,7 @@ describe("NodeRepositoryInventory", () => {
     const repository = await createTempRepository({ "README.md": "x\n" });
     cleanups.push(repository.cleanup);
     const snapshot = await new NodeRepositoryInventory().snapshot(repository.root);
-    const harnesses = [ClaudeCodeAdapter, CodexAdapter, CursorAdapter, OpenCodeAdapter, VsCodeAdapter].map((Adapter) => new Adapter(probe));
+    const harnesses = portableHarnessAdapters(probe);
 
     const surfaces = (await Promise.all(harnesses.map((harness) => harness.inspect(snapshot))))
       .flatMap((inspection) => inspection.surfaces.map(({ path }) => path as string))
@@ -261,7 +256,7 @@ describe("NodeRepositoryInventory", () => {
     const snapshot = await new NodeRepositoryInventory().snapshot(repository.root);
     const paths = snapshot.entries.map((entry) => entry.path as string);
 
-    expect(paths).toContain(".claude/settings.local.json");
+    expect(paths).not.toContain(".claude/settings.local.json");
     expect(paths).toContain("go.mod");
     expect(paths.filter((path) => path.startsWith(".claude/worktrees/") || path.startsWith("vendored-clone"))).toEqual([]);
   });

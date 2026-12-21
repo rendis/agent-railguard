@@ -1,3 +1,4 @@
+import { blockedRepositoryView, repositoryView } from "../interaction/session-views.js";
 import type { InteractionRuntime } from "../interaction/interaction-session.js";
 import type { InteractionSnapshot } from "../interaction/model.js";
 import {
@@ -29,7 +30,6 @@ export interface InputAssignment {
 }
 
 export type ProductCommandRequest =
-  | { readonly command: "scan"; readonly root: string }
   | { readonly command: "status"; readonly root: string }
   | {
       readonly command: "init";
@@ -62,28 +62,16 @@ export type ProductCommandRequest =
     }
   | {
       readonly command: "sync";
+      readonly repair: boolean;
       readonly root: string;
       readonly action: "check" | "plan" | "apply";
-    }
-  | {
-      readonly command: "repair";
-      readonly root: string;
-      readonly approve: boolean;
     }
   | {
       readonly command: "catalog-list";
       readonly kind: CatalogComponent["kind"] | null;
     }
   | { readonly command: "catalog-show"; readonly ref: ComponentRef }
-  | { readonly command: "doctor"; readonly root: string }
-  | {
-      readonly command: "mcp-status" | "mcp-login" | "mcp-logout";
-      readonly root: string;
-      readonly component: ComponentRef;
-      readonly targets: readonly HarnessTargetId[];
-      readonly approve: boolean;
-    }
-;
+  | { readonly command: "doctor"; readonly root: string };
 
 export async function runProductCommand(
   runtime: InteractionRuntime,
@@ -107,28 +95,27 @@ async function execute(
   request: ProductCommandRequest,
 ): Promise<CommandResultEnvelope> {
   switch (request.command) {
-    case "scan": {
-      const snapshot = await runtime.session.dispatch({ type: "scan", root: request.root });
-      return buildCommandResult("scan", snapshot);
-    }
     case "status": {
       const snapshot = await runtime.session.dispatch({ type: "scan", root: request.root });
-      return buildCommandResult("status", snapshot);
+      return buildCommandResult("status", snapshot, {
+        ...readinessVerdict(snapshot),
+        data: { kind: "status", recommendations: snapshot.recommendations },
+      });
     }
     case "init": {
       let snapshot = await runtime.session.dispatch({ type: "scan", root: request.root });
       if (snapshot.phase !== "browsing") return buildCommandResult("init", snapshot);
-      if (snapshot.repository?.management !== "uninitialized") {
-        return buildCommandResult("init", snapshot, { verdict: "ALREADY_INITIALIZED" });
+      if (snapshot.repository?.management === "uninitialized" && !request.targets.length) {
+        throw new CommandInputError("Specify --harness for the first initialization.");
       }
       snapshot = await runtime.session.dispatch({
         type: "compose-draft",
-        base: "empty",
+        base: "installed",
         recommended: request.recommended,
         add: request.add.map((ref) => ({ ref })),
         remove: [],
         setInputs: request.setInputs,
-        targets: request.targets,
+        targets: [...(snapshot.repository?.installedTargets ?? []), ...request.targets],
       });
       snapshot = await requestPlan(runtime, snapshot, "reconcile", request.approve);
       return buildPlanResult("init", snapshot, request.approve ? null : "PLAN_READY");
@@ -160,22 +147,19 @@ async function execute(
           planId: snapshot.plan!.id!,
         });
       }
-      return buildCommandResult("apply", snapshot);
+      return buildPlanResult("apply", snapshot, null);
     }
     case "remove": {
       let snapshot = await runtime.session.dispatch({ type: "scan", root: request.root });
       if (snapshot.phase !== "browsing") return buildCommandResult("remove", snapshot);
-      const remove = request.all
-        ? snapshot.repository?.installedDirectSelections ?? []
-        : request.components;
       snapshot = await runtime.session.dispatch({
         type: "compose-draft",
-        base: "installed",
+        base: request.all ? "empty" : "installed",
         recommended: false,
         add: [],
-        remove,
+        remove: request.all ? [] : request.components,
         setInputs: [],
-        targets: null,
+        targets: snapshot.repository?.installedTargets ?? [],
       });
       snapshot = await requestPlan(runtime, snapshot, "remove", request.approve);
       return buildPlanResult("remove", snapshot, request.approve ? null : "PLAN_READY");
@@ -183,31 +167,20 @@ async function execute(
     case "sync": {
       let snapshot = await runtime.session.dispatch({ type: "scan", root: request.root });
       if (snapshot.phase !== "browsing") return buildCommandResult("sync", snapshot);
-      snapshot = await runtime.session.dispatch({ type: "request-managed-plan", mode: "sync" });
-      if (request.action === "apply" && snapshot.plan?.id !== null) {
+      snapshot = await runtime.session.dispatch({ type: "request-managed-plan", mode: request.repair ? "repair" : "sync" });
+      if (request.action === "apply" && snapshot.plan?.id != null) {
         snapshot = await runtime.session.dispatch({
           type: "approve-plan",
-          planId: snapshot.plan!.id!,
+          planId: snapshot.plan.id,
         });
       }
       if (request.action === "check" && snapshot.plan?.kind === "ready") {
+        if (readinessVerdict(snapshot)) return buildCommandResult("sync", snapshot, readinessVerdict(snapshot));
         return buildCommandResult("sync", snapshot, {
           verdict: snapshot.plan.changes.length > 0 ? "CHANGES_AVAILABLE" : "NO_CHANGES",
         });
       }
       return buildPlanResult("sync", snapshot, request.action === "plan" ? "PLAN_READY" : null);
-    }
-    case "repair": {
-      let snapshot = await runtime.session.dispatch({ type: "scan", root: request.root });
-      if (snapshot.phase !== "browsing") return buildCommandResult("repair", snapshot);
-      snapshot = await runtime.session.dispatch({ type: "request-managed-plan", mode: "repair" });
-      if (request.approve && snapshot.plan?.id !== null) {
-        snapshot = await runtime.session.dispatch({
-          type: "approve-plan",
-          planId: snapshot.plan!.id!,
-        });
-      }
-      return buildPlanResult("repair", snapshot, request.approve ? null : "PLAN_READY");
     }
     case "catalog-list":
       return await catalogList(runtime, request.kind);
@@ -215,49 +188,13 @@ async function execute(
       return await catalogShow(runtime, request.ref);
     case "doctor":
       return await doctor(runtime, request.root);
-    case "mcp-status":
-    case "mcp-login":
-    case "mcp-logout":
-      return await mcpSession(runtime, request);
   }
 }
 
-async function mcpSession(
-  runtime: InteractionRuntime,
-  request: Extract<ProductCommandRequest, { readonly command: "mcp-status" | "mcp-login" | "mcp-logout" }>,
-): Promise<CommandResultEnvelope> {
-  const snapshot = await runtime.session.dispatch({ type: "scan", root: request.root });
-  if (snapshot.phase !== "browsing") return buildCommandResult(request.command, snapshot);
-  const operation = request.command === "mcp-status"
-    ? "inspect"
-    : request.command === "mcp-login"
-      ? "login"
-      : "logout";
-  const effectiveOperation = operation === "inspect" || request.approve ? operation : "inspect";
-  const result = await runtime.applicationRuntime.application.mcpSession(
-    request.root,
-    request.component,
-    request.targets,
-    effectiveOperation,
-  );
-  const actionRequired = operation !== effectiveOperation || result.results.some(
-    (entry) => entry.action?.kind === "guided"
-      || (operation === "login" && entry.state === "authentication-required"),
-  );
-  const succeeded = !actionRequired && result.results.every((entry) =>
-    operation === "logout"
-      ? entry.state === "authentication-required" || entry.state === "authenticated"
-      : entry.state === "authenticated",
-  );
-  return buildCommandResult(request.command, runtime.session.snapshot, {
-    verdict: succeeded ? "SUCCEEDED" : "READY",
-    data: Object.freeze({
-      kind: "mcp-session",
-      component: result.component,
-      operation: result.operation,
-      results: result.results,
-    }),
-  });
+function readinessVerdict(snapshot: InteractionSnapshot) {
+  return snapshot.repository?.readiness === "blocked" && snapshot.phase !== "blocked"
+    ? { verdict: "READINESS_BLOCKED" as const }
+    : undefined;
 }
 
 async function requestPlan(
@@ -282,6 +219,9 @@ function buildPlanResult(
   snapshot: InteractionSnapshot,
   plannedVerdict: CommandVerdict | null,
 ): CommandResultEnvelope {
+  if (snapshot.receipt?.result === "succeeded" || snapshot.receipt?.result === "no-changes") {
+    return buildCommandResult(command, snapshot, readinessVerdict(snapshot));
+  }
   if (
     plannedVerdict !== null &&
     (snapshot.phase !== "reviewing" || snapshot.plan?.kind !== "ready")
@@ -312,10 +252,7 @@ async function catalogList(
     });
   }
   const components = loaded.catalog.components
-    .filter(
-      (component) =>
-        component.kind !== "instruction-fragment" && (kind === null || component.kind === kind),
-    )
+    .filter((component) => kind === null || component.kind === kind)
     .map(catalogSummary)
     .sort((left, right) => compareUtf8(left.ref, right.ref));
   const data: CommandData = Object.freeze({
@@ -355,10 +292,10 @@ async function doctor(
   runtime: InteractionRuntime,
   root: string,
 ): Promise<CommandResultEnvelope> {
-  await runtime.session.dispatch({ type: "scan", root });
   const result = await runtime.applicationRuntime.application.doctor(root);
-  return buildCommandResult("doctor", runtime.session.snapshot, {
-    verdict: result.kind === "ready" ? "READY" : "BLOCKED",
+  const repository = result.scan.kind === "ready" ? repositoryView(result.scan) : blockedRepositoryView(result.scan);
+  return buildCommandResult("doctor", { ...runtime.session.snapshot, repository }, {
+    verdict: result.kind === "ready" ? "READY" : result.scan.kind === "ready" && repository.readiness === "blocked" ? "READINESS_BLOCKED" : "BLOCKED",
     data: Object.freeze({ kind: "doctor", checks: result.checks }),
     diagnostics: publicDiagnostics(result.diagnostics),
   });

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -62,6 +62,15 @@ describe("production CLI contract: plans", () => {
       ]);
       expect(JSON.parse(sync.stdout).verdict).toBe("NO_CHANGES");
 
+      const instructions = join(repository.root, "AGENTS.md");
+      const original = await readFile(instructions, "utf8");
+      const edited = original.replace("## Railguard", "## Local edits");
+      expect(edited).not.toBe(original);
+      await writeFile(instructions, edited);
+      const repaired = await cli(["sync", "--repair", "--yes", "--cwd", repository.root, "--format", "json"]);
+      expect(JSON.parse(repaired.stdout)).toMatchObject({ command: "sync", verdict: "SUCCEEDED", plan: { mode: "repair" } });
+      expect(await readFile(instructions, "utf8")).toBe(original);
+
       const removed = await cli([
         "remove",
         "--all",
@@ -84,6 +93,37 @@ describe("production CLI contract: plans", () => {
         repository.cleanup(),
         rm(outputDirectory, { recursive: true, force: true }),
       ]);
+    }
+  }, 60_000);
+
+  it("rejects removing a disabled pack member without reactivating Git gates", async () => {
+    const repository = await goRepository("disabled-removal");
+    const options = ["--cwd", repository.root, "--format", "json"];
+    const ref = "verification-profile:go-quality";
+    try {
+      await mkdir(join(repository.root, ".railguard"));
+      await writeFile(join(repository.root, ".railguard/project.yaml"), [
+        "schema: railguard/project/v1",
+        "targets: [codex]",
+        "selections:",
+        "  - ref: pack:go-service-foundation",
+        ...["go-quality", "go-architecture", "change-guard", "secret-guard"].flatMap((profile) => [
+          `  - ref: verification-profile:${profile}`,
+          "    disabled: true",
+        ]),
+        "",
+      ].join("\n"));
+      const sync = await cli(["sync", "--yes", ...options]);
+      expect(sync.code, sync.stdout + sync.stderr).toBe(0);
+      for (const args of [["remove", ref, "--plan-only"], ["plan", "--remove", ref]]) {
+        const result = await cli([...args, ...options]);
+        expect(result.code).toBe(2);
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          verdict: "INVALID_INPUT", plan: null, diagnostics: [{ message: expect.stringContaining(ref) }],
+        });
+      }
+    } finally {
+      await repository.cleanup();
     }
   }, 60_000);
 
@@ -127,7 +167,7 @@ describe("production CLI contract: plans", () => {
 
       const already = await cli([
         "init",
-        "--recommended",
+        "--add", "verification-profile:go-quality",
         "--harness",
         "codex",
         "--plan-only",
@@ -136,11 +176,37 @@ describe("production CLI contract: plans", () => {
         "--format",
         "json",
       ]);
-      expect(JSON.parse(already.stdout).verdict).toBe("ALREADY_INITIALIZED");
+      expect(JSON.parse(already.stdout).verdict).toBe("NO_CHANGES");
+      const added = await cli(["init", "--add", "skill:tdd", "--harness", "gemini", "--yes", "--cwd", repository.root]);
+      expect(added.code, added.stdout + added.stderr).toBe(0);
+      const project = await readFile(join(repository.root, ".railguard/project.yaml"), "utf8");
+      for (const expected of ["./cmd/...", "skill:tdd", "codex", "gemini"]) expect(project).toContain(expected);
     } finally {
       await repository.cleanup();
     }
   }, 45_000);
+
+  it("reports missing project commands after init and lets a second init supply them", async () => {
+    const repository = await goRepository("missing-command");
+    const args = ["--cwd", repository.root, "--format", "json"];
+    try {
+      const init = await cli(["init", "--harness", "codex", "--yes", "--add", "verification-profile:architecture", ...args]);
+      for (const result of [init, await cli(["status", ...args])]) {
+        expect(result.code, result.stdout + result.stderr).toBe(4);
+        expect(JSON.parse(result.stdout)).toMatchObject({
+          verdict: "READINESS_BLOCKED",
+          repository: { readiness: "blocked" },
+          diagnostics: expect.arrayContaining([expect.objectContaining({ action: expect.stringContaining("architecture_command") })]),
+        });
+      }
+      const fixed = await cli(["init", "--harness", "codex", "--yes", "--set",
+        'verification-profile:architecture.architecture_command=["go test ./..."]', ...args]);
+      expect(fixed.code, fixed.stdout + fixed.stderr).toBe(0);
+      expect(JSON.parse(fixed.stdout)).toMatchObject({ repository: { readiness: "ready" } });
+    } finally {
+      await repository.cleanup();
+    }
+  });
 
   it("exits 2 on invalid input for commands that write their own report", async () => {
     const repository = await goRepository("direct-input");
@@ -148,7 +214,7 @@ describe("production CLI contract: plans", () => {
       for (const args of [
         ["verify", "--format", "ndjson"],
         ["check", "--changed", "--base", ""],
-        ["hook", "stop", "--harness", "vscode"],
+        ["verify", "--git-hook", "unsupported"],
       ]) {
         const result = await cli([...args, "--cwd", repository.root]);
         expect(result.code, `${args.join(" ")}: ${result.stderr}`).toBe(2);

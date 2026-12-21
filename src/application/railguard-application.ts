@@ -1,5 +1,5 @@
+import { planVerification } from "../domain/verification/plan.js";
 import type { Catalog } from "../domain/catalog/model.js";
-import type { CatalogMcpIntegrationComponent } from "../domain/catalog/model.js";
 import type { HarnessAdapter, HarnessInspection } from "../domain/harness/model.js";
 import type { ProjectObserver } from "../domain/observation/model.js";
 import type {
@@ -30,6 +30,7 @@ import {
   selectionRefs,
   type DesiredSelection,
   type DesiredSelectionDraft,
+  type ProjectOverrides,
 } from "../domain/project-state/desired-state.js";
 import type { ProjectStateReader } from "../domain/project-state/store.js";
 import type {
@@ -40,12 +41,11 @@ import type {
   DoctorResult,
   InstallPreparation,
   ReadyScanResult,
+  VerificationScan,
   RemoveRequest,
   ScanResult,
   StatusResult,
 } from "./model.js";
-import { McpSessionCoordinator } from "./mcp-session-coordinator.js";
-import type { McpSessionOperation } from "../domain/mcp/session.js";
 
 export interface RailguardApplicationDependencies {
   readonly catalog: Catalog;
@@ -63,7 +63,6 @@ export interface RailguardApplicationDependencies {
   readonly reconciler: Reconciler;
   readonly desiredState?: DesiredStateModule;
   readonly events?: ApplicationEventSink;
-  readonly mcpSessions?: McpSessionCoordinator;
 }
 
 export class RailguardApplication implements RailguardCases {
@@ -82,7 +81,6 @@ export class RailguardApplication implements RailguardCases {
   readonly #reconciler: Reconciler;
   readonly #desiredState: DesiredStateModule;
   readonly #events: ApplicationEventSink;
-  readonly #mcpSessions: McpSessionCoordinator;
 
   public constructor(dependencies: RailguardApplicationDependencies) {
     this.#catalog = dependencies.catalog;
@@ -99,7 +97,6 @@ export class RailguardApplication implements RailguardCases {
     this.#projectors = Object.freeze([...dependencies.projectors]);
     this.#projectionCoordinator = dependencies.projectionCoordinator;
     this.#events = dependencies.events ?? (() => undefined);
-    this.#mcpSessions = dependencies.mcpSessions ?? new McpSessionCoordinator({ adapters: [] });
     const entries = [...dependencies.harnesses]
       .sort((left, right) => compareUtf8(left.id, right.id))
       .map((adapter) => [adapter.id, adapter] as const);
@@ -119,6 +116,23 @@ export class RailguardApplication implements RailguardCases {
       result.kind === "ready" ? "Current project content loaded" : "Project-content validation failed",
     );
     return result;
+  }
+
+  /** Verification only reads the files needed for stack detection and the selected policy. */
+  public async verificationScan(root: string, staged: boolean): Promise<VerificationScan> {
+    const [snapshot, source] = await Promise.all([this.#inventory.stackSnapshot(root, staged), this.#catalog.load()]);
+    if (source.kind === "invalid") return { kind: "blocked", diagnostics: source.diagnostics };
+    const { catalog } = source;
+    const [assessment, state] = await Promise.all([
+      this.#assessment.detect(snapshot),
+      this.#projectState.loadDesired(snapshot.realRoot, catalog),
+    ]);
+    if (state.kind === "invalid") return { kind: "blocked", diagnostics: state.diagnostics };
+    const desired = state.kind === "ready" ? state : null;
+    const resolution = desired === null ? null
+      : this.#resolve(catalog, assessment, [], selectionRefs(desired.state.selections), []);
+    const diagnostics = [...source.diagnostics, ...assessment.diagnostics, ...(resolution?.diagnostics ?? [])].sort(compareDiagnostics);
+    return { kind: "ready", snapshot, catalog, assessment, desired, resolution, diagnostics };
   }
 
   public async scan(root: string): Promise<ScanResult> {
@@ -157,14 +171,6 @@ export class RailguardApplication implements RailguardCases {
       return blockedScan(snapshot, desiredResult.diagnostics);
     }
     const desired = desiredResult.kind === "ready" ? desiredResult : null;
-    const lockResult = await this.#projectState.loadLock(snapshot.realRoot, {
-      desiredDigest: desired?.digest ?? sha256("railguard:desired-absent"),
-      catalog: catalogResult.catalog,
-    });
-    if (lockResult.kind === "invalid") {
-      return blockedScan(snapshot, lockResult.diagnostics);
-    }
-    const lock = lockResult.kind === "ready" ? lockResult : null;
     const resolution = desired === null
       ? null
       : this.#resolve(
@@ -174,35 +180,40 @@ export class RailguardApplication implements RailguardCases {
           selectionRefs(desired.state.selections),
           desired.state.targets,
         );
+    const { catalog } = catalogResult;
+    const lockResult = await this.#projectState.loadLock(snapshot.realRoot, {
+      desiredDigest: desired?.digest ?? sha256("railguard:desired-absent"),
+      catalog,
+    });
+    if (lockResult.kind === "invalid") {
+      return blockedScan(snapshot, lockResult.diagnostics);
+    }
+    const lock = lockResult.kind === "ready" ? lockResult : null;
     const observed = lock === null
       ? null
       : await this.#observer.observe(snapshot, lock.state);
+    const active = new Set(resolution?.components.map(component => component.ref));
+    const verification = planVerification(
+      catalog.components.filter(component => component.kind === "verification-profile").filter(profile => active.has(profile.ref)),
+      assessment.projectUnits,
+      new Map(desired?.state.selections.map(selection => [selection.ref, selection.inputs])),
+      desired?.state.projects,
+    );
     const reconciliation = this.#reconciler.reconcile({
+      verificationDiagnostics: verification.diagnostics,
       desired,
       lock,
       observed,
-      catalog: catalogResult.catalog,
+      catalog,
       assessment,
       resolution,
     });
     const diagnostics = [
       ...catalogResult.diagnostics,
-      ...harnesses.flatMap((inspection) => inspection.diagnostics),
+      ...harnesses.flatMap(inspection => inspection.diagnostics),
       ...reconciliation.diagnostics,
     ].sort(compareDiagnostics);
-    return Object.freeze({
-      kind: "ready",
-      snapshot,
-      catalog: catalogResult.catalog,
-      assessment,
-      harnesses: Object.freeze(harnesses),
-      desired,
-      lock,
-      observed,
-      resolution,
-      reconciliation,
-      diagnostics: Object.freeze(diagnostics),
-    });
+    return Object.freeze({ kind: "ready", snapshot, catalog, assessment, harnesses, desired, resolution, lock, observed, reconciliation, diagnostics });
   }
 
   public async recommendations(scan: ScanResult) {
@@ -312,11 +323,11 @@ export class RailguardApplication implements RailguardCases {
       );
     }
     const currentSelections = ready.desired?.state.selections ?? [];
-    const currentRefs = new Set(currentSelections.map((selection) => selection.ref));
+    const currentRefs = new Set(selectionRefs(currentSelections).direct);
     const requested = new Set(request.components);
     const unknown = [...requested].filter((ref) => !currentRefs.has(ref)).sort(compareUtf8);
     const remaining: DesiredSelectionDraft[] = currentSelections
-      .filter((selection) => !requested.has(selection.ref))
+      .filter((selection) => selection.disabled || !requested.has(selection.ref))
       .map((selection) => selectionDraft(selection));
     const preparation = await this.#prepare(
       ready,
@@ -383,51 +394,6 @@ export class RailguardApplication implements RailguardCases {
     });
   }
 
-  public async mcpSession(
-    root: string,
-    componentRef: ComponentRef,
-    targets: readonly HarnessTargetId[],
-    operation: McpSessionOperation,
-    signal?: AbortSignal,
-  ) {
-    const scan = await this.scan(root);
-    if (scan.kind !== "ready") {
-      throw new TypeError("MCP session operations require a ready repository scan");
-    }
-    const component = scan.catalog.components.find(
-      (candidate): candidate is CatalogMcpIntegrationComponent =>
-        candidate.ref === componentRef && candidate.kind === "mcp-integration",
-    );
-    if (component === undefined) {
-      throw new TypeError(`MCP integration not found: ${componentRef}`);
-    }
-    const installed = scan.resolution?.kind === "ready"
-      ? scan.resolution.components.some((candidate) => candidate.ref === componentRef)
-      : false;
-    if (!installed) {
-      throw new TypeError(`${componentRef} is not configured in this repository`);
-    }
-    const installedTargets = scan.desired?.state.targets ?? [];
-    const effectiveTargets = targets.length === 0 ? installedTargets : targets;
-    const invalidTargets = effectiveTargets.filter((target) => !installedTargets.includes(target));
-    if (invalidTargets.length > 0) {
-      throw new TypeError(
-        `MCP session targets are not configured: ${invalidTargets.sort(compareUtf8).join(", ")}`,
-      );
-    }
-    return await this.#mcpSessions.execute(
-      operation,
-      {
-        root: scan.snapshot.realRoot,
-        component: component.ref,
-        serverId: component.ref.slice("mcp:".length),
-        auth: component.auth,
-        ...(signal === undefined ? {} : { signal }),
-      },
-      effectiveTargets,
-    );
-  }
-
   public async doctor(root: string): Promise<DoctorResult> {
     this.#emit("doctor", "scan", "started", "Running project diagnostics");
     const scan = await this.scan(root);
@@ -484,6 +450,7 @@ export class RailguardApplication implements RailguardCases {
     const canonicalTargetIds = canonicalTargets(targets);
     const refs = selectionRefs(selections);
     const resolution = this.resolve(ready, refs.direct, canonicalTargetIds, refs.disabled);
+    const projects = remainingOverrides(ready, resolution);
     const desiredResult = uninitialize
       ? null
       : this.#desiredState.evaluate(
@@ -491,6 +458,7 @@ export class RailguardApplication implements RailguardCases {
             kind: "draft",
             targets: canonicalTargetIds,
             selections,
+            ...(projects ? { projects } : {}),
           },
           ready.catalog,
         );
@@ -541,7 +509,9 @@ export class RailguardApplication implements RailguardCases {
       });
     }
 
-    const projectProjections = uninitialize
+    // Keep hand-authored YAML byte-for-byte when its normalized state did not change.
+    const desiredAfter = desired && desired.digest === ready.desired?.digest ? ready.desired : desired;
+    const projectProjections = desiredAfter === null
       ? []
       : await Promise.all(
           this.#projectors.map((projector) =>
@@ -551,26 +521,14 @@ export class RailguardApplication implements RailguardCases {
               ready.snapshot,
               ready.assessment,
               canonicalTargetIds,
-              new Map(
-                desired?.state.selections.map((selection) => [
-                  selection.ref,
-                  selection.inputs,
-                ]) ?? [],
-              ),
+              desiredAfter,
             ),
           ),
         );
     const coordinatedProjectProjection = uninitialize
       ? null
       : this.#projectionCoordinator.coordinate(projectProjections);
-    const projections = uninitialize
-      ? []
-      : [
-          coordinatedProjectProjection!,
-          ...canonicalTargetIds.map((target) =>
-            this.#requireHarness(target).project(resolution, ready.catalog),
-          ),
-        ];
+    const projections = coordinatedProjectProjection ? [coordinatedProjectProjection] : [];
     const projectionDiagnostics = projectProjections.flatMap(
       (projection) => projection.diagnostics,
     );
@@ -583,7 +541,7 @@ export class RailguardApplication implements RailguardCases {
       projections,
       desiredBefore: ready.desired,
       lockBefore: ready.lock,
-      desiredAfter: desired,
+      desiredAfter,
       diagnostics: [...initialDiagnostics, ...projectionDiagnostics],
     });
     this.#emit(
@@ -602,7 +560,7 @@ export class RailguardApplication implements RailguardCases {
 
   #resolve(
     catalog: ReadyScanResult["catalog"],
-    assessment: ReadyScanResult["assessment"],
+    assessment: Pick<ReadyScanResult["assessment"], "projectUnits">,
     harnesses: readonly HarnessInspection[],
     selections: { readonly direct: readonly ComponentRef[]; readonly disabled: readonly ComponentRef[] },
     targets: readonly HarnessTargetId[],
@@ -637,14 +595,6 @@ export class RailguardApplication implements RailguardCases {
         }
       }),
     );
-  }
-
-  #requireHarness(target: HarnessTargetId): HarnessAdapter {
-    const adapter = this.#harnesses.get(target);
-    if (adapter === undefined) {
-      throw new TypeError(`No harness adapter is registered for target: ${target}`);
-    }
-    return adapter;
   }
 
   #emit(
@@ -730,4 +680,23 @@ function blockedUninitializedPreparation(
 
 function selectionDraft(selection: DesiredSelection): DesiredSelectionDraft {
   return selection.disabled === true ? { ref: selection.ref, disabled: true } : { ref: selection.ref, inputs: selection.inputs };
+}
+
+/** Drop inputs only for profiles that actually leave the graph, including removals via packs. */
+function remainingOverrides(
+  before: ReadyScanResult,
+  after: ReadyScanResult["resolution"],
+): ProjectOverrides | undefined {
+  const projects = before.desired?.state.projects;
+  if (!projects || before.resolution?.kind !== "ready" || after?.kind !== "ready") return projects;
+  const removed = new Set<string>(before.resolution.components.map(item => item.ref));
+  for (const item of after.components) removed.delete(item.ref);
+  if (!removed.size) return projects;
+
+  const kept: [string, ProjectOverrides[string]][] = [];
+  for (const [root, project] of Object.entries(projects)) {
+    const inputs = Object.entries(project.inputs).filter(([ref]) => !removed.has(ref));
+    if (inputs.length) kept.push([root, { inputs: Object.fromEntries(inputs) }]);
+  }
+  return kept.length ? Object.fromEntries(kept) : undefined;
 }

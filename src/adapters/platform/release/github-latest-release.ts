@@ -20,7 +20,7 @@ export class GitHubLatestRelease implements LatestRelease {
       ["api", `repos/${this.repository}/releases/latest`, "--jq", ".tag_name"],
       { cwd: tmpdir(), timeoutMs },
     );
-    if (gh.exitCode === 0) return versionFromTag(gh.stdout.trim());
+    if (gh.exitCode === 0) return gh.stdout === null ? null : versionFromTag(gh.stdout.trim());
     try {
       const response = await fetch(`https://api.github.com/repos/${this.repository}/releases/latest`, {
         headers: { accept: "application/vnd.github+json" },

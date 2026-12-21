@@ -5,6 +5,7 @@ import type { RecommendationSet } from "../domain/recommendation/model.js";
 import type { ReconciliationResult } from "../domain/reconciliation/reconciler.js";
 import type {
   RepositoryAssessmentResult,
+  StackDiscovery,
   RepositorySnapshot,
 } from "../domain/repository/model.js";
 import type { ResolutionResult } from "../domain/resolution/model.js";
@@ -21,11 +22,6 @@ import type {
   ReadyPortableLock,
 } from "../domain/transaction/model.js";
 import type { VerificationResult } from "../domain/verification/model.js";
-import type {
-  McpSessionAggregateResult,
-  McpSessionOperation,
-} from "../domain/mcp/session.js";
-
 export interface ApplicationEvent {
   readonly operation:
     | "repository-gate"
@@ -36,7 +32,6 @@ export interface ApplicationEvent {
     | "resolve"
     | "plan"
     | "apply"
-    | "mcp-session"
     | "verify";
   readonly phase: string;
   readonly status: "started" | "completed" | "failed";
@@ -68,6 +63,13 @@ export type ScanResult =
       readonly snapshot: RepositorySnapshot;
       readonly diagnostics: readonly [Diagnostic, ...Diagnostic[]];
     };
+
+export type VerificationScan =
+  | (Pick<ReadyScanResult, "kind" | "catalog" | "desired" | "resolution" | "diagnostics"> & {
+      readonly snapshot: Pick<RepositorySnapshot, "realRoot">;
+      readonly assessment: StackDiscovery;
+    })
+  | { readonly kind: "blocked"; readonly diagnostics: readonly Diagnostic[] };
 
 export interface InstallPreparation {
   readonly desired: ReadyDesiredState | null;
@@ -136,11 +138,5 @@ export interface RailguardCases {
   status(root: string, targets?: readonly HarnessTargetId[]): Promise<StatusResult>;
   prepareRemove(scan: ScanResult, request: RemoveRequest): Promise<InstallPreparation>;
   doctor(root: string): Promise<DoctorResult>;
-  mcpSession(
-    root: string,
-    component: ComponentRef,
-    targets: readonly HarnessTargetId[],
-    operation: McpSessionOperation,
-    signal?: AbortSignal,
-  ): Promise<McpSessionAggregateResult>;
+
 }

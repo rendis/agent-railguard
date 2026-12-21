@@ -11,7 +11,8 @@ export async function createTempRepository(
   for (const [path, content] of Object.entries(files)) {
     const absolutePath = join(root, ...path.split("/"));
     await mkdir(join(absolutePath, ".."), { recursive: true });
-    await writeFile(absolutePath, content);
+    // Model a regular checkout even on hosts whose umask allows group writes.
+    await writeFile(absolutePath, content, { mode: 0o644 });
   }
 
   return {

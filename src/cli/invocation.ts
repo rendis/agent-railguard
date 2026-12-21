@@ -1,7 +1,7 @@
 import { realpath, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Command } from "commander";
-import { createDefaultApplication, createLocalRecords } from "../application/composition-root.js";
+import { createDefaultApplication } from "../application/composition-root.js";
 import {
   encodePublicPlan,
   PublicPlanValidationError,
@@ -10,7 +10,7 @@ import {
   encodePublicEvent,
   encodePublicResult,
 } from "../application/serialization/public-contracts.js";
-import { createInteractionRuntime } from "../interaction/interaction-session.js";
+import { createInteractionRuntime, InvalidRemovalError } from "../interaction/interaction-session.js";
 import { toPublicEvent, type CommandName } from "../interaction/public-output.js";
 import { errorMessage } from "../shared/error-message.js";
 import type { CommandRun } from "./command-result.js";
@@ -22,10 +22,8 @@ import {
 import { exitCodeForVerdict } from "./exit-codes.js";
 import {
   baseFrom,
-  commitMessageFrom,
   gitHookFrom,
   outputFormat,
-  pullRequestFrom,
   rootFrom,
   sourceFrom,
 } from "./options.js";
@@ -41,7 +39,7 @@ import {
   encodeVerificationReport,
   label,
   renderVerificationReport,
-  verificationExitCodes,
+  verificationExitCode,
 } from "./verification-output.js";
 
 export async function invoke(
@@ -166,12 +164,6 @@ function writeRun(run: CommandRun, format: OutputFormat): void {
   process.exitCode = run.result.exit_code;
 }
 
-export async function readStream(stream: NodeJS.ReadableStream): Promise<string> {
-  const chunks: Buffer[] = [];
-  for await (const chunk of stream) chunks.push(Buffer.from(chunk as Uint8Array));
-  return Buffer.concat(chunks).toString("utf8");
-}
-
 export async function runVerification(stage: "check" | "verify", command: Command): Promise<void> {
   const options = command.optsWithGlobals() as Readonly<Record<string, unknown>>;
   const format = outputFormat(options, ["text", "json"]);
@@ -179,10 +171,8 @@ export async function runVerification(stage: "check" | "verify", command: Comman
   const sourcePath = sourceFrom(options);
   const root = rootFrom(options);
   const base = baseFrom(options);
-  if (options.staged === true && options.changed !== true) throw new CommandInputError("--staged requires --changed");
   const gitHook = gitHookFrom(options);
-  const commitMessage = await commitMessageFrom(options, gitHook);
-  const pullRequest = pullRequestFrom(options);
+  const changed = stage === "check" || options.changed === true || options.staged === true;
   const runtime = await createDefaultApplication({
     ...(sourcePath === undefined ? {} : { sourcePath }),
   });
@@ -191,12 +181,10 @@ export async function runVerification(stage: "check" | "verify", command: Comman
       {
         root,
         stage,
-        changed: options.changed === true || pullRequest !== undefined,
+        changed,
         staged: options.staged === true,
         ...(gitHook === undefined ? {} : { gitHook }),
-        ...(commitMessage === undefined ? {} : { commitMessage }),
         ...(base === undefined ? {} : { base }),
-        ...(pullRequest === undefined ? {} : { pullRequest }),
       },
       (event) => {
         if (format !== "text" || !process.stderr.isTTY) return;
@@ -206,16 +194,14 @@ export async function runVerification(stage: "check" | "verify", command: Comman
     process.stdout.write(
       format === "text" ? renderVerificationReport(report, plain) : encodeVerificationReport(report),
     );
-    process.exitCode = verificationExitCodes[report.verdict];
-    const verified = report.verdict === "passed" || report.verdict === "pending";
-    if (report.mode === "changed" && verified && pullRequest === undefined) await createLocalRecords().unverified.clear(root);
+    process.exitCode = verificationExitCode(report);
   } finally {
     await runtime.dispose();
   }
 }
 
 function isInputError(error: unknown): boolean {
-  if (error instanceof CommandInputError || error instanceof PublicPlanValidationError) {
+  if (error instanceof CommandInputError || error instanceof InvalidRemovalError || error instanceof PublicPlanValidationError) {
     return true;
   }
   if (error !== null && typeof error === "object" && "code" in error) {

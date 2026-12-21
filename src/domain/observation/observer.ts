@@ -1,9 +1,4 @@
 import {
-  getJsonMember,
-  jsonMemberDigest,
-  parseJsonContainer,
-} from "../managed-json/managed-json.js";
-import {
   inspectManagedSection,
 } from "../managed-section/managed-section.js";
 import type {
@@ -51,9 +46,7 @@ export class DefaultProjectObserver implements ProjectObserver {
         ? observeFile(artifact, entries.get(artifact.path), diagnostics, snapshot.posixModes)
         : artifact.kind === "symlink"
           ? observeSymlink(artifact, entries.get(artifact.path), diagnostics)
-          : artifact.kind === "json-member"
-            ? await observeJsonMember(snapshot, artifact, entries.get(artifact.path), diagnostics)
-            : await observeSection(snapshot, artifact, entries.get(artifact.path), diagnostics);
+          : await observeSection(snapshot, artifact, entries.get(artifact.path), diagnostics);
       units.push(observed);
     }
     for (const effect of lock.local_effects) {
@@ -77,22 +70,38 @@ export class DefaultProjectObserver implements ProjectObserver {
     const expectedDigest = sha256(effect.expected_value);
     try {
       const current = await this.gitConfig.get(rootRealPath, effect.key);
-      if (current.kind === "absent") {
-        return unit(effect.effect_id, "git-config", "missing", expectedDigest, null);
+      if (current.ownedPath !== undefined && current.ownedPath !== effect.expected_value) {
+        diagnostics.push(gitConfigDiagnostic({
+          code: "observation.git-config.ownership",
+          severity: "blocked",
+          subjects: effect.sources,
+          evidence: [current.ownedPath, effect.expected_value],
+          message: "The local Railguard ownership marker disagrees with the installed gate.",
+          impact: "Railguard cannot safely change the hooks path.",
+          action: "Inspect git config --show-origin --get railguard.hooksPath and resolve the conflict.",
+        }));
+        return unit(effect.effect_id, "git-config", "drifted", expectedDigest, sha256(current.ownedPath));
       }
-      const observedDigest = sha256(current.value);
-      const holds = hooksPathHolds(current, effect.expected_value);
-      if (holds && current.value !== effect.expected_value) {
-        diagnostics.push(absoluteHooksPathDiagnostic(effect, current.value));
+      if (current.kind === "absent" || !hooksPathHolds(current, effect.expected_value)) {
+        const value = current.override ?? (current.kind === "value" ? current.value : undefined);
+        if (value === undefined) return unit(effect.effect_id, "git-config", "missing", expectedDigest, null);
+        diagnostics.push(gitConfigDiagnostic({
+          code: current.override === undefined ? "observation.git-config.drift" : "observation.git-config.override",
+          severity: "blocked",
+          subjects: effect.sources,
+          evidence: [value, effect.expected_value],
+          message: `The local and effective ${effect.key} must both select this checkout's hooks.`,
+          impact: "Railguard cannot verify activation of the managed hooks.",
+          action: "Inspect git config --show-origin --get core.hooksPath and resolve the conflict.",
+        }));
+        return unit(effect.effect_id, "git-config", "drifted", expectedDigest, sha256(value));
       }
-      if (current.linkedWorktree === true) diagnostics.push(sharedHooksPathDiagnostic(effect, current.value));
-      return unit(
-        effect.effect_id,
-        "git-config",
-        holds ? "clean" : "drifted",
-        expectedDigest,
-        observedDigest,
-      );
+      const value = current.value;
+      if (value !== effect.expected_value && current.scope === undefined) {
+        diagnostics.push(absoluteHooksPathDiagnostic(effect, value, current.ownedPath !== undefined));
+      }
+      if (current.scope === "shared") diagnostics.push(sharedHooksPathDiagnostic(effect, value));
+      return unit(effect.effect_id, "git-config", "clean", expectedDigest, sha256(value));
     } catch (error) {
       diagnostics.push(
         observationDiagnostic({
@@ -278,53 +287,6 @@ async function observeSection(
   );
 }
 
-async function observeJsonMember(
-  snapshot: RepositorySnapshot,
-  artifact: Extract<ManagedArtifactOwnership, { readonly kind: "json-member" }>,
-  entry: RepositoryEntry | undefined,
-  diagnostics: Diagnostic[],
-): Promise<ObservedManagedUnit> {
-  const observed = (status: ObservedManagedUnit["status"], digest: Sha256Digest | null) =>
-    unit(artifact.ownership_id, "json-member", status, artifact.content_digest, digest);
-  if (entry === undefined) return observed("missing", null);
-  if (entry.kind !== "file") {
-    diagnostics.push(unsafeEntryDiagnostic(artifact, entry));
-    return observed("unknown", null);
-  }
-  let source: string;
-  try {
-    const read = await snapshot.read(artifact.path, maximumManagedContainerBytes);
-    source = new TextDecoder("utf-8", { fatal: true }).decode(read.bytes.copy());
-  } catch (error) {
-    diagnostics.push(jsonUnreadableDiagnostic(artifact, [errorMessage(error)]));
-    return observed("unknown", null);
-  }
-  const parsed = parseJsonContainer(source);
-  if (parsed.kind === "invalid") {
-    diagnostics.push(jsonUnreadableDiagnostic(artifact, parsed.evidence));
-    return observed("unknown", null);
-  }
-  const value = getJsonMember(parsed.value, artifact.pointer);
-  if (value === undefined) return observed("missing", null);
-  const digest = jsonMemberDigest(artifact.pointer, value);
-  return observed(digest === artifact.content_digest ? "clean" : "drifted", digest);
-}
-
-function jsonUnreadableDiagnostic(
-  artifact: Extract<ManagedArtifactOwnership, { readonly kind: "json-member" }>,
-  evidence: readonly string[],
-): Diagnostic {
-  return observationDiagnostic({
-    code: "observation.json-member.unreadable",
-    path: artifact.path,
-    subjects: artifact.sources,
-    evidence,
-    message: `${artifact.path} is not a readable JSON object.`,
-    impact: `Railguard cannot observe its ${artifact.pointer.join(".")} entry.`,
-    action: "Fix the JSON file and run status again.",
-  });
-}
-
 function unit(
   ownershipId: string,
   kind: ObservedManagedUnit["kind"],
@@ -372,8 +334,9 @@ function observationDiagnostic(input: {
   });
 }
 
-/** Explains a setting without changing what `status` reports about the repository. */
-function advisory(input: {
+/** A known Git configuration conflict can block readiness while preserving its drift classification. */
+function gitConfigDiagnostic(input: {
+  readonly severity: "info" | "blocked";
   readonly code: string;
   readonly subjects: readonly ComponentRef[];
   readonly evidence: readonly string[];
@@ -383,7 +346,7 @@ function advisory(input: {
 }): Diagnostic {
   return Object.freeze({
     code: input.code,
-    severity: "info",
+    severity: input.severity,
     phase: "reconciliation",
     subjects: Object.freeze([...input.subjects]),
     location: null,
@@ -394,24 +357,28 @@ function advisory(input: {
   });
 }
 
-function absoluteHooksPathDiagnostic(effect: ManagedGitConfigOwnership, value: string): Diagnostic {
-  return advisory({
+function absoluteHooksPathDiagnostic(effect: ManagedGitConfigOwnership, value: string, owned: boolean): Diagnostic {
+  return gitConfigDiagnostic({
+    severity: "info",
     code: "observation.git-config.absolute",
     subjects: effect.sources,
     evidence: [value, effect.expected_value],
-    message: `${effect.key} is an absolute path into a worktree of this repository, not ${effect.expected_value}.`,
+    message: `${effect.key} uses an absolute path into this checkout.`,
     impact: "It names the same hooks, but every worktree shares the setting, so all of them run the hooks of that one checkout instead of their own.",
-    action: `Run railguard sync --yes to store ${effect.expected_value}, which each worktree resolves to its own hooks.`,
+    action: owned
+      ? `Run railguard sync --yes to store ${effect.expected_value}, which each worktree resolves to its own hooks.`
+      : `Review the existing hooks path and set it to ${effect.expected_value} to use each worktree’s own hooks.`,
   });
 }
 
 function sharedHooksPathDiagnostic(effect: ManagedGitConfigOwnership, value: string): Diagnostic {
-  return advisory({
+  return gitConfigDiagnostic({
+    severity: "info",
     code: "observation.git-config.shared",
     subjects: effect.sources,
     evidence: [value],
-    message: `This is a linked worktree: ${effect.key} is stored in the Git configuration that every worktree of the clone shares.`,
+    message: `${effect.key} is shared by every worktree in this clone.`,
     impact: `A relative value such as ${effect.expected_value} is resolved in each worktree, so each runs its own hooks; a worktree whose branch has no ${effect.expected_value} runs none.`,
-    action: "Nothing to do. Run init or sync from any worktree: they all see the same setting.",
+    action: "Review the hooks in each worktree. Removal leaves this shared setting in place.",
   });
 }

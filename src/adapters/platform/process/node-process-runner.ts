@@ -153,7 +153,7 @@ export class NodeProcessRunner implements ProcessRunner {
         const dropped = out.dropped + err.dropped;
         resolve(Object.freeze({
           exitCode,
-          stdout: out.text,
+          ...(out.dropped > 0 ? { stdout: null, stdoutTail: out.text } : { stdout: out.text }),
           stderr: `${dropped > 0 ? `[${dropped} earlier bytes of output were left out]\n` : ""}${err.text}${extra}`,
           timedOut,
         }));

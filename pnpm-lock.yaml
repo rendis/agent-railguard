@@ -8,9 +8,6 @@ importers:
 
   .:
     dependencies:
-      '@babel/parser':
-        specifier: 7.29.8
-        version: 7.29.8
       '@clack/prompts':
         specifier: 1.8.1
         version: 1.8.1
@@ -30,9 +27,6 @@ importers:
         specifier: 2.9.0
         version: 2.9.0
     devDependencies:
-      '@babel/types':
-        specifier: 7.29.8
-        version: 7.29.8
       '@types/node':
         specifier: 24.13.3
         version: 24.13.3

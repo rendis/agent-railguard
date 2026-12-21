@@ -1,20 +1,8 @@
 import { availableParallelism } from "node:os";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CodexAdapter } from "../adapters/harness/codex/codex-adapter.js";
-import { CodexMcpSessionAdapter } from "../adapters/harness/codex/codex-mcp-session-adapter.js";
-import { ClaudeCodeAdapter } from "../adapters/harness/claude-code/claude-code-adapter.js";
-import { ClaudeCodeMcpSessionAdapter } from "../adapters/harness/claude-code/claude-code-mcp-session-adapter.js";
-import { CursorAdapter } from "../adapters/harness/cursor/cursor-adapter.js";
-import { CursorMcpSessionAdapter } from "../adapters/harness/cursor/cursor-mcp-session-adapter.js";
-import { OpenCodeAdapter } from "../adapters/harness/opencode/opencode-adapter.js";
-import { OpenCodeMcpSessionAdapter } from "../adapters/harness/opencode/opencode-mcp-session-adapter.js";
-import { VsCodeAdapter } from "../adapters/harness/vscode/vscode-adapter.js";
-import { VsCodeMcpSessionAdapter } from "../adapters/harness/vscode/vscode-mcp-session-adapter.js";
-import { NodeInteractiveCommandRunner } from "../adapters/platform/process/node-interactive-command-runner.js";
-import { NodeChangeSetReader } from "../adapters/platform/git/node-change-set-reader.js";
-import { NodeRevisionCheckouts } from "../adapters/platform/git/node-revision-checkouts.js";
-import { GitHubPullRequests } from "../adapters/platform/github/github-pull-requests.js";
+import { portableHarnessAdapters } from "../adapters/harness/portable-adapters.js";
+import { NodeChangeSetReader, withStagedCheckout } from "../adapters/platform/git/node-change-set-reader.js";
 import { NodeGitConfig } from "../adapters/platform/git/node-git-config.js";
 import { NodeGitHookInventory } from "../adapters/platform/git/node-git-hook-inventory.js";
 import { NodeExecutableProbe } from "../adapters/platform/process/node-executable-probe.js";
@@ -32,14 +20,10 @@ import { ChangeCheckProvider } from "../adapters/verification/change-check-provi
 import { CommandCheckProvider } from "../adapters/verification/command-check-provider.js";
 import { SecretCheckProvider } from "../adapters/verification/secret-check-provider.js";
 import { NodeVerifyScript } from "../adapters/verification/node-verify-script.js";
-import { UnverifiedChangeStore } from "../adapters/verification/unverified-change-store.js";
-import { ActivityLogStore } from "../adapters/verification/activity-log-store.js";
-import { GitAcceptanceHistory } from "../adapters/verification/acceptance-history.js";
 import { createDefaultContentSource } from "../catalog/source/content-source-composition.js";
 import type { ContentSource, ContentSourceProgress } from "../catalog/source/content-source.js";
 import { SourcedCatalog } from "../catalog/source/sourced-catalog.js";
 import type { ExecutableProbe } from "../domain/harness/model.js";
-import type { CommandRunner } from "../domain/process/command-runner.js";
 import { DefaultProjectObserver } from "../domain/observation/observer.js";
 import { DefaultProjectProjectionCoordinator } from "../domain/harness/projection-coordinator.js";
 import { DefaultReconciler } from "../domain/reconciliation/reconciler.js";
@@ -48,7 +32,6 @@ import { DefaultResolver } from "../domain/resolution/resolver.js";
 import { DurableProjectPlanner } from "../domain/transaction/project-planner.js";
 import { engineVersion, releaseRepository } from "./engine-release.js";
 import { RailguardApplication } from "./railguard-application.js";
-import { McpSessionCoordinator } from "./mcp-session-coordinator.js";
 import type { ApplicationEventSink } from "./model.js";
 import { VerificationService } from "./verification-service.js";
 
@@ -60,7 +43,6 @@ export interface DefaultApplicationOptions {
   readonly contentCacheRoot?: string;
   readonly developmentCatalogFile?: string;
   readonly executableProbe?: ExecutableProbe;
-  readonly mcpCommandRunner?: CommandRunner;
   readonly events?: ApplicationEventSink;
 }
 
@@ -70,23 +52,6 @@ export interface DefaultApplicationRuntime {
   dispose(): Promise<void>;
 }
 
-/**
- * The local records hooks and `railguard report` use, without loading the catalog: the unverified
- * change, agent hook activity and accepted findings.
- */
-export function createLocalRecords(): {
-  readonly unverified: UnverifiedChangeStore;
-  readonly activity: ActivityLogStore;
-  readonly history: GitAcceptanceHistory;
-} {
-  const process = new NodeProcessRunner();
-  return {
-    unverified: new UnverifiedChangeStore(process),
-    activity: new ActivityLogStore(process),
-    history: new GitAcceptanceHistory(process),
-  };
-}
-
 export async function createDefaultApplication(
   options: DefaultApplicationOptions = {},
 ): Promise<DefaultApplicationRuntime> {
@@ -94,15 +59,8 @@ export async function createDefaultApplication(
   const stackAdapters = registeredStackAdapters();
   const assessment = new DefaultRepositoryAssessment(stackAdapters);
   const executableProbe = options.executableProbe ?? new NodeExecutableProbe();
-  const harnesses = [
-    new ClaudeCodeAdapter(executableProbe),
-    new CodexAdapter(executableProbe),
-    new CursorAdapter(executableProbe),
-    new OpenCodeAdapter(executableProbe),
-    new VsCodeAdapter(executableProbe),
-  ];
+  const harnesses = portableHarnessAdapters(executableProbe);
   const gitConfig = new NodeGitConfig();
-  const commandRunner = options.mcpCommandRunner ?? new NodeInteractiveCommandRunner();
   const progress = (event: ContentSourceProgress) =>
     options.events?.({
       operation: "catalog",
@@ -128,7 +86,7 @@ export async function createDefaultApplication(
   const checkProviders = [
     ...registeredCheckProviders(unitProcessRunner),
     new CommandCheckProvider(unitProcessRunner),
-    new ChangeCheckProvider(processRunner, changeSets),
+    new ChangeCheckProvider(changeSets),
     new SecretCheckProvider(
       processRunner,
       changeSets,
@@ -153,16 +111,7 @@ export async function createDefaultApplication(
     assessment,
     resolver: new DefaultResolver(),
     harnesses,
-    projectors: [
-      new SharedSkillProjector(),
-      {
-        async project(...args) {
-          const checks = await quality.project(...args);
-          const guidance = await instructions.project(...args, checks.units);
-          return projectionCoordinator.coordinate([checks, guidance]);
-        },
-      },
-    ],
+    projectors: [new SharedSkillProjector(), quality, instructions],
     projectionCoordinator,
     planner: new DurableProjectPlanner(gitConfig),
     mutationEngine: new NodeMutationEngine(
@@ -180,30 +129,21 @@ export async function createDefaultApplication(
     projectState: new NodeProjectStateStore(),
     observer: new DefaultProjectObserver(gitConfig),
     reconciler: new DefaultReconciler(),
-    mcpSessions: new McpSessionCoordinator({
-      adapters: [
-        new ClaudeCodeMcpSessionAdapter(commandRunner),
-        new CodexMcpSessionAdapter(commandRunner),
-        new CursorMcpSessionAdapter(commandRunner, executableProbe),
-        new OpenCodeMcpSessionAdapter(commandRunner),
-        new VsCodeMcpSessionAdapter(),
-      ],
-      progress: (event) => options.events?.({
-        operation: "mcp-session",
-        phase: `${event.operation}:${event.target}`,
-        status: event.status,
-        message: event.message,
-      }),
-    }),
     ...(options.events === undefined ? {} : { events: options.events }),
   });
   const verification = new VerificationService({
-    scan: (root) => application.scan(root),
+    scan: (root, staged) => application.verificationScan(root, staged),
+    withStagedCheckout,
+    async unstaged(root) {
+      const result = await processRunner.run("git", [
+        "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none", "--no-renames",
+      ], { cwd: root });
+      if (result.exitCode !== 0 || result.stdout === null) throw new Error("Unable to compare the working tree with the index.");
+      return result.stdout.split("\0").filter(entry => entry && entry[1] !== " ").map(entry => entry.slice(3));
+    },
     changeSets,
     providers: checkProviders,
     script: new NodeVerifyScript(unitProcessRunner),
-    pullRequests: new GitHubPullRequests(processRunner, options.environment ?? process.env),
-    revisions: new NodeRevisionCheckouts(processRunner),
     // Go, linters and scanners spread over every core themselves: a few at once overlap their
     // serial parts without starving each other.
     concurrency: Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2))),

@@ -1,5 +1,6 @@
 import type {
   CatalogComponent,
+  CatalogGitGateComponent,
   CatalogSnapshot,
 } from "../catalog/model.js";
 import type { ReadyResolution, ResolvedComponent } from "../resolution/model.js";
@@ -24,9 +25,8 @@ export interface ReviewComponent {
 
 export interface ReviewChange {
   readonly action: "create" | "replace" | "remove";
-  readonly kind: "directory" | "file" | "symlink" | "managed-section" | "json-member" | "git-config";
+  readonly kind: "directory" | "file" | "symlink" | "managed-section" | "git-config";
   readonly path: string;
-  /** Managed section id, or the dotted key of a JSON member. */
   readonly section: string | null;
   readonly owner: string;
 }
@@ -47,17 +47,12 @@ export interface ReviewModel {
     readonly event: "pre-commit" | "pre-push";
     readonly command: string;
   }[];
-  readonly runtimes: readonly {
-    readonly component: ComponentRef;
-    readonly connection:
-      | { readonly type: "stdio"; readonly command: readonly string[] }
-      | { readonly type: "remote-http"; readonly url: string };
-    readonly timing: "harness-runtime";
-    readonly network: "runtime-required";
-    readonly auth: "none" | "oauth";
-  }[];
   readonly prerequisites: readonly string[];
   readonly applyExecutes: readonly string[];
+}
+
+export function gitHookCommand({ event, operation }: CatalogGitGateComponent): string {
+  return `railguard ${operation}${event === "pre-commit" ? " --changed --staged" : ""} --git-hook ${event}`;
 }
 
 export function buildReviewModel(input: {
@@ -107,35 +102,10 @@ export function buildReviewModel(input: {
           Object.freeze({
             component: component.ref,
             event: component.event,
-            command: `railguard ${component.operation} --changed`,
+            command: gitHookCommand(component),
           }),
         )
         .sort((left, right) => compareUtf8(left.event, right.event)),
-    ),
-    runtimes: Object.freeze(
-      resolvedCatalog
-        .filter((component) => component.kind === "mcp-integration")
-        .map((component) =>
-          Object.freeze({
-            component: component.ref,
-            connection: component.connection.type === "stdio"
-              ? Object.freeze({
-                  type: "stdio" as const,
-                  command: Object.freeze([
-                    component.connection.command,
-                    ...component.connection.args,
-                  ]),
-                })
-              : Object.freeze({
-                  type: "remote-http" as const,
-                  url: component.connection.url,
-                }),
-            timing: "harness-runtime" as const,
-            network: component.network,
-            auth: component.auth.type,
-          }),
-        )
-        .sort((left, right) => compareUtf8(left.component, right.component)),
     ),
     prerequisites: Object.freeze(
       [...new Set(
@@ -221,9 +191,7 @@ function reviewChange(operation: TransactionOperation): ReviewChange {
     path: operation.path,
     section: operation.target.kind === "managed-section"
       ? operation.target.sectionId
-      : operation.target.kind === "json-member"
-        ? operation.target.pointer.join(".")
-        : null,
+      : null,
     owner: operation.unitId,
   });
 }

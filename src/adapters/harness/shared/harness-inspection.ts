@@ -9,23 +9,15 @@ import {
   compareDiagnostics,
   compareUtf8,
   relativePosixPath,
-  type CapabilityId,
   type Diagnostic,
   type HarnessTargetId,
   type RelativePosixPath,
 } from "../../../domain/shared/types.js";
 
 export const harnessCapabilities = Object.freeze([
-  capabilityId("project.agents"),
   capabilityId("project.instructions"),
-  capabilityId("project.mcp"),
   capabilityId("project.skills"),
 ]);
-
-/** Harnesses whose adapter installs Railguard's agent stop hook. */
-export const agentHookHarnessCapabilities = Object.freeze(
-  [...harnessCapabilities, capabilityId("project.agent-hooks")].sort(compareUtf8),
-);
 
 export interface HarnessSurfaceSpec {
   readonly role: HarnessSurface["role"];
@@ -35,7 +27,6 @@ export interface HarnessSurfaceSpec {
 
 export async function inspectHarness(input: {
   readonly target: HarnessTargetId;
-  readonly capabilities: readonly CapabilityId[];
   readonly command: string;
   readonly probe: ExecutableProbe;
   readonly snapshot: RepositorySnapshot;
@@ -47,14 +38,7 @@ export async function inspectHarness(input: {
     const path = relativePosixPath(spec.path);
     const entry = findEntry(input.snapshot, path);
     const surface = classifySurface(spec.role, path, spec.expected, entry);
-    if (
-      surface.kind === "unsafe" ||
-      (surface.kind === "symlink" &&
-        (spec.role !== "instructions" ||
-          entry?.kind !== "symlink" ||
-          entry.resolvedPath === null ||
-          entry.escapesRoot))
-    ) {
+    if (surface.kind === "unsafe" || surface.kind === "symlink") {
       diagnostics.push(unsafeSurfaceDiagnostic(input.target, surface, entry));
     }
     return Object.freeze(surface);
@@ -68,7 +52,7 @@ export async function inspectHarness(input: {
     detected: executable.detected,
     executablePath: executable.path,
     version: executable.version,
-    capabilities: input.capabilities,
+    capabilities: harnessCapabilities,
     surfaces: Object.freeze(surfaces),
     diagnostics: Object.freeze(diagnostics.sort(compareDiagnostics)),
   });

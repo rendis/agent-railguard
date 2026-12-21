@@ -117,7 +117,7 @@ async function tuiContentSource(): Promise<string> {
     "",
     "Use the local content source selected for this invocation.",
     "",
-  ].join("\n"), "utf8");
+  ].join("\n"), { mode: 0o644 });
   await writeFile(join(root, "railguard.yaml"), [
     "schema: railguard/v1",
     "version: 9.9.9",
@@ -129,14 +129,11 @@ async function tuiContentSource(): Promise<string> {
     "      source: skills/local-only-go",
     "      applies:",
     "        languages: [go]",
-    "  mcps: {}",
     "  verification-profiles: {}",
     "  git-gates: {}",
-    "  instruction-fragments: {}",
     "  packs: {}",
-    "  agents: {}",
     "",
-  ].join("\n"), "utf8");
+  ].join("\n"), { mode: 0o644 });
   return root;
 }
 

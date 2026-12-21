@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
@@ -78,6 +78,51 @@ describe("public plan contract", () => {
     }
   });
 
+  it("preserves project overrides across a sync plan, replay and a second scan", async () => {
+    const projects = {
+      nested: { inputs: { "verification-profile:go-quality": { test_packages: ["./nestedcmd/..."] } } },
+    };
+    const repository = await createTempRepository({
+      "go.mod": "module example.com/root\n",
+      "nested/go.mod": "module example.com/nested\n",
+      ".railguard/project.yaml": `schema: railguard/project/v1
+targets: [gemini]
+selections:
+  - ref: verification-profile:go-quality
+    inputs: { test_packages: ["./rootcmd/..."] }
+projects:
+  nested:
+    inputs:
+      verification-profile:go-quality:
+        test_packages: ["./nestedcmd/..."]
+`,
+    });
+    const runtime = await createDefaultApplication({ catalogFile: resolve("railguard.yaml") });
+    cleanups.push(repository.cleanup, runtime.dispose);
+    await execute("git", ["init", "--quiet", repository.root]);
+    const scan = await runtime.application.scan(repository.root);
+    if (scan.kind !== "ready") throw new Error("Expected a ready scan");
+    const preparation = await runtime.application.prepareSync(scan);
+    if (preparation.plan?.kind !== "ready" || preparation.resolution.kind !== "ready") {
+      throw new Error("Expected a ready plan");
+    }
+    const exported = exportPublicPlan({ catalog: scan.catalog, resolution: preparation.resolution, plan: preparation.plan });
+    expect(exported.desired_after?.projects).toEqual(projects);
+    expect(preparation.plan.operations.map(({ path }) => path)).not.toContain(".railguard/project.yaml");
+    const replay = await rehydratePublicPlan(runtime.application, repository.root, decodePublicPlan(JSON.stringify(exported)));
+    expect(replay.kind).toBe("ready");
+    if (replay.kind !== "ready") return;
+    expect(replay.plan.id).toBe(preparation.plan.id);
+    expect((await runtime.application.apply(replay.plan)).kind).toBe("applied");
+    const script = await readFile(resolve(repository.root, ".railguard/verify.sh"), "utf8");
+    expect(script).toContain("./rootcmd/...");
+    expect(script).toContain("./nestedcmd/...");
+    const installed = await runtime.application.scan(repository.root);
+    if (installed.kind !== "ready") throw new Error("Expected a ready scan");
+    expect(installed.desired?.state.projects).toEqual(projects);
+    expect((await runtime.application.prepareSync(installed)).plan).toMatchObject({ kind: "ready", operations: [] });
+  });
+
   it("keeps a component the project disables, so the exported plan replays to the same plan", async () => {
     const repository = await goRepository();
     const runtime = await createDefaultApplication({ catalogFile: resolve("railguard.yaml") });
@@ -89,7 +134,7 @@ describe("public plan contract", () => {
       scan,
       [
         { ref: componentRef("pack:go-service-foundation") },
-        { ref: componentRef("agent:go-reviewer"), disabled: true },
+        { ref: componentRef("git-gate:pre-commit-check"), disabled: true },
       ],
       [harnessTargetId("codex")],
       "reconcile",
@@ -103,7 +148,9 @@ describe("public plan contract", () => {
       resolution: preparation.resolution,
       plan: preparation.plan,
     });
-    expect(exported.desired_after?.selections).toContainEqual({ ref: "agent:go-reviewer", inputs: {}, disabled: true });
+    expect(preparation.plan.operations.map(({ path }) => path)).not.toContain(".railguard/hooks/pre-commit");
+    expect(preparation.plan.operations.map(({ path }) => path)).toContain(".railguard/hooks/pre-push");
+    expect(exported.desired_after?.selections).toContainEqual({ ref: "git-gate:pre-commit-check", inputs: {}, disabled: true });
 
     const replay = await rehydratePublicPlan(runtime.application, repository.root, decodePublicPlan(JSON.stringify(exported)));
     expect(replay.kind).toBe("ready");

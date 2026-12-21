@@ -2,7 +2,6 @@ import type { CatalogComponent, CatalogSnapshot } from "../../../domain/catalog/
 import type {
   ProjectArtifactProjector,
   ProjectProjection,
-  ProjectSelectionInputs,
 } from "../../../domain/project/model.js";
 import type { RepositorySnapshot } from "../../../domain/repository/model.js";
 import type { RepositoryAssessmentResult } from "../../../domain/repository/model.js";
@@ -31,7 +30,6 @@ export class SharedSkillProjector implements ProjectArtifactProjector {
     _snapshot: RepositorySnapshot,
     _assessment: RepositoryAssessmentResult,
     targets: readonly HarnessTargetId[],
-    _selectionInputs: ProjectSelectionInputs,
   ): Promise<ProjectProjection> {
     const roots = skillInstallationRoots(targets);
     const byRef = new Map(catalog.components.map((component) => [component.ref, component]));

@@ -1,4 +1,4 @@
-import { readFile, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -22,10 +22,8 @@ describe("production CLI contract", () => {
     expect(rootHelp).toContain("Engine update:");
     expect(rootHelp).toContain("Machine-readable operation:");
     expect(rootHelp).toContain("Exit codes:");
-    expect(rootHelp).toContain("railguard issue bug|improvement");
-    expect((await cli(["issue", "question"])).code).toBe(2);
-    expect((await cli(["issue"])).code).toBe(2);
-    expect((await cli(["scan", "--unknown"])).code).toBe(2);
+    expect(rootHelp).not.toMatch(/^\s+(?:scan|issue)\b/mu);
+    expect((await cli(["status", "--unknown"])).code).toBe(2);
     expect(rootHelp).toContain("codex | claude-code | opencode | cursor | vscode");
     expect(rootHelp).toContain("skill:NAME");
     expect(rootHelp).not.toContain("instruction-fragment:NAME");
@@ -48,17 +46,9 @@ describe("production CLI contract", () => {
     expect(rootHelp).toContain("railguard update --check|--plan-only|--yes");
     expect(rootHelp).toMatch(/^\s+update \[options\]\s+Move this repository to the latest Railguard/m);
 
-    const mcpHelp = (await cli(["mcp", "--help"])).stdout;
-    expect(mcpHelp).toContain("never read or");
-    expect(mcpHelp).toContain("persist OAuth credentials");
-    expect(mcpHelp).toContain("mcp status mcp:atlassian-rovo");
-    const mcpStatusHelp = (await cli(["mcp", "status", "--help"])).stdout;
-    expect(mcpStatusHelp).toContain("authentication-unknown");
-    const mcpLoginHelp = (await cli(["mcp", "login", "--help"])).stdout;
-    expect(mcpLoginHelp).toContain("UI-owned flows remain action_required");
-    const mcpLogoutHelp = (await cli(["mcp", "logout", "--help"])).stdout;
-    expect(mcpLogoutHelp).toContain("does not uninstall the");
-    expect(mcpLogoutHelp).toContain("MCP, edit project files");
+    expect(syncHelp).toContain("--repair");
+    expect(rootHelp).toContain("gemini");
+    expect(rootHelp).not.toMatch(/^\s+(?:gate|report|repair|mcp|hook)\s/mu);
 
     for (const help of [["check", "--help"], ["verify", "--help"]]) {
       const { stdout } = await cli(help);
@@ -67,10 +57,15 @@ describe("production CLI contract", () => {
       expect(stdout).toContain(".railguard/verify.sh");
     }
     expect((await cli(["verify", "--help"])).stdout).toContain("8 a check failed");
-    const gateHelp = (await cli(["gate", "--help"])).stdout;
-    expect(gateHelp).toContain("--pull-request <number>");
-    expect(gateHelp).toContain("Railguard-Request");
-    expect(gateHelp).toContain("pull-requests: read");
+  });
+
+  it("rejects retired commands without invoking them", async () => {
+    for (const args of [["scan"], ["issue", "bug"], ["issue", "--check", "README.md"]]) {
+      const run = await cli(args);
+      expect(run.code).toBe(2);
+      expect(run.stderr).toContain("Usage: railguard [options] [command]");
+      expect(run.stdout).toBe("");
+    }
   });
 
   it("uses one global local source override before or after a CLI subcommand", async () => {
@@ -101,8 +96,7 @@ describe("production CLI contract", () => {
     const components = JSON.parse(result.stdout).data.components as { ref: string }[];
     expect(components.some(({ ref }) => ref.startsWith("instruction-fragment:"))).toBe(false);
 
-    const hooks = await cli(["catalog", "list", "--type", "agent-hook", "--format", "json"]);
-    expect(JSON.parse(hooks.stdout).data.components.map(({ ref }: { ref: string }) => ref)).toEqual(["agent-hook:action-guard", "agent-hook:edit-feedback", "agent-hook:stop-check"]);
+    expect(components.every(({ ref }) => /^(skill|verification-profile|pack|git-gate):/u.test(ref))).toBe(true);
   });
 
   it("blocks catalog work instead of falling back when an explicit source is unavailable", async () => {
@@ -171,23 +165,42 @@ describe("production CLI contract", () => {
     }
   }, 60_000);
 
-  it("keeps JSON atomic and NDJSON ordered for a read-only scan", async () => {
-    const repository = await goRepository("scan");
+  it("keeps JSON atomic and NDJSON ordered for read-only status", async () => {
+    const repository = await goRepository("status");
     try {
-      const json = await cli(["scan", "--cwd", repository.root, "--format", "json"]);
+      const text = await cli(["status", "--plain", "--cwd", repository.root]);
+      expect(text.code).toBe(0);
+      expect(text.stdout).toContain("State: uninitialized");
+      expect(text.stdout).toContain("codex");
+      expect(text.stdout).toContain("skill:test-go-service");
+
+      const json = await cli(["status", "--cwd", repository.root, "--format", "json"]);
       expect(json.code).toBe(0);
       expect(json.stdout.trimEnd().split("\n")).toHaveLength(1);
-      expect(JSON.parse(json.stdout)).toMatchObject({
+      const result = JSON.parse(json.stdout);
+      expect(result).toMatchObject({
         schema: "railguard/command-result/v1",
-        command: "scan",
+        command: "status",
         verdict: "READY",
-        repository: { languages: ["go"], management: "uninitialized" },
+        repository: {
+          languages: ["go"],
+          management: "uninitialized",
+          harnesses: expect.arrayContaining([expect.objectContaining({ id: "codex" })]),
+          installed_targets: [],
+        },
+        data: {
+          kind: "status",
+          recommendations: expect.arrayContaining([
+            expect.objectContaining({ ref: "skill:test-go-service", reasons: ["language:go"] }),
+          ]),
+        },
       });
 
-      const ndjson = await cli(["scan", "--cwd", repository.root, "--format", "ndjson"]);
+      const ndjson = await cli(["status", "--cwd", repository.root, "--format", "ndjson"]);
       expect(ndjson.code).toBe(0);
       const entries = ndjson.stdout.trimEnd().split("\n").map((line) => JSON.parse(line));
-      expect(entries.at(-1)).toMatchObject({ type: "result", command: "scan" });
+      expect(entries.at(-1)).toMatchObject({ type: "result", command: "status", data: result.data });
+      expect(entries.find((entry) => entry.type === "scan-result")?.recommendations).toEqual(result.data.recommendations);
       const events = entries.slice(0, -1);
       expect(events.length).toBeGreaterThan(0);
       expect(events.map((entry) => entry.sequence)).toEqual(
@@ -201,32 +214,39 @@ describe("production CLI contract", () => {
   it("supports catalog, doctor and repair queries", async () => {
     const repository = await goRepository("queries");
     try {
-      const catalog = await cli(["catalog", "list", "--type", "mcp", "--format", "json"]);
+      const catalog = await cli(["catalog", "list", "--type", "git-gate", "--format", "json"]);
       expect(JSON.parse(catalog.stdout)).toMatchObject({
         verdict: "READY",
         data: {
           kind: "catalog-list",
           components: [
-            { ref: "mcp:atlassian-rovo", kind: "mcp-integration" },
-            { ref: "mcp:context7", kind: "mcp-integration" },
+            { ref: "git-gate:pre-commit-check", kind: "git-gate" },
+            { ref: "git-gate:pre-commit-verify", kind: "git-gate" },
+            { ref: "git-gate:pre-push-check", kind: "git-gate" },
+            { ref: "git-gate:pre-push-verify", kind: "git-gate" },
           ],
         },
+      });
+      const invalid = await cli(["catalog", "show", "tdd", "--format", "json"]);
+      expect(invalid.code).toBe(2);
+      expect(JSON.parse(invalid.stdout)).toMatchObject({
+        verdict: "INVALID_INPUT", diagnostics: [{ action: expect.stringContaining("TYPE:NAME") }],
       });
       const shown = await cli([
         "catalog",
         "show",
-        "mcp:context7",
+        "skill:tdd",
         "--format",
         "json",
       ]);
-      expect(JSON.parse(shown.stdout).data.component.ref).toBe("mcp:context7");
+      expect(JSON.parse(shown.stdout).data.component.ref).toBe("skill:tdd");
 
       const doctor = await cli(["doctor", "--cwd", repository.root, "--format", "json"]);
       expect(JSON.parse(doctor.stdout)).toMatchObject({
         data: { kind: "doctor" },
       });
       const repair = await cli([
-        "repair",
+        "sync", "--repair",
         "--plan-only",
         "--cwd",
         repository.root,
@@ -236,64 +256,6 @@ describe("production CLI contract", () => {
       expect(repair.code).toBe(5);
       expect(JSON.parse(repair.stdout).verdict).toBe("BLOCKED");
 
-    } finally {
-      await repository.cleanup();
-    }
-  }, 45_000);
-
-  it("configures Atlassian and exposes project-scoped native MCP authentication", async () => {
-    const repository = await goRepository("atlassian-mcp");
-    try {
-      const installed = await cli([
-        "init",
-        "--add", "mcp:atlassian-rovo",
-        "--harness", "claude-code",
-        "--yes",
-        "--cwd", repository.root,
-        "--format", "json",
-      ]);
-      expect(installed.code).toBe(0);
-      expect(JSON.parse(installed.stdout).verdict).toBe("SUCCEEDED");
-      expect(await readFile(join(repository.root, ".mcp.json"), "utf8")).toContain(
-        "https://mcp.atlassian.com/v1/mcp/authv2",
-      );
-
-      const status = await cli([
-        "mcp", "status", "mcp:atlassian-rovo",
-        "--harness", "claude-code",
-        "--cwd", repository.root,
-        "--format", "json",
-      ]);
-      expect(status.code).toBe(0);
-      expect(JSON.parse(status.stdout)).toMatchObject({
-        command: "mcp-status",
-        verdict: "READY",
-        data: {
-          kind: "mcp-session",
-          component: "mcp:atlassian-rovo",
-          results: [{ target: "claude-code", state: "authentication-unknown" }],
-        },
-      });
-
-      const login = await cli([
-        "mcp", "login", "mcp:atlassian-rovo",
-        "--harness", "claude-code",
-        "--cwd", repository.root,
-        "--format", "json",
-      ]);
-      expect(login.code).toBe(0);
-      expect(JSON.parse(login.stdout)).toMatchObject({
-        command: "mcp-login",
-        verdict: "READY",
-        data: {
-          operation: "inspect",
-          results: [{
-            target: "claude-code",
-            state: "authentication-unknown",
-            action: { kind: "command", command: ["claude", "mcp", "list"] },
-          }],
-        },
-      });
     } finally {
       await repository.cleanup();
     }

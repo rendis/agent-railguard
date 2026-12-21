@@ -88,78 +88,17 @@ export interface CatalogGitGateComponent extends CatalogComponentBase {
   readonly operation: "check" | "verify";
 }
 
-/**
- * A coding-agent lifecycle hook: `stop` runs a verification operation on the change before the
- * agent finishes; `pre-action` refuses a command or file edit that would bypass the guardrails;
- * `post-edit` reports what the file-scoped checks find in the files an agent just edited.
- */
-export interface CatalogAgentHookComponent extends CatalogComponentBase {
-  readonly kind: "agent-hook";
-  readonly trust: "local-agent-execution";
-  readonly payload: null;
-  readonly event: "stop" | "pre-action" | "post-edit";
-  /** The verification stage a `stop` hook runs; null for a hook that does not verify. */
-  readonly operation: "check" | "verify" | null;
-}
-
-export interface CatalogMcpIntegrationComponent extends CatalogComponentBase {
-  readonly kind: "mcp-integration";
-  readonly trust: "third-party-network";
-  readonly payload: null;
-  readonly connection:
-    | {
-        readonly type: "stdio";
-        readonly command: string;
-        readonly args: readonly string[];
-      }
-    | {
-        readonly type: "remote-http";
-        readonly url: string;
-      };
-  readonly tools: readonly string[];
-  readonly network: "runtime-required";
-  readonly auth:
-    | { readonly type: "none" }
-    | { readonly type: "oauth"; readonly activation: "harness-native" };
-}
-
-export type CatalogInstructionGroup = "skills" | "mcps" | "agents" | "automation" | "quality";
-
-export interface CatalogInstructionContent {
-  readonly kind: "catalog-index";
-  readonly group: CatalogInstructionGroup;
-}
-
-export interface CatalogInstructionFragmentComponent extends CatalogComponentBase {
-  readonly kind: "instruction-fragment";
-  readonly trust: "project-write";
-  readonly payload: null;
-  readonly section: string;
-  readonly content: CatalogInstructionContent;
-}
-
 export interface CatalogPackComponent extends CatalogComponentBase {
   readonly kind: "pack";
   readonly trust: "passive";
   readonly payload: null;
 }
 
-export interface CatalogAgentComponent extends CatalogComponentBase {
-  readonly kind: "agent";
-  readonly trust: "agent-instruction";
-  readonly payload: null;
-  readonly prompt: string;
-}
-
 export type CatalogComponent =
   | CatalogSkillComponent
-  | CatalogMcpIntegrationComponent
   | CatalogVerificationProfileComponent
   | CatalogGitGateComponent
-  | CatalogAgentHookComponent
-  | CatalogInstructionFragmentComponent
-  | CatalogPackComponent
-  | CatalogAgentComponent;
+  | CatalogPackComponent;
 
 export interface CatalogSnapshot {
   readonly revision: SemVer;

@@ -24,20 +24,15 @@
     "type": { "const": "result" },
     "command": {
       "enum": [
-        "scan",
         "status",
         "init",
         "plan",
         "apply",
         "remove",
         "sync",
-        "repair",
         "catalog-list",
         "catalog-show",
-        "doctor",
-        "mcp-status",
-        "mcp-login",
-        "mcp-logout"
+        "doctor"
       ]
     },
     "operation_id": { "$ref": "#/$defs/uuid" },
@@ -47,7 +42,6 @@
         "PLAN_READY",
         "SUCCEEDED",
         "NO_CHANGES",
-        "ALREADY_INITIALIZED",
         "INVALID_INPUT",
         "INVALID_SCOPE",
         "READINESS_BLOCKED",
@@ -94,10 +88,10 @@
     },
     "data": {
       "oneOf": [
+        { "$ref": "#/$defs/statusData" },
         { "$ref": "#/$defs/catalogListData" },
         { "$ref": "#/$defs/catalogShowData" },
         { "$ref": "#/$defs/doctorData" },
-        { "$ref": "#/$defs/mcpSessionData" },
         { "type": "null" }
       ]
     },
@@ -301,13 +295,9 @@
         "kind": {
           "enum": [
             "skill",
-            "mcp-integration",
             "verification-profile",
             "git-gate",
-            "agent-hook",
-            "instruction-fragment",
-            "pack",
-            "agent"
+            "pack"
           ]
         },
         "version": { "type": "string", "minLength": 1 },
@@ -317,10 +307,7 @@
           "enum": [
             "passive",
             "project-write",
-            "local-git-execution",
-            "local-agent-execution",
-            "third-party-network",
-            "agent-instruction"
+            "local-git-execution"
           ]
         },
         "applies_languages": {
@@ -342,6 +329,33 @@
         "kind": { "enum": ["includes", "requires", "recommends", "composes", "conflicts"] },
         "target": { "$ref": "#/$defs/componentRef" },
         "reason": { "type": "string", "minLength": 1 }
+      }
+    },
+    "recommendation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ref", "version", "reasons"],
+      "properties": {
+        "ref": {
+          "$ref": "#/$defs/componentRef"
+        },
+        "version": { "type": "string", "minLength": 1 },
+        "reasons": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "statusData": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "recommendations"],
+      "properties": {
+        "kind": { "const": "status" },
+        "recommendations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/recommendation" }
+        }
       }
     },
     "catalogListData": {
@@ -385,63 +399,6 @@
         "id": { "enum": ["catalog", "repository", "materialization"] },
         "status": { "enum": ["passed", "warning", "failed"] },
         "message": { "type": "string", "minLength": 1 }
-      }
-    },
-    "mcpSessionData": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["kind", "component", "operation", "results"],
-      "properties": {
-        "kind": { "const": "mcp-session" },
-        "component": { "$ref": "#/$defs/componentRef" },
-        "operation": { "enum": ["inspect", "login", "logout"] },
-        "results": {
-          "type": "array",
-          "items": { "$ref": "#/$defs/mcpSessionResult" }
-        }
-      }
-    },
-    "mcpSessionResult": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["target", "state", "action", "message"],
-      "properties": {
-        "target": { "$ref": "#/$defs/stableId" },
-        "state": {
-          "enum": [
-            "authenticated",
-            "authentication-required",
-            "authentication-unknown",
-            "unsupported",
-            "not-configured"
-          ]
-        },
-        "action": {
-          "oneOf": [
-            { "$ref": "#/$defs/mcpSessionAction" },
-            { "type": "null" }
-          ]
-        },
-        "message": { "type": "string", "minLength": 1 }
-      }
-    },
-    "mcpSessionAction": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["kind", "description", "command"],
-      "properties": {
-        "kind": { "enum": ["command", "guided"] },
-        "description": { "type": "string", "minLength": 1 },
-        "command": {
-          "oneOf": [
-            {
-              "type": "array",
-              "minItems": 1,
-              "items": { "type": "string" }
-            },
-            { "type": "null" }
-          ]
-        }
       }
     }
   }

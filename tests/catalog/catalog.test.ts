@@ -75,6 +75,7 @@ describe("FilesystemCatalog", () => {
         .filter((component) => component.ref.startsWith("verification-profile:"))
         .map((component) => component.ref),
     ).toEqual([
+      "verification-profile:architecture",
       "verification-profile:change-guard",
       "verification-profile:go-architecture",
       "verification-profile:go-assurance",
@@ -90,6 +91,7 @@ describe("FilesystemCatalog", () => {
       "verification-profile:python-e2e",
       "verification-profile:python-quality",
       "verification-profile:rust-assurance",
+      "verification-profile:rust-e2e",
       "verification-profile:rust-mutation",
       "verification-profile:rust-quality",
       "verification-profile:secret-guard",
@@ -113,7 +115,7 @@ describe("FilesystemCatalog", () => {
       result.catalog.components
         .find((component) => component.ref === "skill:configure-go-quality")
         ?.relations.map((relation) => [relation.kind, relation.target]),
-    ).toContainEqual(["requires", "verification-profile:go-quality"]);
+    ).toContainEqual(["recommends", "verification-profile:go-quality"]);
     const profile = result.catalog.components.find(
       (component) => component.ref === "verification-profile:go-quality",
     );
@@ -161,13 +163,9 @@ describe("FilesystemCatalog", () => {
     expect(new Set(result.catalog.components.map((component) => component.kind))).toEqual(
       new Set([
         "skill",
-        "mcp-integration",
         "verification-profile",
         "git-gate",
-        "agent-hook",
-        "instruction-fragment",
         "pack",
-        "agent",
       ]),
     );
     expect(
@@ -176,46 +174,6 @@ describe("FilesystemCatalog", () => {
       ),
     ).toBe(true);
 
-    expect(byRef.get(componentRef("mcp:context7"))).toMatchObject({
-      kind: "mcp-integration",
-      connection: {
-        type: "stdio",
-        command: "npx",
-        args: ["-y", "@upstash/context7-mcp@4.0.0"],
-      },
-      auth: { type: "none" },
-      network: "runtime-required",
-      tools: ["query-docs", "resolve-library-id"],
-    });
-    expect(byRef.get(componentRef("mcp:atlassian-rovo"))).toMatchObject({
-      kind: "mcp-integration",
-      connection: {
-        type: "remote-http",
-        url: "https://mcp.atlassian.com/v1/mcp/authv2",
-      },
-      auth: { type: "oauth", activation: "harness-native" },
-      tools: expect.arrayContaining([
-        "getJiraIssue",
-        "searchJiraIssuesUsingJql",
-        "createJiraIssue",
-        "editJiraIssue",
-      ]),
-    });
-    expect(
-      result.catalog.components
-        .filter((component) => component.kind === "instruction-fragment")
-        .map((component) => component.section),
-    ).toEqual([
-      "agents.mapping",
-      "automation.mapping",
-      "mcps.mapping",
-      "quality.mapping",
-      "skills.mapping",
-    ]);
-    expect(byRef.get(componentRef("agent:go-reviewer"))).toMatchObject({
-      kind: "agent",
-      applies: { languages: ["go"] },
-    });
     expect(byRef.get(componentRef("pack:testing-foundation"))?.relations).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ kind: "includes", target: "skill:tdd" }),
@@ -227,54 +185,19 @@ describe("FilesystemCatalog", () => {
           kind: "includes",
           target: "skill:develop-go-hexagonal-service",
         }),
-        expect.objectContaining({ kind: "includes", target: "mcp:context7" }),
-        expect.objectContaining({ kind: "includes", target: "agent:go-reviewer" }),
+        expect.objectContaining({ kind: "includes", target: "verification-profile:go-quality" }),
+        expect.objectContaining({ kind: "includes", target: "verification-profile:go-architecture" }),
+        expect.objectContaining({ kind: "includes", target: "verification-profile:change-guard" }),
+        expect.objectContaining({ kind: "includes", target: "verification-profile:secret-guard" }),
       ]),
     );
+    expect(byRef.get(componentRef("pack:go-service-foundation"))?.relations.some(
+      ({ target }) => target.startsWith("git-gate:"),
+    )).toBe(false);
   });
 
-  it("loads a remote HTTPS MCP with harness-native OAuth", async () => {
-    const root = await createTempRepository({
-      "railguard.yaml": authoring([], remoteOauthMcpAuthoring()),
-    });
-    try {
-      const result = await new FilesystemCatalog({
-        catalogFile: join(root.root, "railguard.yaml"),
-        supportedLanguages,
-      }).load();
-
-      expect(result.kind, JSON.stringify(result)).toBe("ready");
-      if (result.kind === "ready") {
-        expect(result.catalog.components).toContainEqual(
-          expect.objectContaining({
-            kind: "mcp-integration",
-            ref: "mcp:remote-docs",
-            connection: {
-              type: "remote-http",
-              url: "https://mcp.example.test/v1/mcp",
-            },
-            auth: { type: "oauth", activation: "harness-native" },
-          }),
-        );
-      }
-    } finally {
-      await root.cleanup();
-    }
-  });
-
-  it.each([
-    ["non-HTTPS remote URL", "        url: http://mcp.example.test/v1/mcp"],
-    ["stdio fields on remote", "        command: npx"],
-    ["unsupported remote auth", "        type: none"],
-  ])("rejects %s", async (_name, replacement) => {
-    const source = authoring([], remoteOauthMcpAuthoring()).replace(
-      _name === "non-HTTPS remote URL"
-        ? "        url: https://mcp.example.test/v1/mcp"
-        : _name === "stdio fields on remote"
-          ? "        url: https://mcp.example.test/v1/mcp"
-          : "        type: oauth",
-      replacement,
-    );
+  it.each(["mcps", "agents", "agent-hooks", "instruction-fragments"])("rejects the retired %s family", async (family) => {
+    const source = authoring([], [`  ${family}: {}`]);
     const root = await createTempRepository({ "railguard.yaml": source });
     try {
       const result = await new FilesystemCatalog({
@@ -352,73 +275,6 @@ describe("FilesystemCatalog", () => {
     }
   });
 
-  it("rejects two instruction mappings that claim the same component group", async () => {
-    const root = await createTempRepository({
-      "railguard.yaml": instructionGroupAuthoring([
-        ["first", "first.instructions", "mcps"],
-        ["second", "second.instructions", "mcps"],
-      ]),
-    });
-    try {
-      const result = await new FilesystemCatalog({
-        catalogFile: join(root.root, "railguard.yaml"),
-        supportedLanguages,
-      }).load();
-
-      expect(result.kind).toBe("invalid");
-      if (result.kind === "invalid") {
-        expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toContain(
-          "catalog.instruction-fragment.group-duplicate",
-        );
-      }
-    } finally {
-      await root.cleanup();
-    }
-  });
-
-  it("rejects a managed instruction section that does not match its group", async () => {
-    const root = await createTempRepository({
-      "railguard.yaml": instructionGroupAuthoring([
-        ["context7-usage", "mcp.context7.usage", "mcps"],
-      ]),
-    });
-    try {
-      const result = await new FilesystemCatalog({
-        catalogFile: join(root.root, "railguard.yaml"),
-        supportedLanguages,
-      }).load();
-
-      expect(result.kind).toBe("invalid");
-      if (result.kind === "invalid") {
-        expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toContain(
-          "catalog.instruction-fragment.section-noncanonical",
-        );
-      }
-    } finally {
-      await root.cleanup();
-    }
-  });
-
-  it("rejects static instruction fragments outside the grouped mapping contract", async () => {
-    const source = instructionGroupAuthoring([
-      ["mcps-mapping", "mcps.mapping", "mcps"],
-    ]).replace(
-      "        kind: catalog-index\n        group: mcps",
-      "        kind: text\n        body: Per-provider instructions.",
-    );
-    const root = await createTempRepository({ "railguard.yaml": source });
-    try {
-      const result = await new FilesystemCatalog({
-        catalogFile: join(root.root, "railguard.yaml"),
-        supportedLanguages,
-      }).load();
-
-      expect(result.kind).toBe("invalid");
-    } finally {
-      await root.cleanup();
-    }
-  });
-
   it("includes the centralized catalog version in the snapshot identity", async () => {
     const firstRoot = await createTempRepository({
       "railguard.yaml": authoring(skillDefinition("stable"), [], "0.1.0"),
@@ -471,7 +327,6 @@ describe("FilesystemCatalog", () => {
         "          target: skill:other",
         "          reason: Packs own includes.",
       ]),
-      authoring([], ["  mcps:", "    context7: {}"]),
     ];
 
     for (const [index, source] of invalidAuthoring.entries()) {
@@ -660,12 +515,10 @@ function authoring(
     `version: ${version}`,
     "catalog:",
     ...(skillLines.length === 0 ? ["  skills: {}"] : ["  skills:", ...skillLines]),
-    ...(familyOverride.length > 0 ? familyOverride : ["  mcps: {}"]),
+    ...familyOverride,
     ...(overriddenFamily === "verification-profiles" ? [] : ["  verification-profiles: {}"]),
     ...(overriddenFamily === "git-gates" ? [] : ["  git-gates: {}"]),
-    ...(overriddenFamily === "instruction-fragments" ? [] : ["  instruction-fragments: {}"]),
     ...(overriddenFamily === "packs" ? [] : ["  packs: {}"]),
-    ...(overriddenFamily === "agents" ? [] : ["  agents: {}"]),
     "",
   ].join("\n");
 }
@@ -692,32 +545,12 @@ function skill(name: string, description = `Use ${name} when its workflow is req
   ].join("\n");
 }
 
-function remoteOauthMcpAuthoring(): readonly string[] {
-  return [
-    "  mcps:",
-    "    remote-docs:",
-    "      version: 0.1.0",
-    "      description: Remote documentation MCP.",
-    "      details: Detailed remote documentation integration guidance for project agents.",
-    "      trust: third-party-network",
-    "      connection:",
-    "        type: remote-http",
-    "        url: https://mcp.example.test/v1/mcp",
-    "      tools: [search]",
-    "      network: runtime-required",
-    "      auth:",
-    "        type: oauth",
-    "        activation: harness-native",
-  ];
-}
-
 function qualityAuthoring(gateOperation: string): string {
   return [
     "schema: railguard/v1",
     "version: 0.1.0",
     "catalog:",
     "  skills: {}",
-    "  mcps: {}",
     "  verification-profiles:",
     "    go-quality:",
     "      version: 0.2.0",
@@ -749,37 +582,7 @@ function qualityAuthoring(gateOperation: string): string {
     "        - kind: requires",
     "          target: verification-profile:go-quality",
     "          reason: Test gate requires its profile.",
-    "  instruction-fragments: {}",
     "  packs: {}",
-    "  agents: {}",
-    "",
-  ].join("\n");
-}
-
-function instructionGroupAuthoring(
-  fragments: readonly (readonly [id: string, section: string, group: string])[],
-): string {
-  return [
-    "schema: railguard/v1",
-    "version: 0.1.0",
-    "catalog:",
-    "  skills: {}",
-    "  mcps: {}",
-    "  verification-profiles: {}",
-    "  git-gates: {}",
-    "  instruction-fragments:",
-    ...fragments.flatMap(([id, section, group]) => [
-      `    ${id}:`,
-      "      version: 0.1.0",
-      `      description: ${id} instructions.`,
-      `      details: Detailed guidance for the ${id} managed instruction section.`,
-      `      section: ${section}`,
-      "      content:",
-      "        kind: catalog-index",
-      `        group: ${group}`,
-    ]),
-    "  packs: {}",
-    "  agents: {}",
     "",
   ].join("\n");
 }

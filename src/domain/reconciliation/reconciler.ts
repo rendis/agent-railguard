@@ -1,7 +1,6 @@
 import type { CatalogSnapshot } from "../catalog/model.js";
 import type { ObservedProjectState, ObservedUnitStatus } from "../observation/model.js";
 import type { RepositoryAssessmentResult } from "../repository/model.js";
-import { projectProjectionTargetId } from "../projection/model.js";
 import type { ResolutionResult } from "../resolution/model.js";
 import {
   compareDiagnostics,
@@ -36,6 +35,7 @@ export interface DurableLockState {
 }
 
 export interface ReconciliationRequest {
+  readonly verificationDiagnostics?: readonly Diagnostic[];
   readonly desired: DurableDesiredState | null;
   readonly lock: DurableLockState | null;
   readonly observed: ObservedProjectState | null;
@@ -74,6 +74,7 @@ export class DefaultReconciler implements Reconciler {
   public reconcile(request: ReconciliationRequest): ReconciliationResult {
     const diagnostics = [
       ...request.assessment.diagnostics,
+      ...(request.verificationDiagnostics ?? []),
       ...(request.observed?.diagnostics ?? []),
       ...(request.resolution?.diagnostics ?? []),
     ];
@@ -114,6 +115,15 @@ export class DefaultReconciler implements Reconciler {
         classification = stillDesired
           ? installedClassification(observed.status)
           : removalClassification(observed.status);
+        if (observed.kind === "git-config" && classification === "missing") {
+          diagnostics.push(reconciliationDiagnostic(
+            "reconciliation.git-config.missing",
+            "The selected Git gates are missing their local activation.",
+            [managed.ownershipId],
+            managed.sources,
+            "Review the activation with railguard sync --plan-only and run railguard sync --yes to restore it.",
+          ));
+        }
       }
       units.push(
         Object.freeze({
@@ -232,12 +242,6 @@ function managementState(
   if (request.desired === null && request.lock === null) return "uninitialized";
   if (request.desired === null || request.lock === null || desiredRefs === null) return "partial";
   if (request.lock.state.desired_digest !== request.desired.digest) return "partial";
-  const desiredTargets = [...request.desired.state.targets].sort(compareUtf8);
-  const lockedTargets = request.lock.state.targets
-    .map((entry) => entry.id)
-    .filter((target) => target !== projectProjectionTargetId)
-    .sort(compareUtf8);
-  if (!sameStrings(desiredTargets, lockedTargets)) return "partial";
   if (!sameStrings([...desiredRefs].sort(compareUtf8), [...lockedRefs].sort(compareUtf8))) {
     return "partial";
   }

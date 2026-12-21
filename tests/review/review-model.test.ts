@@ -43,11 +43,10 @@ describe("buildReviewModel", () => {
       expect(review.direct.map((component) => component.ref)).toEqual([
         "pack:go-service-foundation",
       ]);
-      expect(review.required.map((component) => component.ref)).toContain("mcp:context7");
-      expect(review.required.find((component) => component.ref === "mcp:context7")?.causes).toContainEqual(
+      expect(review.required.map((component) => component.ref)).toContain("verification-profile:change-guard");
+      expect(review.required.find((component) => component.ref === "verification-profile:change-guard")?.causes).toContainEqual(
         expect.objectContaining({ from: "pack:go-service-foundation", kind: "includes" }),
       );
-      expect(review.changes.some((change) => change.path === ".codex/config.toml")).toBe(true);
       expect(review.changes.some((change) => change.path === ".railguard/hooks/pre-commit")).toBe(true);
       expect(review.gitConfig).toContainEqual({
         key: "core.hooksPath",
@@ -58,24 +57,14 @@ describe("buildReviewModel", () => {
         {
           component: "git-gate:pre-commit-check",
           event: "pre-commit",
-          command: "railguard check --changed",
+          command: "railguard check --changed --staged --git-hook pre-commit",
         },
         {
           component: "git-gate:pre-push-verify",
           event: "pre-push",
-          command: "railguard verify --changed",
+          command: "railguard verify --git-hook pre-push",
         },
       ]);
-      expect(review.runtimes).toContainEqual({
-        component: "mcp:context7",
-        connection: {
-          type: "stdio",
-          command: ["npx", "-y", "@upstash/context7-mcp@4.0.0"],
-        },
-        timing: "harness-runtime",
-        network: "runtime-required",
-        auth: "none",
-      });
       expect(review.applyExecutes).not.toContain("npx");
     } finally {
       await Promise.all([runtime.dispose(), repository.cleanup()]);

@@ -5,7 +5,7 @@ import {
   type RelativePosixPath,
 } from "../../../domain/shared/types.js";
 
-const sharedSkillTargets = new Set(["codex", "cursor", "opencode", "vscode"]);
+const sharedSkillTargets = new Set(["codex", "cursor", "gemini", "opencode", "vscode"]);
 
 export interface SkillInstallationRoot {
   readonly id: "shared" | "claude";

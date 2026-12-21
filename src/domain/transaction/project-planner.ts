@@ -5,7 +5,6 @@ import {
   type ManagedSectionPlacement,
 } from "../managed-section/managed-section.js";
 import type { ManagedArtifactOwnership } from "../ownership/model.js";
-import { legacyMcpPointers } from "../managed-json/legacy-mcp-ownership.js";
 import type { GitConfigPort } from "../planning/model.js";
 import type { ProjectedUnit } from "../projection/model.js";
 import type { RepositorySnapshot } from "../repository/model.js";
@@ -40,7 +39,6 @@ import {
 } from "./planning-context.js";
 import { planWholeArtifact } from "./whole-artifact-planner.js";
 import { planSectionContainer } from "./section-container-planner.js";
-import { planJsonContainer } from "./json-container-planner.js";
 import { planLocalEffects } from "./local-effect-planner.js";
 import {
   planManagedDirectories,
@@ -390,23 +388,19 @@ async function planArtifacts(
   for (const path of [...paths].sort(compareUtf8)) {
     const previous = previousArtifacts.filter((artifact) => artifact.path === path);
     const next = nextArtifacts.filter((artifact) => artifact.path === path);
-    const legacyPointers = next.every((artifact) => artifact.kind === "json-member")
-      ? legacyMcpPointers(previous)
-      : null;
-    const all = legacyPointers === null ? [...previous, ...next] : next;
+    const all = [...previous, ...next];
     const containerKinds = new Set(
       all.map((artifact) =>
-        artifact.kind === "managed-section" || artifact.kind === "json-member" ? artifact.kind : "whole",
+        artifact.kind === "managed-section" ? artifact.kind : "whole",
       ),
     );
-    if (legacyPointers !== null) containerKinds.add("json-member");
     if (containerKinds.size > 1) {
       diagnostics.push(
         planningDiagnostic(
           "planning.path.ownership-conflict",
           path,
           all.map((artifact) => artifact.ownership_id),
-          "A path mixes whole-file, managed-section or JSON member ownership.",
+          "A path mixes whole-file and managed-section ownership.",
           "No deterministic ownership boundary exists for this path.",
         ),
       );
@@ -421,9 +415,7 @@ async function planArtifacts(
       operations,
       diagnostics,
     };
-    if (containerKinds.has("json-member")) {
-      await planJsonContainer(context, legacyPointers ?? []);
-    } else if (containerKinds.has("whole")) {
+    if (containerKinds.has("whole")) {
       planWholeArtifact(context);
     } else {
       await planSectionContainer(context);
@@ -464,8 +456,11 @@ function operationIdentity(operation: TransactionOperation): unknown {
       kind: operation.kind,
       unit_id: operation.unitId,
       key: operation.key,
+      path: operation.path,
       value_digest: operation.value === null ? null : sha256(operation.value),
       before: operation.before.kind === "absent" ? null : sha256(operation.before.value),
+      owned: operation.before.ownedPath ?? null,
+      override: operation.before.override ?? null,
     };
   }
   return {

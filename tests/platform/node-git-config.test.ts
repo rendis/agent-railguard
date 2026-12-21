@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { realpath } from "node:fs/promises";
+import { realpath, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
@@ -31,14 +31,18 @@ async function clone() {
 }
 
 describe("NodeGitConfig", () => {
-  it("names an absolute path into any worktree of the repository relative to that worktree", async () => {
+  it("recognizes an absolute hooks directory only in its own worktree", async () => {
     const { root, linked, git } = await clone();
     const config = new NodeGitConfig();
 
     await git("config", "--local", "core.hooksPath", join(root, ".railguard/hooks"));
     const fromMain = await config.get(root, "core.hooksPath");
+    expect(hooksPathHolds(await config.get(linked, "core.hooksPath"), ".railguard/hooks")).toBe(false);
     await git("config", "--local", "core.hooksPath", join(linked, ".railguard/hooks"));
-    const fromLinked = await config.get(root, "core.hooksPath");
+    const fromLinked = await config.get(linked, "core.hooksPath");
+    const sibling = await config.get(root, "core.hooksPath");
+
+    expect(hooksPathHolds(sibling, ".railguard/hooks")).toBe(false);
 
     expect(fromMain).toMatchObject({ kind: "value", worktreeRelative: ".railguard/hooks" });
     expect(fromLinked).toMatchObject({ kind: "value", worktreeRelative: ".railguard/hooks" });
@@ -57,24 +61,37 @@ describe("NodeGitConfig", () => {
     await git("config", "--local", "core.hooksPath", root);
     const worktreeRoot = await config.get(root, "core.hooksPath");
 
-    expect(relative).toEqual({ kind: "value", value: ".railguard/hooks" });
-    expect(foreign).toEqual({ kind: "value", value: "/opt/shared-hooks" });
+    expect(relative).toEqual({ scope: "shared", kind: "value", value: ".railguard/hooks" });
+    expect(foreign).toEqual({ scope: "shared", kind: "value", value: "/opt/shared-hooks" });
     expect(hooksPathHolds(foreign, ".railguard/hooks")).toBe(false);
-    expect(worktreeRoot).toEqual({ kind: "value", value: root });
+    expect(worktreeRoot).toEqual({ scope: "shared", kind: "value", value: root });
   });
 
-  it("tells a linked worktree from the main one", async () => {
+  it("identifies shared and isolated scope from both worktrees", async () => {
     const { root, linked, git } = await clone();
     const config = new NodeGitConfig();
     await git("config", "--local", "core.hooksPath", ".railguard/hooks");
 
-    expect(await config.get(root, "core.hooksPath")).not.toHaveProperty("linkedWorktree");
-    expect(await config.get(linked, "core.hooksPath")).toMatchObject({ linkedWorktree: true });
+    for (const checkout of [root, linked]) {
+      expect(await config.get(checkout, "core.hooksPath")).toMatchObject({ scope: "shared" });
+    }
+    await git("config", "--local", "extensions.worktreeConfig", "true");
+    for (const checkout of [root, linked]) {
+      await git("-C", checkout, "config", "--worktree", "core.hooksPath", ".custom");
+      expect(await config.get(checkout, "core.hooksPath")).toEqual({ scope: "worktree", kind: "value", value: ".custom" });
+    }
+  });
+
+  it("rejects a worktree config symlink to the shared config", async () => {
+    const { root, git } = await clone();
+    await git("config", "--local", "extensions.worktreeConfig", "true");
+    await symlink("config", join(root, ".git/config.worktree"));
+    await expect(new NodeGitConfig().get(root, "core.hooksPath")).rejects.toThrow("config.worktree");
   });
 
   it("reports an absent value", async () => {
     const { root } = await clone();
 
-    expect(await new NodeGitConfig().get(root, "core.hooksPath")).toEqual({ kind: "absent" });
+    expect(await new NodeGitConfig().get(root, "core.hooksPath")).toEqual({ kind: "absent", scope: "shared" });
   });
 });

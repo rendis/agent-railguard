@@ -44,6 +44,21 @@ export async function planLocalEffects(
       );
       continue;
     }
+    if (current.override !== undefined && (current.kind === "value" || current.override !== newEffect?.expected_value)) {
+      diagnostics.push(planningDiagnostic(
+        "planning.git-config.override",
+        relativePosixPath(".git/config"),
+        [current.override],
+        "Git resolves core.hooksPath outside the repository-local setting.",
+        "Inspect git config --show-origin --get core.hooksPath before activating hooks.",
+      ));
+      continue;
+    }
+    const expected = oldEffect?.expected_value ?? newEffect?.expected_value;
+    if (current.ownedPath !== undefined && expected !== undefined && current.ownedPath !== expected) {
+      diagnostics.push(gitConfigDriftDiagnostic(current.ownedPath, expected));
+      continue;
+    }
     if (newEffect !== undefined) {
       if (oldEffect === undefined && current.kind === "value" && !hooksPathHolds(current, newEffect.expected_value)) {
         diagnostics.push(
@@ -62,7 +77,7 @@ export async function planLocalEffects(
         current.kind === "value" &&
         !hooksPathHolds(current, oldEffect.expected_value) &&
         !hooksPathHolds(current, newEffect.expected_value) &&
-        request.mode !== "repair"
+        (request.mode !== "repair" || current.ownedPath === undefined)
       ) {
         diagnostics.push(
           gitConfigDriftDiagnostic(current.value, oldEffect.expected_value),
@@ -70,11 +85,41 @@ export async function planLocalEffects(
         continue;
       }
       if (current.kind === "value" && current.value === newEffect.expected_value) continue;
+      if ((current.scope === "shared" || current.ownedPath === undefined) && hooksPathHolds(current, newEffect.expected_value)) continue;
+      if (current.scope === "shared") {
+        diagnostics.push(planningDiagnostic(
+          "planning.git-config.shared",
+          relativePosixPath(".git/config"),
+          [newEffect.expected_value],
+          "Changing core.hooksPath would affect other worktrees.",
+          "Git could activate unreviewed scripts outside this checkout.",
+          "Review extensions.worktreeConfig in git help worktree and enable it before retrying, or use a separate clone.",
+        ));
+        continue;
+      }
+      const managed = new Set(lockAfter?.state.artifacts.map((artifact) => artifact.path));
+      const removed = new Set(operations.filter((op) => op.kind === "remove-file" || op.kind === "remove-symlink").map((op) => op.path));
+      const prefix = newEffect.expected_value + "/";
+      const foreign = request.snapshot.entries.filter((entry) =>
+        entry.path.startsWith(prefix) && !entry.path.slice(prefix.length).includes("/") &&
+        !managed.has(entry.path) && !removed.has(entry.path) &&
+        (entry.kind === "symlink" || (entry.kind === "file" && (!request.snapshot.posixModes || (entry.mode & 0o111) !== 0))),
+      );
+      if (foreign.length > 0) {
+        diagnostics.push(planningDiagnostic(
+          "planning.git-hooks.foreign",
+          relativePosixPath(newEffect.expected_value),
+          foreign.map((entry) => entry.path),
+          "The proposed Git hooks directory contains unmanaged executables.",
+          "Changing core.hooksPath could activate scripts outside this plan.",
+        ));
+        continue;
+      }
       operations.push(
         Object.freeze({
           kind: "configure-git",
           unitId: id,
-          path: relativePosixPath(".git/config"),
+          path: relativePosixPath(current.scope === "worktree" ? ".git/config.worktree" : ".git/config"),
           key: "core.hooksPath",
           value: newEffect.expected_value,
           before: current,
@@ -86,12 +131,12 @@ export async function planLocalEffects(
       !hooksPathHolds(current, oldEffect.expected_value)
     ) {
       diagnostics.push(gitConfigDriftDiagnostic(current.value, oldEffect.expected_value));
-    } else if (oldEffect !== undefined && current.kind === "value") {
+    } else if (oldEffect !== undefined && current.ownedPath === oldEffect.expected_value && current.scope !== "shared") {
       operations.push(
         Object.freeze({
           kind: "configure-git",
           unitId: id,
-          path: relativePosixPath(".git/config"),
+          path: relativePosixPath(current.scope === "worktree" ? ".git/config.worktree" : ".git/config"),
           key: "core.hooksPath",
           value: null,
           before: current,

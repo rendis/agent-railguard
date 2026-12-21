@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { runProductCommand } from "../../src/cli/command-runner.js";
 import type { ExecutableProbe } from "../../src/domain/harness/model.js";
-import { harnessTargetId } from "../../src/domain/shared/types.js";
+import { componentRef, harnessTargetId } from "../../src/domain/shared/types.js";
 import type { EngineVersions } from "../../src/interaction/engine-versions.js";
 import { createInteractionRuntime } from "../../src/interaction/interaction-session.js";
 import { runWizard, type Choice, type WizardUi } from "../../src/tui/wizard.js";
@@ -94,13 +94,71 @@ describe("interactive wizard", () => {
       const final = await runWizard(runtime.session, repository.root, script.ui, "test");
 
       const text = script.shown.join("\n");
-      expect(text).toContain("GROUPS 📦 Packs,🧠 Skills,🔌 MCP,🤖 Agents,🧪 Quality,🌿 Git hooks,🪝 Agent hooks");
+      expect(text).toContain("GROUPS 📦 Packs,🧠 Skills,🧪 Quality,🌿 Git hooks");
       expect(text).toContain("+ skill:design-tests");
       expect(text).toMatch(/File changes \(\d+\)/);
       expect(text).toContain("Result   succeeded");
       expect(text).toContain("Removal plan");
+      expect(script.shown.at(-1)).toMatch(/succeeded: [1-9]\d* path\(s\) changed/);
       expect(final.repository?.management).toBe("uninitialized");
       await expect(stat(join(repository.root, ".agents/skills/tdd/SKILL.md"))).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await Promise.all([runtime.dispose(), repository.cleanup()]);
+    }
+  }, 60_000);
+
+  it("preserves pack exclusions across edits and enables only checked members", async () => {
+    const repository = await goRepository();
+    const runtime = await createInteractionRuntime({ executableProbe: probe });
+    const pack = componentRef("pack:testing-foundation");
+    const tdd = componentRef("skill:tdd");
+    const e2e = componentRef("skill:build-e2e-test-suite");
+    const session = runtime.session;
+    try {
+      await session.dispatch({ type: "scan", root: repository.root });
+      await session.dispatch({
+        type: "replace-draft",
+        selections: [{ ref: pack }, { ref: tdd, disabled: true }, { ref: e2e, disabled: true }],
+        targets: [harnessTargetId("codex")],
+      });
+      const planned = await session.dispatch({ type: "request-plan", mode: "reconcile" });
+      await session.dispatch({ type: "approve-plan", planId: planned.plan!.id! });
+
+      const script = scriptedUi([
+        { select: "configure" },
+        { pick: [pack, e2e] },
+        { select: "search" },
+        { pick: [pack, tdd] },
+        { select: "targets" },
+        { pick: ["codex"] },
+        { select: "apply" },
+        { select: "quit" },
+      ]);
+      const group = script.ui.groupMultiselect;
+      script.ui.groupMultiselect = (message, groups, initial) => {
+        expect(initial).toEqual([pack]);
+        expect(session.snapshot.repository?.installedDirectSelections).toEqual([pack]);
+        return group(message, groups, initial);
+      };
+      const targets = script.ui.multiselect;
+      script.ui.multiselect = (message, options, initial) => {
+        expect(initial).toEqual(["codex"]);
+        return targets(message, options, initial);
+      };
+      const final = await runWizard(session, repository.root, script.ui, "test");
+      expect(final.repository?.installedDirectSelections).toEqual([pack, tdd]);
+      expect(final.repository?.installedComponents).toContain(tdd);
+      expect(final.repository?.installedComponents).not.toContain(e2e);
+      const application = runtime.applicationRuntime.application;
+      const installed = await application.scan(repository.root);
+      const invalid = await application.prepareRemove(installed, { components: [e2e] });
+      expect(invalid.diagnostics.map(({ code }) => code)).toContain("remove.selection.not-direct");
+      expect(invalid.resolution.components.map(({ ref }) => ref)).not.toContain(e2e);
+      const removal = await runProductCommand(runtime, {
+        command: "remove", root: repository.root, all: true, components: [], approve: true,
+      });
+      expect(removal.result.verdict).toBe("SUCCEEDED");
+      await expect(stat(join(repository.root, ".railguard/project.yaml"))).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
       await Promise.all([runtime.dispose(), repository.cleanup()]);
     }

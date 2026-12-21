@@ -8,11 +8,10 @@ import {
 } from "../../src/cli/output.js";
 import type { PublicInteractionEvent } from "../../src/interaction/public-output.js";
 import { componentRef, harnessTargetId } from "../../src/domain/shared/types.js";
-import { encodePublicEvent } from "../../src/application/serialization/public-contracts.js";
 
 describe("CLI output renderer", () => {
   it("keeps JSON atomic and NDJSON event-first", () => {
-    const run = invalidInputRun("scan", "bad input");
+    const run = invalidInputRun("status", "bad input");
     expect(JSON.parse(renderRun(run, "json"))).toMatchObject({
       verdict: "INVALID_INPUT",
       exit_code: 2,
@@ -105,50 +104,6 @@ describe("CLI output renderer", () => {
       exit_code: 70,
     });
   });
-
-  it("validates stable MCP session results and events without credentials", () => {
-    const session = Object.freeze({
-      operation: "inspect" as const,
-      component: componentRef("mcp:atlassian-rovo"),
-      results: Object.freeze([
-        Object.freeze({
-          target: harnessTargetId("claude-code"),
-          state: "authentication-unknown" as const,
-          action: Object.freeze({
-            kind: "guided" as const,
-            description: "Open Claude Code and run /mcp.",
-            command: null,
-          }),
-          message: "Claude Code owns the OAuth session.",
-        }),
-      ]),
-    });
-    const result: CommandResultEnvelope = Object.freeze({
-      ...invalidInputRun("mcp-status", "fixture").result,
-      verdict: "READY",
-      exit_code: 0,
-      data: Object.freeze({ kind: "mcp-session" as const, ...session }),
-      diagnostics: Object.freeze([]),
-    });
-    const encodedResult = renderRun({ events: [], result }, "json");
-    expect(JSON.parse(encodedResult)).toMatchObject({
-      command: "mcp-status",
-      data: { kind: "mcp-session", results: [{ state: "authentication-unknown" }] },
-    });
-
-    const event: PublicInteractionEvent = Object.freeze({
-      schema: "railguard/interaction-event/v1",
-      operation_id: "11111111-1111-4111-8111-111111111111",
-      sequence: 1,
-      type: "mcp-session-result",
-      result: session,
-    });
-    expect(JSON.parse(encodePublicEvent(event))).toMatchObject({
-      type: "mcp-session-result",
-      result: { component: "mcp:atlassian-rovo" },
-    });
-    expect(encodedResult).not.toMatch(/access_token|refresh_token|Authorization|Cookie/i);
-  });
 });
 
 function taskEvent(
@@ -173,7 +128,7 @@ function taskEvent(
 }
 
 function resultWithData(data: CommandResultEnvelope["data"]): CommandResultEnvelope {
-  return Object.freeze({ ...invalidInputRun("scan", "fixture").result, data });
+  return Object.freeze({ ...invalidInputRun("status", "fixture").result, data });
 }
 
 function catalogComponent() {

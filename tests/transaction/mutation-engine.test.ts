@@ -1,16 +1,15 @@
-import { execFile } from "node:child_process";
-import { mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { execFile, execFileSync } from "node:child_process";
+import { chmod, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
-import { CodexAdapter } from "../../src/adapters/harness/codex/codex-adapter.js";
 import { InstructionProjector } from "../../src/adapters/project/instructions/instruction-projector.js";
 import { NodeRepositoryInventory } from "../../src/adapters/platform/repository-inventory/node-repository-inventory.js";
 import { NodeProjectStateStore } from "../../src/adapters/platform/state/project-state-store.js";
+import { NodeGitConfig } from "../../src/adapters/platform/git/node-git-config.js";
 import { NodeMutationEngine } from "../../src/adapters/platform/transaction/node-mutation-engine.js";
 import { FilesystemCatalog } from "../../src/catalog/filesystem-catalog.js";
-import type { ExecutableProbe } from "../../src/domain/harness/model.js";
 import type { GitConfigPort, GitConfigValue } from "../../src/domain/planning/model.js";
 import type { ManagedProjection } from "../../src/domain/projection/model.js";
 import { DefaultResolver } from "../../src/domain/resolution/resolver.js";
@@ -28,15 +27,16 @@ import { repositoryAssessment } from "../helpers/repository-assessment.js";
 import { registeredLanguages } from "../helpers/languages.js";
 
 const execute = promisify(execFile);
-const probe: ExecutableProbe = {
-  async probe() {
-    return { detected: true, path: "/test/codex", version: "test", diagnostics: [] };
-  },
-};
 
 describe("NodeMutationEngine", () => {
   it("commits project state, restarts as a no-op, and leaves clean observed ownership", async () => {
-    const repository = await gitRepository({ "AGENTS.md": "# User\n" });
+    const foreign = {
+      "CLAUDE.md": "# Local instructions\n",
+      ".codex/config.toml": "model = 'local'\n",
+      ".claude/settings.json": "{}\n",
+      ".mcp.json": "preserve invalid JSON too\n",
+    };
+    const repository = await gitRepository({ "AGENTS.md": "# User\n", ...foreign });
     const gitConfig = memoryGitConfig();
     try {
       const prepared = await prepare(repository.root, gitConfig);
@@ -55,9 +55,12 @@ describe("NodeMutationEngine", () => {
         prepared.plan.lockAfter.bytes.toString(),
       );
       expect(await readFile(join(repository.root, "AGENTS.md"), "utf8")).toContain(
-        '<!-- railguard:managed:start id="skills.mapping" -->',
+        '<!-- railguard:managed:start id="workflow" -->',
       );
 
+      for (const [path, contents] of Object.entries(foreign)) {
+        expect(await readFile(join(repository.root, path), "utf8")).toBe(contents);
+      }
       const state = new NodeProjectStateStore();
       const desired = await state.loadDesired(repository.root, prepared.catalog);
       expect(desired.kind).toBe("ready");
@@ -135,6 +138,38 @@ describe("NodeMutationEngine", () => {
     }
   });
 
+  it("refuses to activate an unrelated executable in the proposed hooks directory", async () => {
+    const path = ".railguard/hooks/post-commit";
+    const repository = await gitRepository({ [path]: "#!/bin/sh\nexit 0\n" });
+    try {
+      await chmod(join(repository.root, path), 0o755);
+      await expect(prepare(repository.root, memoryGitConfig(), true)).rejects.toThrow("planning.git-hooks.foreign");
+      expect(await readFile(join(repository.root, path), "utf8")).toBe("#!/bin/sh\nexit 0\n");
+    } finally {
+      await repository.cleanup();
+    }
+  });
+
+  it.each([false, true])("rolls back activation without deleting a concurrent Git setting (changed=%s)", async (changed) => {
+    const repository = await gitRepository({});
+    const gitConfig = new NodeGitConfig();
+    try {
+      const { plan } = await prepare(repository.root, gitConfig, true);
+      const engine = new NodeMutationEngine(gitConfig, (event) => {
+        if (event.phase !== "verify" || event.status !== "started") return;
+        if (changed) execFileSync("git", ["-C", repository.root, "config", "--local", "core.hooksPath", ".custom"]);
+        throw new Error("late verification failure");
+      });
+      const result = await engine.apply(plan);
+      expect(result.kind).toBe(changed ? "recovery-required" : "rolled-back");
+      const current = await gitConfig.get(repository.root, "core.hooksPath");
+      if (changed) expect(current).toMatchObject({ kind: "value", value: ".custom" });
+      else expect(current).toEqual({ kind: "absent" });
+    } finally {
+      await repository.cleanup();
+    }
+  });
+
   it("restores every prior unit when a late Git effect fails", async () => {
     const repository = await gitRepository({ "AGENTS.md": "# User\n" });
     let value: GitConfigValue = Object.freeze({ kind: "absent" });
@@ -143,7 +178,7 @@ describe("NodeMutationEngine", () => {
         return value;
       },
       async set(_root, _key, next) {
-        if (next !== null) throw new Error("simulated Git config failure");
+        if (next.kind !== "absent") throw new Error("simulated Git config failure");
         value = Object.freeze({ kind: "absent" });
       },
     };
@@ -213,15 +248,13 @@ async function prepare(root: string, gitConfig: GitConfigPort, withGitEffect = f
       snapshot,
       repositoryAssessment(snapshot),
       [harnessTargetId("codex")],
-      new Map(),
     ),
   ]);
-  const baseProjection = new CodexAdapter(probe).project(resolution, catalog);
-  const harnessProjection: ManagedProjection = withGitEffect
+  const projection: ManagedProjection = withGitEffect
     ? Object.freeze({
-        ...baseProjection,
+        ...projectProjection,
         units: Object.freeze([
-          ...baseProjection.units,
+          ...projectProjection.units,
           Object.freeze({
             kind: "local-effect" as const,
             ownershipId: "codex.test.activation",
@@ -236,13 +269,13 @@ async function prepare(root: string, gitConfig: GitConfigPort, withGitEffect = f
           }),
         ]),
       })
-    : baseProjection;
+    : projectProjection;
   const desired = new DesiredStateModule().evaluate(
     { kind: "draft", targets: ["codex"], selections: [{ ref: "skill:tdd" }] },
     catalog,
   );
   if (desired.kind !== "ready") throw new Error("Expected desired state");
-  const projections = Object.freeze([projectProjection, harnessProjection]);
+  const projections = Object.freeze([projection]);
   const plan = await new DurableProjectPlanner(gitConfig).plan({
     mode: "reconcile",
     snapshot,
@@ -264,9 +297,7 @@ function memoryGitConfig(): GitConfigPort {
       return value;
     },
     async set(_root, _key, next) {
-      value = next === null
-        ? Object.freeze({ kind: "absent" })
-        : Object.freeze({ kind: "value", value: next });
+      value = next;
     },
   };
 }

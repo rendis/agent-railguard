@@ -1,4 +1,5 @@
 import { styleText } from "node:util";
+import { harnessSummary } from "../interaction/session-views.js";
 import type {
   CatalogItemView,
   DiagnosticView,
@@ -12,11 +13,8 @@ import type {
 export const families = [
   { id: "pack", icon: "📦", label: "Packs" },
   { id: "skill", icon: "🧠", label: "Skills" },
-  { id: "mcp-integration", icon: "🔌", label: "MCP" },
-  { id: "agent", icon: "🤖", label: "Agents" },
   { id: "verification-profile", icon: "🧪", label: "Quality" },
   { id: "git-gate", icon: "🌿", label: "Git hooks" },
-  { id: "agent-hook", icon: "🪝", label: "Agent hooks" },
 ] as const satisfies readonly {
   readonly id: CatalogItemView["kind"];
   readonly icon: string;
@@ -31,22 +29,12 @@ export function scanSummary(snapshot: InteractionSnapshot, home = process.env["H
   const repository = snapshot.repository;
   if (repository === null) return "No repository information.";
   const managed = repository.management !== "uninitialized";
-  const configured = new Set<string>(managed ? repository.installedTargets : []);
-  const harnessGroups = [
-    { label: "configured", ids: repository.harnesses.filter((harness) => configured.has(harness.id)) },
-    {
-      label: managed ? "detected, not configured" : "detected",
-      ids: repository.harnesses.filter((harness) => harness.detected && !configured.has(harness.id)),
-    },
-    { label: "not detected", ids: repository.harnesses.filter((harness) => !harness.detected && !configured.has(harness.id)) },
-  ]
-    .filter((group) => group.ids.length > 0)
-    .map((group) => `${group.ids.map((harness) => harness.id).join(", ")} (${group.label})`);
+  const harnessGroups = harnessSummary(repository.harnesses, repository.installedTargets, managed);
   const lines = [
     `Path         ${homeRelative(repository.root, home)}`,
     `Stack        ${repository.languages.length === 0 ? "none detected" : repository.languages.join(", ")}`,
     `Status       ${projectState(snapshot)}`,
-    ...(harnessGroups.length === 0 ? ["none"] : harnessGroups).map((group, index) => `${index === 0 ? "Harnesses" : ""}`.padEnd(13) + group),
+    ...harnessGroups.map((group, index) => `${index === 0 ? "Harnesses" : ""}`.padEnd(13) + group),
   ];
   if (managed) {
     lines.push("", ...refsByFamily(`Installed (${repository.installedDirectSelections.length})`, repository.installedDirectSelections));
@@ -55,7 +43,10 @@ export function scanSummary(snapshot: InteractionSnapshot, home = process.env["H
     const recommended = snapshot.recommendations.map((entry) => entry.ref);
     lines.push("", ...refsByFamily(`Recommended (${recommended.length})`, recommended));
   }
-  const warnings = snapshot.diagnostics.filter((diagnostic) => diagnostic.severity !== "info");
+  const warnings = snapshot.diagnostics.filter((diagnostic) => diagnostic.severity === "warning");
+  for (const diagnostic of snapshot.diagnostics) {
+    if (diagnostic.severity === "blocked" || diagnostic.severity === "failed") lines.push("", diagnosticLine(diagnostic));
+  }
   if (warnings.length > 0) lines.push("", `${warnings.length} warning(s): choose "Show scan details" to read them.`);
   return lines.join("\n");
 }
@@ -157,13 +148,6 @@ export function planReview(snapshot: InteractionSnapshot): string {
     lines.push("", "Git hooks");
     for (const hook of review.hooks) lines.push(`  ${hook.event.padEnd(11)}${hook.command}`);
   }
-  if (review.runtimes.length > 0) {
-    lines.push("", "MCP runtimes");
-    for (const runtime of review.runtimes) {
-      const connection = runtime.connection.type === "stdio" ? runtime.connection.command.join(" ") : runtime.connection.url;
-      lines.push(`  ${runtime.component}  ${connection}  (auth: ${runtime.auth})`);
-    }
-  }
   if (review.prerequisites.length > 0) {
     lines.push("", "Prerequisites", ...review.prerequisites.map((entry) => `  ${entry}`));
   }
@@ -183,28 +167,13 @@ export function receiptSummary(receipt: ReceiptView): string {
   ].join("\n");
 }
 
-export function mcpSessionSummary(snapshot: InteractionSnapshot): string {
-  const session = snapshot.mcpSession;
-  if (session === null) return "No MCP session result.";
-  return [
-    `${session.component} · ${session.operation}`,
-    ...session.results.map((result) => {
-      const action = result.action === null
-        ? ""
-        : `\n    next: ${result.action.command === null ? result.action.description : result.action.command.join(" ")}`;
-      return `  ${result.target.padEnd(12)}${result.state}  ${result.message}${action}`;
-    }),
-  ].join("\n");
-}
-
 export function diagnosticLine(diagnostic: DiagnosticView): string {
   const where = diagnostic.location === null ? "" : ` (${diagnostic.location.path})`;
   const next = diagnostic.action === null ? "" : `\n    next: ${diagnostic.action}`;
   return `${styleText(severityColor(diagnostic.severity), diagnostic.severity.toUpperCase())} ${diagnostic.code}${where}: ${diagnostic.message}${next}`;
 }
 
-export function exitSummary(snapshot: InteractionSnapshot): string {
-  const receipt = snapshot.receipt;
+export function exitSummary(receipt: ReceiptView | null): string {
   if (receipt === null) return "No repository changes applied.";
   return `${receipt.result}: ${receipt.changedPaths.length} path(s) changed.`;
 }

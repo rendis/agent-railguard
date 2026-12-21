@@ -1,6 +1,3 @@
-import type { CatalogSnapshot } from "../catalog/model.js";
-import type { ManagedProjection } from "../projection/model.js";
-import type { ReadyResolution } from "../resolution/model.js";
 import type {
   CapabilityId,
   Diagnostic,
@@ -32,15 +29,12 @@ export interface HarnessInspection {
 }
 
 export interface HarnessSurface {
-  readonly role: "instructions" | "skills" | "agents" | "mcp" | "hooks";
+  readonly role: "instructions" | "skills";
   readonly path: RelativePosixPath;
   readonly kind: "absent" | "file" | "directory" | "symlink" | "unsafe";
 }
 
-export type HarnessProjection = ManagedProjection;
-
 export interface HarnessAdapter {
   readonly id: HarnessTargetId;
   inspect(snapshot: RepositorySnapshot): Promise<HarnessInspection>;
-  project(resolution: ReadyResolution, catalog: CatalogSnapshot): HarnessProjection;
 }

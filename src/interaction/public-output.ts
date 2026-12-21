@@ -15,33 +15,23 @@ import type {
   RecommendationView,
   ReceiptVerdict,
 } from "./model.js";
-import type {
-  McpSessionAggregateResult,
-  McpSessionResult,
-} from "../domain/mcp/session.js";
 
 export type CommandName =
-  | "scan"
   | "status"
   | "init"
   | "plan"
   | "apply"
   | "remove"
   | "sync"
-  | "repair"
   | "catalog-list"
   | "catalog-show"
-  | "doctor"
-  | "mcp-status"
-  | "mcp-login"
-  | "mcp-logout";
+  | "doctor";
 
 export type CommandVerdict =
   | "READY"
   | "PLAN_READY"
   | "SUCCEEDED"
   | "NO_CHANGES"
-  | "ALREADY_INITIALIZED"
   | "INVALID_INPUT"
   | "INVALID_SCOPE"
   | "READINESS_BLOCKED"
@@ -57,6 +47,10 @@ export type CommandVerdict =
 
 export type CommandData =
   | {
+      readonly kind: "status";
+      readonly recommendations: readonly RecommendationView[];
+    }
+  | {
       readonly kind: "catalog-list";
       readonly components: readonly CatalogComponentSummary[];
     }
@@ -71,35 +65,22 @@ export type CommandData =
         readonly status: "passed" | "warning" | "failed";
         readonly message: string;
       }[];
-    }
-  | {
-      readonly kind: "mcp-session";
-      readonly component: ComponentRef;
-      readonly operation: "inspect" | "login" | "logout";
-      readonly results: readonly McpSessionResult[];
     };
 
 export interface CatalogComponentSummary {
   readonly ref: ComponentRef;
   readonly kind:
     | "skill"
-    | "mcp-integration"
     | "verification-profile"
     | "git-gate"
-    | "agent-hook"
-    | "instruction-fragment"
-    | "pack"
-    | "agent";
+    | "pack";
   readonly version: string;
   readonly description: string;
   readonly details: string;
   readonly trust:
     | "passive"
     | "project-write"
-    | "local-git-execution"
-    | "local-agent-execution"
-    | "third-party-network"
-    | "agent-instruction";
+    | "local-git-execution";
   readonly applies_languages: readonly string[];
   readonly relations: readonly {
     readonly kind: "includes" | "requires" | "recommends" | "composes" | "conflicts";
@@ -177,7 +158,6 @@ export type PublicInteractionEvent = PublicEventBase &
         readonly diagnostics: readonly DiagnosticView[];
       }
     | { readonly type: "receipt"; readonly receipt: PublicReceiptView }
-    | { readonly type: "mcp-session-result"; readonly result: McpSessionAggregateResult }
   );
 
 export function publicRepository(
@@ -271,8 +251,6 @@ export function toPublicEvent(event: InteractionEvent): PublicInteractionEvent {
         type: event.type,
         receipt: publicReceipt(event.receipt),
       });
-    case "mcp-session-result":
-      return Object.freeze({ ...base, type: event.type, result: event.result });
   }
 }
 

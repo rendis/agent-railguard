@@ -9,7 +9,10 @@ const otherDigest = `sha256:${"b".repeat(64)}`;
 
 const project = {
   schema: "railguard/project/v1",
-  targets: ["codex"],
+  targets: ["codex", "gemini"],
+  projects: {
+    "services/api": { inputs: { "verification-profile:go-quality": { test_packages: ["./cmd/..."] } } },
+  },
   selections: [
     { ref: "skill:tdd" },
     {
@@ -116,6 +119,17 @@ describe("project state v1 schema", () => {
     ["plan", plan],
   ])("accepts a representative %s envelope", (_name, value) => {
     expect(validate(value), JSON.stringify(validate.errors)).toBe(true);
+  });
+
+  it("restricts per-project inputs to relative roots and profile references", () => {
+    const override = project.projects["services/api"];
+    for (const root of [".", "services/api"]) expect(validate({ ...project, projects: { [root]: override } })).toBe(true);
+    for (const root of ["/tmp", "a/../b", "a//b", "C:/project"]) {
+      expect(validate({ ...project, projects: { [root]: override } })).toBe(false);
+    }
+    for (const inputs of [{ "skill:tdd": { key: ["x"] } }, { "verification-profile:go-quality": {} }]) {
+      expect(validate({ ...project, projects: { ".": { inputs } } })).toBe(false);
+    }
   });
 
   it("rejects unknown project fields", () => {

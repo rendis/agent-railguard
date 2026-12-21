@@ -18,7 +18,7 @@ import type { LockState } from "../../src/domain/project-state/lock-state.js";
 
 const ref = componentRef("skill:tdd");
 const target = harnessTargetId("codex");
-const adapter = harnessTargetId("codex");
+const adapter = harnessTargetId("project");
 const path = relativePosixPath(".agents/skills/tdd/SKILL.md");
 const fingerprint = sha256("repository");
 const desiredDigest = sha256("desired");
@@ -50,35 +50,22 @@ describe("DefaultReconciler", () => {
       integrity: "clean",
       updates: { kind: "none", components: [] },
       readiness: "ready",
-      units: [{ ownershipId: "codex.skill.tdd", classification: "clean" }],
+      units: [{ ownershipId: "project.skill.tdd", classification: "clean" }],
       pendingComponents: [],
       orphanedComponents: [],
       orphanedUnits: [],
     });
   });
 
-  it("does not treat the internal project projection as a selected harness target", () => {
-    const portableLock = lock();
-    const lockWithProjectProjection: LockState = Object.freeze({
-      ...portableLock,
-      targets: Object.freeze([
-        ...portableLock.targets,
-        Object.freeze({
-          id: harnessTargetId("project"),
-          adapter: Object.freeze({ id: harnessTargetId("quality"), version: semVer("0.1.0") }),
-          capabilities: Object.freeze([]),
-        }),
-      ]),
-    });
-
+  it("detects a harness selection change through the desired digest", () => {
     const result = reconcile({
-      desired: { state: desired(), digest: desiredDigest },
-      lock: { state: lockWithProjectProjection, digest: sha256("lock") },
+      desired: { state: { ...desired(), targets: [harnessTargetId("gemini")] }, digest: sha256("changed harness") },
+      lock: { state: lock(), digest: sha256("lock") },
       observed: observed("clean", contentDigest),
       resolution: resolution(),
     });
 
-    expect(result.management).toBe("managed");
+    expect(result.management).toBe("partial");
   });
 
   it("surfaces manual deletion and drift without pretending the repository is uninitialized", () => {
@@ -121,7 +108,7 @@ describe("DefaultReconciler", () => {
 
     expect(result.updates).toEqual({ kind: "components", components: [ref] });
     expect(result.orphanedComponents).toEqual([ref]);
-    expect(result.orphanedUnits).toEqual(["codex.skill.tdd"]);
+    expect(result.orphanedUnits).toEqual(["project.skill.tdd"]);
     expect(result.units[0]).toMatchObject({ classification: "removal-pending" });
   });
 });
@@ -186,7 +173,7 @@ function lock(): LockState {
     catalog: Object.freeze({ revision: semVer("0.1.0"), digest: sha256("catalog:0.1.0") }),
     targets: Object.freeze([
       Object.freeze({
-        id: target,
+        id: adapter,
         adapter: Object.freeze({ id: adapter, version: semVer("0.1.0") }),
         capabilities: Object.freeze([capabilityId("project.skills")]),
       }),
@@ -204,8 +191,8 @@ function lock(): LockState {
     artifacts: Object.freeze([
       Object.freeze({
         kind: "file" as const,
-        ownership_id: "codex.skill.tdd",
-        target,
+        ownership_id: "project.skill.tdd",
+        target: adapter,
         adapter,
         path,
         sources: Object.freeze([ref]),
@@ -225,7 +212,7 @@ function observed(
     snapshotFingerprint: fingerprint,
     units: Object.freeze([
       Object.freeze({
-        ownershipId: "codex.skill.tdd",
+        ownershipId: "project.skill.tdd",
         kind: "file" as const,
         status,
         expectedDigest: contentDigest,

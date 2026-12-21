@@ -30,6 +30,7 @@ export interface PublicPlanBasis {
 }
 
 export interface PublicDesiredState {
+  readonly projects?: ReadyDesiredState["state"]["projects"];
   readonly schema: "railguard/project/v1";
   readonly targets: readonly HarnessTargetId[];
   readonly selections: readonly {
@@ -47,7 +48,6 @@ export interface PublicReviewModel {
   readonly changes: ReviewModel["changes"];
   readonly git_config: ReviewModel["gitConfig"];
   readonly hooks: ReviewModel["hooks"];
-  readonly runtimes: ReviewModel["runtimes"];
   readonly prerequisites: ReviewModel["prerequisites"];
   readonly apply_executes: ReviewModel["applyExecutes"];
 }
@@ -112,7 +112,6 @@ export function exportPublicPlan(input: {
       changes: review.changes,
       git_config: review.gitConfig,
       hooks: review.hooks,
-      runtimes: review.runtimes,
       prerequisites: review.prerequisites,
       apply_executes: review.applyExecutes,
     },
@@ -234,6 +233,7 @@ export async function rehydratePublicPlan(
 function publicDesiredState(desired: ReadyDesiredState): PublicDesiredState {
   return {
     schema: desired.state.schema,
+    ...(desired.state.projects ? { projects: desired.state.projects } : {}),
     targets: desired.state.targets,
     selections: desired.state.selections.map((selection) => ({
       ref: selection.ref,

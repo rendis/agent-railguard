@@ -1,7 +1,5 @@
-import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Command } from "commander";
-import type { StopHookHarness } from "../application/agent-stop-hook.js";
 import type { GitHook } from "../application/verification-service.js";
 import type { CatalogComponent } from "../domain/catalog/model.js";
 import {
@@ -11,7 +9,6 @@ import {
   type HarnessTargetId,
 } from "../domain/shared/types.js";
 import { compareUtf8 } from "../shared/compare-utf8.js";
-import { errorMessage } from "../shared/error-message.js";
 import { CommandInputError, type InputAssignment } from "./command-runner.js";
 import type { OutputFormat } from "./output.js";
 
@@ -42,46 +39,17 @@ export function outputFormat(
   return value as OutputFormat;
 }
 
-export function pullRequestFrom(options: Readonly<Record<string, unknown>>): number | undefined {
-  if (options.pullRequest === undefined) return undefined;
-  const value = requiredString(options.pullRequest, "--pull-request");
-  if (!/^[1-9][0-9]{0,8}$/u.test(value)) throw new CommandInputError("--pull-request must be a pull request number");
-  return Number(value);
-}
-
 export function gitHookFrom(options: Readonly<Record<string, unknown>>): GitHook | undefined {
   if (options.gitHook === undefined) return undefined;
-  if (options.changed !== true) throw new CommandInputError("--git-hook requires --changed");
   const value = String(options.gitHook);
-  if (value !== "pre-commit" && value !== "commit-msg" && value !== "pre-push") {
-    throw new CommandInputError("--git-hook must be pre-commit, commit-msg or pre-push");
+  if (value !== "pre-commit" && value !== "pre-push") {
+    throw new CommandInputError("--git-hook must be pre-commit or pre-push");
   }
   return value;
 }
 
-/** The commit-msg hook judges with the message Git is about to record. */
-export async function commitMessageFrom(options: Readonly<Record<string, unknown>>, gitHook: GitHook | undefined): Promise<string | undefined> {
-  if (gitHook === "commit-msg" && options.commitMessage === undefined) throw new CommandInputError("--git-hook commit-msg requires --commit-message");
-  if (options.commitMessage === undefined) return undefined;
-  if (gitHook !== "commit-msg") throw new CommandInputError("--commit-message requires --git-hook commit-msg");
-  const file = requiredString(options.commitMessage, "--commit-message");
-  try {
-    return await readFile(resolve(file), "utf8");
-  } catch (error) {
-    throw new CommandInputError(`Cannot read the commit message ${file}: ${errorMessage(error)}`);
-  }
-}
-
 export function baseFrom(options: Readonly<Record<string, unknown>>): string | undefined {
   return options.base === undefined ? undefined : requiredString(options.base, "--base");
-}
-
-export function hookHarness(value: unknown): StopHookHarness {
-  const harness = String(value);
-  if (harness !== "claude-code" && harness !== "codex" && harness !== "cursor") {
-    throw new CommandInputError(`Unsupported hook harness: ${harness}`);
-  }
-  return harness;
 }
 
 export function rootFrom(options: Readonly<Record<string, unknown>>): string {
@@ -112,8 +80,17 @@ export function syncAction(
   return selected[0] ? "check" : selected[1] ? "plan" : "apply";
 }
 
+export function parseComponent(value: string): ComponentRef {
+  try {
+    return componentRef(value);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    throw new CommandInputError(error.message, "Use TYPE:NAME, for example skill:tdd. Run railguard catalog list for available components.");
+  }
+}
+
 export function parseRefs(value: unknown): readonly ComponentRef[] {
-  return canonicalStrings(asStringArray(value).map(componentRef));
+  return canonicalStrings(asStringArray(value).map(parseComponent));
 }
 
 export function parseTargets(value: unknown): readonly HarnessTargetId[] {
@@ -131,7 +108,7 @@ export function parseAssignments(value: unknown): readonly InputAssignment[] {
         `Invalid --set assignment ${source}; expected COMPONENT.INPUT=JSON`,
       );
     }
-    const ref = componentRef(source.slice(0, dot));
+    const ref = parseComponent(source.slice(0, dot));
     const input = source.slice(dot + 1, equals);
     if (!/^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/.test(input)) {
       throw new CommandInputError(`Invalid component input ID: ${input}`);
@@ -162,17 +139,12 @@ export function parseCatalogKind(value: string): CatalogComponent["kind"] {
   const aliases: Readonly<Record<string, CatalogComponent["kind"]>> = {
     skill: "skill",
     skills: "skill",
-    mcp: "mcp-integration",
-    "mcp-integration": "mcp-integration",
     quality: "verification-profile",
     "verification-profile": "verification-profile",
     automation: "git-gate",
     "git-gate": "git-gate",
     pack: "pack",
     packs: "pack",
-    agent: "agent",
-    agents: "agent",
-    "agent-hook": "agent-hook",
   };
   const kind = aliases[value];
   if (kind === undefined) throw new CommandInputError(`Unknown catalog type: ${value}`);

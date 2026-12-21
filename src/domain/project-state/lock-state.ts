@@ -30,7 +30,6 @@ import {
   type SemVer,
   type Sha256Digest,
 } from "../shared/types.js";
-import { jsonMemberDigest } from "../managed-json/managed-json.js";
 import { parseSafeJson } from "../../shared/safe-json.js";
 import { lazyValidator } from "../../shared/schema-validator.js";
 
@@ -63,10 +62,6 @@ export type LockArtifactDraft =
   | (LockArtifactBaseDraft & {
       readonly kind: "symlink";
       readonly linkTarget: string;
-    })
-  | (LockArtifactBaseDraft & {
-      readonly kind: "json-member";
-      readonly pointer: readonly string[];
     });
 
 export interface LockLocalEffectDraft {
@@ -210,15 +205,6 @@ export class LockStateModule {
               kind: "file",
               contentDigest: unit.intent.bytes.digest(),
               portableMode: (unit.intent.mode & 0o111) === 0 ? "regular" : "executable",
-            }),
-          );
-        } else if (unit.intent.kind === "json-member") {
-          artifacts.push(
-            Object.freeze({
-              ...common,
-              kind: "json-member",
-              contentDigest: jsonMemberDigest(unit.intent.pointer, unit.intent.value),
-              pointer: Object.freeze([...unit.intent.pointer]),
             }),
           );
         } else if (unit.intent.kind === "symlink") {
@@ -634,8 +620,6 @@ function normalizeArtifacts(
         ? Object.freeze({ ...common, kind: "file" as const, portable_mode: artifact.portableMode })
         : artifact.kind === "symlink"
           ? Object.freeze({ ...common, kind: "symlink" as const, link_target: artifact.linkTarget })
-          : artifact.kind === "json-member"
-          ? Object.freeze({ ...common, kind: "json-member" as const, pointer: Object.freeze([...artifact.pointer]) })
           : Object.freeze({
             ...common,
             kind: "managed-section" as const,

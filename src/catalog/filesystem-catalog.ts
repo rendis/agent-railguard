@@ -24,14 +24,7 @@ import {
 import { parseSafeYaml } from "../shared/safe-yaml.js";
 import { lazyValidator } from "../shared/schema-validator.js";
 import { validateCatalog } from "./catalog-validation.js";
-import { loadAgent, type AgentDefinition } from "./loaders/agent.js";
-import { loadAgentHook, type AgentHookDefinition } from "./loaders/agent-hook.js";
 import { loadGitGate, type GitGateDefinition } from "./loaders/git-gate.js";
-import {
-  loadInstructionFragment,
-  type InstructionFragmentDefinition,
-} from "./loaders/instruction-fragment.js";
-import { loadMcp, type McpDefinition } from "./loaders/mcp.js";
 import { loadPack, type PackDefinition } from "./loaders/pack.js";
 import { diagnostic, type LoadedComponent, type SourceFile } from "./loaders/shared.js";
 import { sourceModes, type SourceModeOf } from "./source-modes.js";
@@ -47,13 +40,9 @@ interface RailguardAuthoring {
   readonly version: string;
   readonly catalog: {
     readonly skills: Readonly<Record<string, SkillDefinition>>;
-    readonly mcps: Readonly<Record<string, McpDefinition>>;
     readonly "verification-profiles": Readonly<Record<string, VerificationProfileDefinition>>;
     readonly "git-gates": Readonly<Record<string, GitGateDefinition>>;
-    readonly "agent-hooks"?: Readonly<Record<string, AgentHookDefinition>>;
-    readonly "instruction-fragments": Readonly<Record<string, InstructionFragmentDefinition>>;
     readonly packs: Readonly<Record<string, PackDefinition>>;
-    readonly agents: Readonly<Record<string, AgentDefinition>>;
   };
 }
 
@@ -133,11 +122,6 @@ export class FilesystemCatalog implements Catalog {
         loaded.push(result.loaded);
       }
     }
-    for (const [id, definition] of Object.entries(parsed.value.catalog.mcps).sort(
-      ([left], [right]) => compareUtf8(left, right),
-    )) {
-      loaded.push(loadMcp(id, definition));
-    }
     for (const [id, definition] of Object.entries(
       parsed.value.catalog["verification-profiles"],
     ).sort(([left], [right]) => compareUtf8(left, right))) {
@@ -148,25 +132,10 @@ export class FilesystemCatalog implements Catalog {
     )) {
       loaded.push(loadGitGate(id, definition));
     }
-    for (const [id, definition] of Object.entries(parsed.value.catalog["agent-hooks"] ?? {}).sort(
-      ([left], [right]) => compareUtf8(left, right),
-    )) {
-      loaded.push(loadAgentHook(id, definition));
-    }
-    for (const [id, definition] of Object.entries(
-      parsed.value.catalog["instruction-fragments"],
-    ).sort(([left], [right]) => compareUtf8(left, right))) {
-      loaded.push(loadInstructionFragment(id, definition));
-    }
     for (const [id, definition] of Object.entries(parsed.value.catalog.packs).sort(
       ([left], [right]) => compareUtf8(left, right),
     )) {
       loaded.push(loadPack(id, definition));
-    }
-    for (const [id, definition] of Object.entries(parsed.value.catalog.agents).sort(
-      ([left], [right]) => compareUtf8(left, right),
-    )) {
-      loaded.push(loadAgent(id, definition));
     }
 
     diagnostics.push(...validateCatalog(loaded, this.#supportedLanguages));

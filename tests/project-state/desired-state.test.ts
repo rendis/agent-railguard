@@ -72,7 +72,7 @@ selections:
     const withInputs = module.evaluate({
       kind: "draft",
       targets: [],
-      selections: [{ ref: "verification-profile:change-guard", disabled: true, inputs: { approvers: ["rendis"] } }],
+      selections: [{ ref: "verification-profile:change-guard", disabled: true, inputs: { max_changed_lines: ["10"] } }],
     }, catalog);
 
     expect(result.kind).toBe("ready");
@@ -84,17 +84,59 @@ selections:
     if (withInputs.kind === "invalid") expect(withInputs.diagnostics.map((diagnostic) => diagnostic.code)).toEqual(["project-state.disabled-inputs"]);
   });
 
-  it("accepts positive scan limits or unlimited and rejects invalid byte counts", async () => {
+  it("round-trips inputs by project root without changing inherited selections", async () => {
     const module = new DesiredStateModule();
     const catalog = await readyCatalog();
-    const evaluate = (...values: string[]) => module.evaluate({
-      kind: "draft",
-      targets: [],
-      selections: [{ ref: "verification-profile:change-guard", inputs: { max_scanned_bytes: values } }],
+    const ref = "verification-profile:go-quality";
+    const projects = {
+      "services/api": { inputs: { [ref]: { test_packages: ["./z/...", "./a/..."] } } },
+      ".": { inputs: { [ref]: { test_packages: ["./..."] } } },
+    };
+    const draft = { kind: "draft", targets: ["gemini"], selections: [{ ref: "pack:go-service-foundation" }] } as const;
+    const result = module.evaluate({ ...draft, projects }, catalog);
+    const inherited = module.evaluate(draft, catalog);
+    expect(result.kind).toBe("ready");
+    if (result.kind !== "ready" || inherited.kind !== "ready") throw new Error("Expected valid projects");
+    expect(result.digest).not.toBe(inherited.digest);
+    expect(result.state.selections).toEqual(inherited.state.selections);
+    expect(result.state.projects?.["services/api"]?.inputs[ref]?.test_packages).toEqual(["./a/...", "./z/..."]);
+    const saved = module.evaluate({ kind: "yaml", source: result.bytes.toString() }, catalog);
+    expect(saved).toMatchObject({ kind: "ready", state: result.state, digest: result.digest });
+    if (saved.kind === "ready") expect(saved.bytes.toString()).toBe(result.bytes.toString());
+  });
+
+  it("validates override roots, profile references and values before persisting", async () => {
+    const module = new DesiredStateModule();
+    const catalog = await readyCatalog();
+    const ref = "verification-profile:go-quality";
+    const evaluate = (root: string, profile = ref, values = ["./..."], disabled = false) => module.evaluate({
+      kind: "draft", targets: [], selections: [{ ref, disabled }],
+      projects: { [root]: { inputs: { [profile]: { test_packages: values } } } },
     }, catalog);
-    expect(evaluate("9", "100").kind).toBe("invalid");
-    for (const value of ["1", "33554432", "unlimited"]) expect(evaluate(value).kind).toBe("ready");
-    for (const value of ["0", "-1", "1.5", "32MiB", "9007199254740992"]) expect(evaluate(value).kind).toBe("invalid");
+    for (const root of ["", "/", "/tmp", "C:/tmp", "a\\b", "a/../b", "./a", "a/.", "a/", "a//b", ".."]) {
+      expect(evaluate(root).kind, root).toBe("invalid");
+    }
+    expect(evaluate(".", "skill:tdd").kind).toBe("invalid");
+    expect(evaluate(".", "verification-profile:missing").kind).toBe("invalid");
+    expect(evaluate(".", ref, ["./..."], true).kind).toBe("invalid");
+    for (const values of [[], ["./...", "./..."], ["../outside/..."]]) {
+      expect(evaluate("nested", ref, values).kind).toBe("invalid");
+    }
+  });
+
+  it("enforces the same change limit in selections and overrides", async () => {
+    const module = new DesiredStateModule();
+    const catalog = await readyCatalog();
+    const ref = "verification-profile:change-guard";
+    for (const values of [["1"], ["100", "200"], ["0"], ["1.5"], ["1000000"]]) {
+      const inputs = { max_changed_lines: values };
+      const expected = values[0] === "1" ? "ready" : "invalid";
+      const base = { kind: "draft", targets: [] } as const;
+      expect(module.evaluate({ ...base, selections: [{ ref, inputs }] }, catalog).kind).toBe(expected);
+      expect(module.evaluate({
+        ...base, selections: [{ ref }], projects: { ".": { inputs: { [ref]: inputs } } },
+      }, catalog).kind).toBe(expected);
+    }
   });
 
   it("renders an empty project deterministically without blocking a new repository", async () => {

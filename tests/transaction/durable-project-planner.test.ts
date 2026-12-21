@@ -1,11 +1,9 @@
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { CodexAdapter } from "../../src/adapters/harness/codex/codex-adapter.js";
 import { InstructionProjector } from "../../src/adapters/project/instructions/instruction-projector.js";
 import { SharedSkillProjector } from "../../src/adapters/project/skills/shared-skill-projector.js";
 import { NodeRepositoryInventory } from "../../src/adapters/platform/repository-inventory/node-repository-inventory.js";
 import { FilesystemCatalog } from "../../src/catalog/filesystem-catalog.js";
-import type { ExecutableProbe } from "../../src/domain/harness/model.js";
 import { DefaultProjectProjectionCoordinator } from "../../src/domain/harness/projection-coordinator.js";
 import type { GitConfigPort } from "../../src/domain/planning/model.js";
 import { DefaultResolver } from "../../src/domain/resolution/resolver.js";
@@ -19,12 +17,6 @@ import { DesiredStateModule } from "../../src/domain/project-state/desired-state
 import { createTempRepository } from "../helpers/temp-repository.js";
 import { repositoryAssessment } from "../helpers/repository-assessment.js";
 import { registeredLanguages } from "../helpers/languages.js";
-
-const probe: ExecutableProbe = {
-  async probe() {
-    return { detected: true, path: "/test/codex", version: "test", diagnostics: [] };
-  },
-};
 
 const gitConfig: GitConfigPort = {
   async get() {
@@ -59,14 +51,12 @@ describe("DurableProjectPlanner", () => {
       });
       expect(resolution.kind).toBe("ready");
       if (resolution.kind !== "ready") return;
-      const projection = new CodexAdapter(probe).project(resolution, catalog);
       const instructions = await new InstructionProjector().project(
         resolution,
         catalog,
         snapshot,
         repositoryAssessment(snapshot),
         [harnessTargetId("codex")],
-        new Map(),
       );
       const project = new DefaultProjectProjectionCoordinator().coordinate([instructions]);
       const desired = new DesiredStateModule().evaluate(
@@ -85,7 +75,7 @@ describe("DurableProjectPlanner", () => {
         snapshot,
         catalog,
         resolution,
-        projections: [project, projection],
+        projections: [project],
         desiredBefore: null,
         lockBefore: null,
         desiredAfter: desired,
@@ -99,16 +89,15 @@ describe("DurableProjectPlanner", () => {
       expect(agentsWrite?.kind).toBe("write-file");
       if (agentsWrite?.kind === "write-file") {
         expect(agentsWrite.bytes.toString()).toMatch(
-          /^# User-owned instructions\n<!-- railguard:managed:start id="skills.mapping" -->\n## Skill routing\n/u,
+          /^# User-owned instructions\n<!-- railguard:managed:start id="workflow" -->\n## Railguard\n/u,
         );
-        expect(agentsWrite.bytes.toString()).toContain("- `design-tests`:");
-        expect(agentsWrite.bytes.toString()).toContain("- `tdd`:");
+        expect(agentsWrite.bytes.toString()).toContain(".agents/skills/<skill>/SKILL.md");
         expect(agentsWrite.bytes.toString()).toMatch(
-          /<!-- railguard:managed:end id="skills.mapping" -->\n$/u,
+          /<!-- railguard:managed:end id="workflow" -->\n$/u,
         );
       }
       expect(plan.lockAfter?.state.artifacts.find((artifact) => artifact.kind === "managed-section")).toMatchObject({
-        ownership_id: "project.instructions.skills.mapping",
+        ownership_id: "project.instructions.workflow",
         placement: "append",
         marker_style: "markdown",
       });
@@ -121,7 +110,7 @@ describe("DurableProjectPlanner", () => {
 
   it("blocks rather than adopting an unowned matching marker", async () => {
     const repository = await createTempRepository({
-      "AGENTS.md": '<!-- railguard:managed:start id="skills.mapping" -->\nforeign\n<!-- railguard:managed:end id="skills.mapping" -->\n',
+      "AGENTS.md": '<!-- railguard:managed:start id="workflow" -->\nforeign\n<!-- railguard:managed:end id="workflow" -->\n',
     });
     try {
       const catalog = await loadCatalog();
@@ -153,7 +142,6 @@ describe("DurableProjectPlanner", () => {
         snapshot,
         repositoryAssessment(snapshot),
         [harnessTargetId("codex")],
-        new Map(),
       );
       const project = new DefaultProjectProjectionCoordinator().coordinate([instructions]);
       const plan = await new DurableProjectPlanner(gitConfig).plan({
@@ -161,7 +149,7 @@ describe("DurableProjectPlanner", () => {
         snapshot,
         catalog,
         resolution,
-        projections: [project, new CodexAdapter(probe).project(resolution, catalog)],
+        projections: [project],
         desiredBefore: null,
         lockBefore: null,
         desiredAfter: desired,
@@ -201,7 +189,6 @@ describe("DurableProjectPlanner", () => {
         snapshot,
         repositoryAssessment(snapshot),
         [harnessTargetId("codex")],
-        new Map(),
       );
       const first = await new DurableProjectPlanner(gitConfig).plan({
         mode: "reconcile",

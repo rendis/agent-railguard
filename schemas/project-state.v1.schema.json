@@ -50,6 +50,21 @@
         }
       ]
     },
+    "inputs": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/inputId"
+      },
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "project": {
       "type": "object",
       "additionalProperties": false,
@@ -85,18 +100,35 @@
                 "type": "boolean"
               },
               "inputs": {
+                "$ref": "#/$defs/inputs"
+              }
+            }
+          }
+        },
+        "projects": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string",
+            "pattern": "^(?:\\.|(?![A-Za-z]:)(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000]+(?:/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000]+)*)$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "inputs"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "inputs": {
                 "type": "object",
+                "minProperties": 1,
                 "propertyNames": {
-                  "$ref": "#/$defs/inputId"
+                  "pattern": "^verification-profile:[a-z0-9]+(?:-[a-z0-9]+)*$",
+                  "type": "string"
                 },
                 "additionalProperties": {
-                  "type": "array",
-                  "minItems": 1,
-                  "uniqueItems": true,
-                  "items": {
-                    "type": "string",
-                    "minLength": 1
-                  }
+                  "$ref": "#/$defs/inputs",
+                  "minProperties": 1,
+                  "type": "object"
                 }
               }
             }
@@ -254,31 +286,6 @@
               "$ref": "#/$defs/stableId"
             }
           }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "path",
-            "pointer"
-          ],
-          "properties": {
-            "kind": {
-              "const": "json-member"
-            },
-            "path": {
-              "$ref": "#/$defs/relativePath"
-            },
-            "pointer": {
-              "type": "array",
-              "minItems": 1,
-              "items": {
-                "type": "string",
-                "minLength": 1
-              }
-            }
-          }
         }
       ]
     },
@@ -434,56 +441,6 @@
                 "markdown",
                 "hash"
               ]
-            },
-            "sources": {
-              "type": "array",
-              "minItems": 1,
-              "uniqueItems": true,
-              "items": {
-                "$ref": "#/$defs/componentRef"
-              }
-            },
-            "content_digest": {
-              "$ref": "#/$defs/sha256"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "ownership_id",
-            "target",
-            "adapter",
-            "path",
-            "pointer",
-            "sources",
-            "content_digest"
-          ],
-          "properties": {
-            "kind": {
-              "const": "json-member"
-            },
-            "ownership_id": {
-              "$ref": "#/$defs/stableId"
-            },
-            "target": {
-              "$ref": "#/$defs/stableId"
-            },
-            "adapter": {
-              "$ref": "#/$defs/stableId"
-            },
-            "path": {
-              "$ref": "#/$defs/relativePath"
-            },
-            "pointer": {
-              "type": "array",
-              "minItems": 1,
-              "items": {
-                "type": "string",
-                "minLength": 1
-              }
             },
             "sources": {
               "type": "array",

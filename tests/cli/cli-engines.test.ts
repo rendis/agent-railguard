@@ -108,18 +108,10 @@ describe("production CLI contract: pinned engines", () => {
         RAILGUARD_DOWNLOAD_URL: `file://${workspace}/missing`,
       });
       expect(unobtainable).toMatchObject({ code: 6, stdout: "Railguard 9.9.10 is available; this repository runs 9.9.9.\n" });
-      const report = await cli(["issue", "bug", "--cwd", repository.root], environment);
-      expect(report.code, report.stderr).toBe(0);
-      expect(report.stdout).toContain(`- Railguard: ${engineVersion} (this repository pins 9.9.9)`);
-      const draft = join(workspace, "issue.md");
-      await writeFile(draft, "check --changed falla en <repo>.\n");
-      expect(await cli(["issue", "--check", draft, "--cwd", repository.root], environment)).toMatchObject({ code: 0 });
-      await writeFile(draft, `Falla en ${repository.root}.\n`);
-      const leaked = await cli(["issue", "--check", draft, "--cwd", repository.root], environment);
-      expect(leaked.code).toBe(8);
-      expect(leaked.stdout).toContain(`${draft}:1:10 absolute path: ${repository.root}`);
-      expect((await cli(["issue", "bug", "--check", draft])).code).toBe(2);
-      expect((await cli(["issue", "--check", join(workspace, "missing.md")])).code).toBe(2);
+      for (const command of ["issue", "scan"]) {
+        const retired = await cli([command, "--cwd", repository.root], environment);
+        expect(retired).toMatchObject({ code: 2, stdout: "" });
+      }
       await writeFile(launcher, pinned);
 
       await mkdir(join(workspace, "cache", "railguard"), { recursive: true });

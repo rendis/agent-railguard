@@ -6,7 +6,6 @@ export function exitCodeForVerdict(verdict: CommandVerdict | string): number {
     case "PLAN_READY":
     case "SUCCEEDED":
     case "NO_CHANGES":
-    case "ALREADY_INITIALIZED":
       return 0;
     case "INVALID_INPUT":
       return 2;

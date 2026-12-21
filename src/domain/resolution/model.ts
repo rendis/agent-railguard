@@ -84,7 +84,6 @@ export interface ResolvedAssociation {
 
 export type ResolutionBlocker =
   | { readonly kind: "unknown-selection"; readonly component: ComponentRef }
-  | { readonly kind: "non-selectable-component"; readonly component: ComponentRef }
   | { readonly kind: "git-gate-without-profile"; readonly component: ComponentRef }
   | { readonly kind: "disabled-required"; readonly component: ComponentRef; readonly requiredBy: readonly ComponentRef[] }
   | {

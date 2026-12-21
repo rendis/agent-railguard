@@ -48,27 +48,11 @@ const defaultExcludedDirectories = Object.freeze([
   "vendor",
 ]);
 
-/**
- * The configuration Railguard reads and writes: its own directory, each harness adapter's
- * project surfaces and Claude Code's local settings. These stay inventoried even when Git ignores them, a directory with all it
- * holds; the rest of an ignored directory (captures, transcripts, caches) is not.
- */
+/** Keep managed roots visible even when Git ignores the surrounding directory. */
 export const inventoriedConfigurationPaths = Object.freeze([
   ".agents/skills",
-  ".claude/agents",
-  ".claude/settings.json",
-  ".claude/settings.local.json",
   ".claude/skills",
-  ".codex/agents",
-  ".codex/config.toml",
-  ".codex/hooks.json",
-  ".cursor/agents",
-  ".cursor/hooks.json",
-  ".cursor/mcp.json",
-  ".github/agents",
-  ".opencode/agents",
   ".railguard",
-  ".vscode/mcp.json",
 ]);
 
 /** Whether a path inside an ignored directory is configuration, or leads to some. */

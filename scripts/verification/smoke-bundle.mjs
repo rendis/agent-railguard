@@ -11,11 +11,14 @@ try {
   await cp(resolve("tests/fixtures/go-new"), repository, { recursive: true });
   await execute("git", ["init", "--quiet", repository]);
   const { stdout } = await execute(process.execPath, [
-    resolve("dist/cli.js"), "scan", "--cwd", repository, "--format", "json",
+    resolve("dist/cli.js"), "status", "--cwd", repository, "--format", "json",
   ], { env: { ...process.env, RAILGUARD_NO_UPDATE_CHECK: "1" } });
   const result = JSON.parse(stdout);
-  if (result.verdict !== "READY" || !result.repository?.languages?.includes("go")) {
-    throw new Error(`Bundled CLI failed its Go project scan smoke test: ${stdout}`);
+  if (
+    result.command !== "status" || result.verdict !== "READY" ||
+    !result.data?.recommendations?.length || !result.repository?.languages?.includes("go")
+  ) {
+    throw new Error(`Bundled CLI failed its Go project status smoke test: ${stdout}`);
   }
 } finally {
   await rm(repository, { recursive: true, force: true });

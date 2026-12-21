@@ -18,11 +18,14 @@ import { repositoryAssessment } from "../helpers/repository-assessment.js";
 import { registeredLanguages } from "../helpers/languages.js";
 
 describe("SharedSkillProjector", () => {
-  it("materializes one shared skill tree for compatible targets", async () => {
+  it.each([
+    { targets: ["codex", "cursor", "vscode", "opencode", "gemini"] },
+    { targets: ["gemini"] },
+  ])("materializes one shared skill tree for $targets", async ({ targets }) => {
     const repository = await createTempRepository({});
     try {
       const catalog = await loadCatalog();
-      const resolution = resolveSkill(catalog, ["codex", "cursor", "vscode", "opencode"]);
+      const resolution = resolveSkill(catalog, targets);
       const snapshot = await new NodeRepositoryInventory().snapshot(repository.root);
 
       const projection = await new SharedSkillProjector().project(
@@ -30,13 +33,13 @@ describe("SharedSkillProjector", () => {
         catalog,
         snapshot,
         repositoryAssessment(snapshot),
-        ["vscode", "codex", "cursor", "opencode"].map(harnessTargetId),
-        new Map(),
+        targets.map(harnessTargetId),
       );
 
       const paths = projection.units.map((unit) =>
         unit.kind === "artifact" && unit.intent.kind === "file" ? unit.intent.path : null,
       );
+      expect(paths).toContain(".agents/skills/tdd/SKILL.md");
       expect(paths.every((path) => path?.startsWith(".agents/skills/") === true)).toBe(true);
       expect(new Set(paths).size).toBe(paths.length);
       expect(projection.identity.capabilities).toEqual(["project.skills"]);
@@ -59,7 +62,6 @@ describe("SharedSkillProjector", () => {
         snapshot,
         repositoryAssessment(snapshot),
         [harnessTargetId("claude-code"), harnessTargetId("codex")],
-        new Map(),
       );
       const filePaths = projection.units.flatMap((unit) =>
         unit.kind === "artifact" && unit.intent.kind === "file" ? [unit.intent.path] : [],
@@ -96,7 +98,6 @@ describe("SharedSkillProjector", () => {
         snapshot,
         repositoryAssessment(snapshot),
         [harnessTargetId("claude-code"), harnessTargetId("codex")],
-        new Map(),
       );
       const artifacts = projection.units.flatMap((unit) =>
         unit.kind === "artifact" ? [unit.intent] : [],
@@ -127,7 +128,6 @@ describe("SharedSkillProjector", () => {
         snapshot,
         repositoryAssessment(snapshot),
         [harnessTargetId("claude-code")],
-        new Map(),
       );
       const paths = projection.units.flatMap((unit) =>
         unit.kind === "artifact" && unit.intent.kind === "file" ? [unit.intent.path] : [],

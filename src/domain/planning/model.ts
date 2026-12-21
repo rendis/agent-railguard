@@ -21,15 +21,6 @@ export type ArtifactIntent =
       readonly markerStyle?: "markdown" | "hash";
     }
   | {
-      /** One member of a JSON object file, addressed by object keys; the rest of the file stays foreign. */
-      readonly kind: "json-member";
-      readonly owner: ArtifactOwner;
-      readonly path: RelativePosixPath;
-      readonly pointer: readonly string[];
-      readonly value: unknown;
-      readonly mode: number;
-    }
-  | {
       readonly kind: "symlink";
       readonly owner: ArtifactOwner;
       readonly scopeRoot: RelativePosixPath;
@@ -44,26 +35,29 @@ export type ArtifactIntent =
       readonly value: string;
     };
 
-export type GitConfigValue =
+export type GitConfigValue = {
+  /** Omitted for a single checkout using the clone’s local configuration. */
+  readonly scope?: "shared" | "worktree";
+  /** Proof of activation in this scope, never inferred from the portable lock. */
+  readonly ownedPath?: string;
+  /** Effective Git value when it differs from the local setting. */
+  readonly override?: string;
+} & (
   | { readonly kind: "absent" }
   | {
       readonly kind: "value";
       readonly value: string;
-      /**
-       * For an absolute path into a worktree of this repository: the same path relative to that
-       * worktree, which is how one shared setting names every worktree's own directory.
-       */
+      /** Absolute paths are equivalent only inside the current checkout. */
       readonly worktreeRelative?: string;
-      /** The checkout is a linked worktree, so the setting is shared with every other worktree. */
-      readonly linkedWorktree?: true;
-    };
+    });
 
-/** Whether the setting names `expected`, either as is or as an absolute path into a worktree. */
+/** Whether the setting names `expected`, either as is or as an absolute path into this worktree. */
 export function hooksPathHolds(current: GitConfigValue, expected: string): boolean {
-  return current.kind === "value" && (current.value === expected || current.worktreeRelative === expected);
+  return current.override === undefined && current.kind === "value" && (current.value === expected || current.worktreeRelative === expected);
 }
 
 export interface GitConfigPort {
-  get(rootRealPath: string, key: "core.hooksPath"): Promise<GitConfigValue>;
-  set(rootRealPath: string, key: "core.hooksPath", value: string | null): Promise<void>;
+  /** Verify and roll back the exact scope chosen at planning time, even after its keys disappear. */
+  get(rootRealPath: string, key: "core.hooksPath", target?: "local" | "worktree"): Promise<GitConfigValue>;
+  set(rootRealPath: string, key: "core.hooksPath", value: GitConfigValue): Promise<void>;
 }

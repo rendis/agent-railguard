@@ -29,10 +29,16 @@ export interface DesiredSelectionDraft {
   readonly disabled?: boolean;
 }
 
+export type ProjectOverrides = Readonly<Record<string, {
+  readonly inputs: Readonly<Record<string, DesiredSelection["inputs"]>>;
+}>>;
+
 export type DesiredStateInput =
   | { readonly kind: "yaml"; readonly source: string }
+  | { readonly kind: "base"; readonly source: string; readonly guards: readonly ComponentRef[] }
   | {
       readonly kind: "draft";
+      readonly projects?: ProjectOverrides;
       readonly targets: readonly string[];
       readonly selections: readonly DesiredSelectionDraft[];
     };
@@ -60,6 +66,7 @@ export function selectionRefs(selections: readonly { readonly ref: string; reado
 
 export interface DesiredState {
   readonly schema: "railguard/project/v1";
+  readonly projects?: ProjectOverrides;
   readonly targets: readonly HarnessTargetId[];
   readonly selections: readonly DesiredSelection[];
 }
@@ -79,6 +86,7 @@ export type DesiredStateResult =
 
 interface ProjectEnvelope {
   readonly schema: "railguard/project/v1";
+  readonly projects?: ProjectOverrides;
   readonly targets: readonly string[];
   readonly selections: readonly DesiredSelectionDraft[];
 }
@@ -129,8 +137,30 @@ export class DesiredStateModule {
         continue;
       }
       const definitions = component.kind === "verification-profile" ? component.inputs : [];
-      const normalizedInputs = normalizeInputs(ref, candidate.inputs ?? {}, definitions, diagnostics);
+      // Recover the prior guards even when the proposed change fixes another profile's inputs.
+      const inputs = input.kind === "base" && !input.guards.includes(ref) ? {} : candidate.inputs;
+      const normalizedInputs = normalizeInputs(ref, inputs ?? {}, definitions, diagnostics);
       selections.push(Object.freeze({ ref, inputs: normalizedInputs }));
+    }
+
+    const projects: [string, ProjectOverrides[string]][] = [];
+    const overrides = input.kind === "base" ? undefined : decoded.value.projects;
+    for (const [root, project] of Object.entries(overrides ?? {}).sort(([a], [b]) => compareUtf8(a, b))) {
+      const inputs: [string, DesiredSelection["inputs"]][] = [];
+      for (const [key, values] of Object.entries(project.inputs).sort(([a], [b]) => compareUtf8(a, b))) {
+        const ref = componentRef(key);
+        const profile = components.get(ref);
+        if (profile?.kind !== "verification-profile") {
+          diagnostics.push(projectDiagnostic("project-state.component-unknown", `Unknown profile ${ref} for project ${root}.`, [root, ref], [ref]));
+          continue;
+        }
+        if (selections.some((selection) => selection.ref === ref && selection.disabled)) {
+          diagnostics.push(projectDiagnostic("project-state.disabled-inputs", `Disabled profile ${ref} takes no inputs for ${root}.`, [root, ref], [ref]));
+          continue;
+        }
+        inputs.push([ref, normalizeInputs(ref, values, profile.inputs, diagnostics)]);
+      }
+      projects.push([root, Object.freeze({ inputs: Object.freeze(Object.fromEntries(inputs)) })]);
     }
 
     if (diagnostics.length > 0) return invalid(diagnostics);
@@ -138,6 +168,7 @@ export class DesiredStateModule {
     const state: DesiredState = Object.freeze({
       schema: "railguard/project/v1",
       targets: Object.freeze(targets),
+      ...(projects.length === 0 ? {} : { projects: Object.freeze(Object.fromEntries(projects)) }),
       selections: Object.freeze(selections),
     });
     const bytes = new ReadonlyBytes(Buffer.from(render(state), "utf8"));
@@ -157,7 +188,7 @@ function decodeInput(input: DesiredStateInput):
   if (input.kind === "draft") {
     return {
       kind: "ready",
-      value: { schema: "railguard/project/v1", targets: input.targets, selections: input.selections },
+      value: { schema: "railguard/project/v1", targets: input.targets, selections: input.selections, projects: input.projects },
     };
   }
   const parsed = parseSafeYaml(input.source);
@@ -230,17 +261,30 @@ function render(state: DesiredState): string {
   for (const selection of state.selections) {
     lines.push(`  - ref: ${selection.ref}`);
     if (selection.disabled === true) lines.push("    disabled: true");
-    const inputs = Object.entries(selection.inputs);
-    if (inputs.length > 0) {
+    if (Object.keys(selection.inputs).length > 0) {
       lines.push("    inputs:");
-      for (const [id, values] of inputs) {
-        lines.push(`      ${id}:`);
-        for (const value of values) lines.push(`        - ${JSON.stringify(value)}`);
-      }
+      renderInputs(lines, selection.inputs, "      ");
     }
   }
   if (state.selections.length === 0) lines[lines.length - 1] = "selections: []";
+  if (state.projects) {
+    lines.push("projects:");
+    for (const [root, project] of Object.entries(state.projects)) {
+      lines.push(`  ${JSON.stringify(root)}:`, "    inputs:");
+      for (const [ref, inputs] of Object.entries(project.inputs)) {
+        lines.push(`      ${ref}:`);
+        renderInputs(lines, inputs, "        ");
+      }
+    }
+  }
   return `${lines.join("\n")}\n`;
+}
+
+function renderInputs(lines: string[], inputs: DesiredSelection["inputs"], indent: string): void {
+  for (const [id, values] of Object.entries(inputs)) {
+    lines.push(`${indent}${id}:`);
+    for (const value of values) lines.push(`${indent}  - ${JSON.stringify(value)}`);
+  }
 }
 
 function schemaDiagnostic(errors: readonly ErrorObject[] | null | undefined): Diagnostic {

@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 
-export function addDetailedHelp(root: Command, catalogCommand: Command, mcpCommand: Command): void {
+export function addDetailedHelp(root: Command, catalogCommand: Command): void {
   root.addHelpText("after", `
 Interactive use:
   railguard [--cwd REPOSITORY] [--source LOCAL_CHECKOUT]
@@ -17,27 +17,21 @@ Content source precedence:
   3. the content embedded in this railguard release
 
 Component references:
-  skill:NAME | mcp:NAME | verification-profile:NAME | git-gate:NAME |
-  agent-hook:NAME | pack:NAME | agent:NAME
+  skill:NAME | verification-profile:NAME | git-gate:NAME | pack:NAME
 Harness targets:
-  codex | claude-code | opencode | cursor | vscode
+  codex | claude-code | opencode | cursor | vscode | gemini
 
 Project content update:
   railguard sync --check|--plan-only|--yes reconciles skills, configurations, managed
   sections and hooks in the repository with the current content.
 Engine update:
-  Each configured repository pins its engine in .railguard/bin/railguard, and a global
-  railguard runs every command but update and issue with that pinned version.
-  railguard update --check|--plan-only|--yes
-  moves the repository to the latest release; railguard self-update [--check] replaces the
-  global command itself with it. railguard versions lists the engines cached on this machine and
-  railguard versions --remove VERSION... --yes deletes the ones no repository needs. A notice on stderr reports a newer release, checked once a day in
-  the background (disabled in CI or with RAILGUARD_NO_UPDATE_CHECK=1).
-
-Reporting:
-  railguard issue bug|improvement prints the guide and template for a GitHub issue that
-  describes Railguard without any project, company or personal data; railguard issue
-  --check DRAFT finds the data a machine can recognize before it is published.
+  The global command uses the version pinned in .railguard/bin/railguard except for
+  update, self-update and versions.
+  railguard update --check|--plan-only|--yes checks, previews or updates the repository pin.
+  railguard self-update [--check] replaces the global command. Use --check to preview.
+  railguard versions lists cached engines. railguard versions --remove VERSION... --yes
+  deletes the selected versions. Keep the ones you need offline.
+  Daily release notices go to stderr. CI or RAILGUARD_NO_UPDATE_CHECK=1 disables them.
 
 Exit codes:
   0 ready/succeeded/no changes; 2 invalid input; 3 invalid scope; 4 readiness blocked;
@@ -46,33 +40,29 @@ Exit codes:
 
 Run railguard COMMAND --help for exact effects and examples.`);
 
-  command(root, "scan").addHelpText("after", commonReadHelp(`
-Examples:
-  railguard scan --cwd . --format json
-  railguard --source ../agent-railguard scan --cwd . --format ndjson
-
-Effect: loads current project content, then observes the real repository.
-No repository mutation is attempted.`));
   command(root, "status").addHelpText("after", commonReadHelp(`
 Examples:
   railguard status --cwd . --format json
+  railguard --source ../agent-railguard status --cwd . --format ndjson
 
-Effect: compares Desired, Lock and real managed artifacts against current content.
+Effect: shows detected stacks, harnesses and recommended components, then reports managed
+file drift and readiness. Exit codes: 0 ready, 4 readiness blocked, 5 inspection blocked.
 No repository mutation is attempted.`));
   command(root, "init").addHelpText("after", mutationHelp(`
 Component references use TYPE:NAME. Harness targets are codex, claude-code, opencode,
-cursor and vscode. --set uses COMPONENT.INPUT=JSON_STRING_ARRAY.
+cursor, vscode and gemini. Set --harness on first use. Later runs keep the existing targets.
+--set uses COMPONENT.INPUT=JSON_STRING_ARRAY.
 
 Examples:
   railguard init --recommended --harness codex --plan-only --format json
-  railguard init --add skill:tdd mcp:context7 --harness codex claude-code --yes
+  railguard init --add skill:tdd --harness codex claude-code --yes
 
-Effect: initializes an uninitialized repository from direct selections plus dependencies.
+Effect: adds selections and harnesses, keeping existing settings unless changed by --set.
 No prompt is opened; use --plan-only for Review or --yes for the exact approved plan.`));
   command(root, "plan").addHelpText("after", commonReadHelp(`
 Examples:
   railguard plan --add skill:tdd --harness codex --format json
-  railguard plan --remove mcp:context7 --out /tmp/railguard-plan.json
+  railguard plan --remove skill:tdd --out /tmp/railguard-plan.json
 
 Effect: creates a reviewable plan from current content and real repository state. --out
 must be outside the target repository and never overwrites an existing file.`));
@@ -93,15 +83,12 @@ Examples:
   railguard sync --check --format json
   railguard sync --plan-only --format json
   railguard sync --yes --format ndjson
+  railguard sync --repair --plan-only
 
 Effect: loads current project content, resolves installed selections, then checks,
-reviews or transactionally applies the resulting repository changes.`));
-  command(root, "repair").addHelpText("after", mutationHelp(`
-Examples:
-  railguard repair --plan-only --format json
-  railguard repair --yes --format ndjson
-
-Effect: restores only drifted Railguard-owned files, blocks and managed sections.`));
+reviews or transactionally applies the resulting repository changes. Use --repair to
+restore drifted managed files and sections. In a fresh clone, review --plan-only
+before activating the declared Git hooks with --yes.`));
   command(root, "update").addHelpText("after", `
 Examples:
   railguard update --check
@@ -137,21 +124,6 @@ marking the version this repository pins, the running one and the latest release
 without --yes only reports what it would delete; a launcher downloads a removed version again
 when a repository needs it. Exit codes: 0 listed or removed; 2 invalid input or a version that
 is not cached; 6 removal available (without --yes).`);
-  command(root, "issue").addHelpText("after", `
-Examples:
-  railguard issue bug
-  railguard issue improvement
-  railguard issue --check /tmp/issue.md
-
-Effect: with a kind, prints the reporting guide, the GitHub issue template of that kind and
-the Railguard version and platform. The issue must hold no company, project, person, path or
-secret, and an agent publishes it only after a person approves the draft.
---check finds in a draft the repository's and the person's names known to Git, emails,
-absolute paths, internal URLs, IP addresses, secrets and commits of the repository. It
-cannot recognize every company or project name, so a person still reads the draft.
-Nothing is sent anywhere.
-
-Exit codes: 0 no finding; 2 invalid input or unreadable draft; 8 findings.`);
   command(root, "doctor").addHelpText("after", commonReadHelp(`
 Examples:
   railguard doctor --cwd . --format json
@@ -166,38 +138,17 @@ Examples:
   railguard ${stage}
 
 Effect: runs the ${stage === "check" ? "fast checks" : "checks of both stages"} of every selected verification profile.
-With --changed each check judges only what changed since the merge-base with the default
-branch (or --base); a repository with commits but no resolvable base is blocked. --staged
-narrows it to what is staged for the next commit, as the pre-commit hook runs it: unstaged
-edits and untracked files are left out and file content comes from the index, while code tools
-such as tests still run on the working tree. The commit-msg hook runs change-integrity on the same
-staged change with --git-hook commit-msg --commit-message <file>, so a Railguard-Justify trailer
-in the message of the commit that carries a change justifies it; the pre-commit hook leaves that
-check to it.
-
-Profiles such as change-guard only check changes. Run railguard ${stage} --changed for those
-profiles. Railguard generates .railguard/verify.sh only for whole-repository steps and
-runs those steps without --changed. A missing or stale required script blocks the run
-until railguard sync --yes regenerates it. No repository mutation is attempted.
+${stage === "check" ? "The default is --changed." : "By default verify runs whole-repository checks and change checks."}
+With --changed, compare the working tree with the default branch's merge-base.
+Use --staged to read the index. The commit hook compares it with HEAD (--staged --base HEAD).
+Keep the inputs of directly changed units clean. With other edits pending, workspace
+tools use a temporary checkout of the index. Change checks include change-guard when selected.
+Full verification needs the current .railguard/verify.sh when whole-repository checks
+are selected. Run railguard sync --yes after changing the project configuration.
 
 Exit codes: 0 passed; 2 invalid input; 4 a check could not run; 5 blocked; 8 a check failed.
 Output: --format text|json (railguard/verification-report/v1).`);
   }
-  command(root, "gate").addHelpText("after", `
-Examples:
-  railguard gate --pull-request 42 --base origin/main
-  railguard gate --pull-request 42 --base "$BASE_SHA" --format json
-
-Effect: judges the pull request's change with the checks whose findings a person may accept
-(change-integrity, change-size and secret-exposure) and reads its reviews from GitHub with
-GITHUB_TOKEN (the job needs pull-requests: read) or the gh login. A finding that a commit asked a
-person to accept with a Railguard-Request trailer passes only when a configured approver
-approved the pull request's head commit; the pull request's author, bots and approvals of an
-earlier commit never count. A finding with no request, or no approval, fails. The checkout
-must be the pull request's head with full history. Nothing is written to GitHub or to the repository.
-
-Exit codes: 0 passed; 2 invalid input; 4 a check could not run; 5 blocked; 8 a finding is not accepted.
-Output: --format text|json (railguard/verification-report/v1, with pull_request).`);
   catalogCommand.addHelpText("after", `
 Reads the current verified project-content source. Use --source <path> globally to
 inspect a local authoring checkout.
@@ -206,44 +157,15 @@ Examples:
   railguard catalog list --format json
   railguard catalog show skill:tdd --format json`);
   command(catalogCommand, "list").addHelpText("after", commonReadHelp(`
-Types: skill, mcp, verification-profile, git-gate, agent-hook, pack, agent.
+Types: skill, verification-profile, git-gate, pack.
 
 Examples:
   railguard catalog list --type skill --format json`));
   command(catalogCommand, "show").addHelpText("after", commonReadHelp(`
 Examples:
-  railguard catalog show mcp:context7 --format json
+  railguard catalog show skill:tdd --format json
 
 Effect: returns version, trust, applicability and declared relations for one component.`));
-  mcpCommand.addHelpText("after", `
-Authentication is user-scoped and owned by each harness. These commands never read or
-persist OAuth credentials and never change project materialization.
-
-Examples:
-  railguard mcp status mcp:atlassian-rovo --harness codex --format json
-  railguard mcp login mcp:atlassian-rovo --harness codex claude-code --yes --format ndjson
-  railguard mcp logout mcp:atlassian-rovo --harness codex --yes --format json`);
-  command(mcpCommand, "status").addHelpText("after", commonReadHelp(`
-Examples:
-  railguard mcp status mcp:atlassian-rovo --harness codex opencode --format json
-
-Effect: checks the configured project MCP through each harness adapter. If the harness
-does not expose a stable read-only status command, returns authentication-unknown with
-an exact native action instead of inferring success from project state.`));
-  command(mcpCommand, "login").addHelpText("after", commonReadHelp(`
-Examples:
-  railguard mcp login mcp:atlassian-rovo --harness codex --yes --format ndjson
-  railguard mcp login mcp:atlassian-rovo --harness claude-code --format json
-
-Effect: without --yes, reports what would be required. With --yes, runs only documented
-native CLI activation where available (Codex, Claude Code, OpenCode and Cursor Agent when
-installed). UI-owned flows remain action_required; Railguard never automates harness UI.`));
-  command(mcpCommand, "logout").addHelpText("after", commonReadHelp(`
-Examples:
-  railguard mcp logout mcp:atlassian-rovo --harness codex opencode --yes --format json
-
-Effect: invokes or describes explicit harness-native logout. It does not uninstall the
-MCP, edit project files or claim that Atlassian organization consent was revoked.`));
 }
 
 function command(parent: Command, name: string): Command {

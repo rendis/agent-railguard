@@ -17,6 +17,7 @@ import type {
   StoredLockResult,
 } from "../../../domain/project-state/store.js";
 import {
+  ReadonlyBytes,
   compareUtf8,
   relativePosixPath,
   type Diagnostic,
@@ -41,7 +42,10 @@ export class NodeProjectStateStore implements ProjectStateReader {
     const stored = await readStateFile(root, "project.yaml");
     if (stored.kind === "absent") return stored;
     if (stored.kind === "unsafe") return unsafeDesired(stored.evidence);
-    return this.#desired.evaluate({ kind: "yaml", source: stored.source }, catalog);
+    const desired = this.#desired.evaluate({ kind: "yaml", source: stored.source }, catalog);
+    if (desired.kind !== "ready") return desired;
+    // Planning compares the scanned file to its original bytes. The digest identifies normalized intent.
+    return Object.freeze({ ...desired, bytes: new ReadonlyBytes(Buffer.from(stored.source)) });
   }
 
   public async loadLock(root: string, context: LockDecodeContext): Promise<StoredLockResult> {

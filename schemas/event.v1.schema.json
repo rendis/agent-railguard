@@ -38,7 +38,7 @@
         },
         "recommendations": {
           "type": "array",
-          "items": { "$ref": "#/$defs/recommendation" }
+          "items": { "$ref": "urn:railguard:schema:command-result:v1#/$defs/recommendation" }
         },
         "diagnostics": {
           "type": "array",
@@ -99,16 +99,6 @@
       },
       "required": ["type", "receipt"],
       "unevaluatedProperties": false
-    },
-    {
-      "type": "object",
-      "allOf": [{ "$ref": "#/$defs/base" }],
-      "properties": {
-        "type": { "const": "mcp-session-result" },
-        "result": { "$ref": "#/$defs/mcpSessionAggregate" }
-      },
-      "required": ["type", "result"],
-      "unevaluatedProperties": false
     }
   ],
   "$defs": {
@@ -128,8 +118,7 @@
             "scan-result",
             "draft-resolved",
             "plan-ready",
-            "receipt",
-            "mcp-session-result"
+            "receipt"
           ]
         }
       }
@@ -144,7 +133,6 @@
         "reviewing",
         "applying",
         "verifying",
-        "authenticating",
         "receipted",
         "blocked",
         "cancelled"
@@ -170,21 +158,6 @@
         "total": { "type": "integer", "minimum": 0 }
       }
     },
-    "recommendation": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["ref", "version", "reasons"],
-      "properties": {
-        "ref": {
-          "$ref": "urn:railguard:schema:command-result:v1#/$defs/componentRef"
-        },
-        "version": { "type": "string", "minLength": 1 },
-        "reasons": {
-          "type": "array",
-          "items": { "type": "string", "minLength": 1 }
-        }
-      }
-    },
     "catalogItem": {
       "type": "object",
       "additionalProperties": false,
@@ -196,13 +169,9 @@
         "kind": {
           "enum": [
             "skill",
-            "mcp-integration",
             "verification-profile",
             "git-gate",
-            "agent-hook",
-            "instruction-fragment",
-            "pack",
-            "agent"
+            "pack"
           ]
         },
         "version": { "type": "string", "minLength": 1 },
@@ -221,14 +190,10 @@
           "enum": [
             "passive",
             "project-write",
-            "local-git-execution",
-            "local-agent-execution",
-            "third-party-network",
-            "agent-instruction"
+            "local-git-execution"
           ]
         },
         "recommended": { "type": "boolean" },
-        "mcpAuth": { "enum": ["none", "oauth"] },
         "gitGate": {
           "type": "object",
           "additionalProperties": false,
@@ -269,23 +234,6 @@
           }
         },
         "blocked": { "type": "boolean" }
-      }
-    },
-    "mcpSessionAggregate": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["operation", "component", "results"],
-      "properties": {
-        "operation": { "enum": ["inspect", "login", "logout"] },
-        "component": {
-          "$ref": "urn:railguard:schema:command-result:v1#/$defs/componentRef"
-        },
-        "results": {
-          "type": "array",
-          "items": {
-            "$ref": "urn:railguard:schema:command-result:v1#/$defs/mcpSessionResult"
-          }
-        }
       }
     }
   }

@@ -1,9 +1,4 @@
-/** Markdown files, Go helpers and the install script imported as text; esbuild and vitest load them with a text loader. */
-declare module "*.md" {
-  const text: string;
-  export default text;
-}
-
+/** Go helpers and the install script are loaded as text by esbuild and vitest. */
 declare module "*.go" {
   const text: string;
   export default text;

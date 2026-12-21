@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { encodePublicResult } from "../application/serialization/public-contracts.js";
+import { harnessSummary } from "../interaction/session-views.js";
 import type { DiagnosticView, InteractionTask } from "../interaction/model.js";
 import type {
   CommandName,
@@ -98,6 +99,11 @@ function renderHumanResult(result: CommandResultEnvelope): string {
     lines.push(
       `State: ${result.repository.management} · ${result.repository.integrity} · ${result.repository.readiness}`,
     );
+    if (result.data?.kind === "status") {
+      const { harnesses, installed_targets, management } = result.repository;
+      lines.push(`Harnesses: ${harnessSummary(harnesses, installed_targets, management !== "uninitialized").join(" · ")}`);
+      lines.push(`Recommended: ${result.data.recommendations.map(({ ref }) => ref).join(", ") || "none"}`);
+    }
   }
   if (result.plan !== null) {
     lines.push(`Plan: ${result.plan.plan_id}`);
@@ -130,12 +136,6 @@ function renderHumanResult(result: CommandResultEnvelope): string {
   } else if (result.data?.kind === "doctor") {
     for (const check of result.data.checks) {
       lines.push(`  ${check.status.padEnd(7)} ${check.id} — ${check.message}`);
-    }
-  } else if (result.data?.kind === "mcp-session") {
-    lines.push(`MCP: ${result.data.component} · ${result.data.operation}`);
-    for (const target of result.data.results) {
-      lines.push(`  ${target.target.padEnd(12)} ${target.state} — ${target.message}`);
-      if (target.action !== null) lines.push(`    Next: ${target.action.description}`);
     }
   }
   for (const diagnostic of result.diagnostics) {

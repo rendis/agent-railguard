@@ -3,9 +3,9 @@ import type {
   ComponentSelectionDraft,
   ScanResult,
 } from "../application/model.js";
+import { selectionRefs } from "../domain/project-state/desired-state.js";
 import type { DurableApplyResult, DurableProjectPlan } from "../domain/transaction/model.js";
 import type { RecommendationSet } from "../domain/recommendation/model.js";
-import type { CatalogComponent } from "../domain/catalog/model.js";
 import type { ResolutionResult } from "../domain/resolution/model.js";
 import {
   compareUtf8,
@@ -48,7 +48,7 @@ export function repositoryView(
           ? "available"
           : "unknown",
     installedDirectSelections: Object.freeze(
-      scan.desired?.state.selections.map((selection) => selection.ref) ?? [],
+      selectionRefs(scan.desired?.state.selections ?? []).direct,
     ),
     installedComponents: Object.freeze(
       scan.lock?.state.components.map((component) => component.ref) ?? [],
@@ -69,6 +69,25 @@ export function repositoryView(
       ),
     ),
   });
+}
+
+export function harnessSummary(
+  harnesses: RepositoryView["harnesses"],
+  targets: readonly HarnessTargetId[],
+  managed: boolean,
+): string[] {
+  const configured = new Set(managed ? targets : []);
+  const harnessGroups = [
+    { label: "configured", ids: harnesses.filter((harness) => configured.has(harness.id)) },
+    {
+      label: managed ? "detected, not configured" : "detected",
+      ids: harnesses.filter((harness) => harness.detected && !configured.has(harness.id)),
+    },
+    { label: "not detected", ids: harnesses.filter((harness) => !harness.detected && !configured.has(harness.id)) },
+  ]
+    .filter((group) => group.ids.length > 0)
+    .map((group) => `${group.ids.map((harness) => harness.id).join(", ")} (${group.label})`);
+  return harnessGroups.length === 0 ? ["none"] : harnessGroups;
 }
 
 export function blockedRepositoryView(
@@ -117,12 +136,7 @@ export function catalogItemViews(
     recommendations?.candidates.map((candidate) => candidate.ref) ?? [],
   );
   return Object.freeze(
-    scan.catalog.components
-      .filter(
-        (component): component is Exclude<CatalogComponent, { readonly kind: "instruction-fragment" }> =>
-          component.kind !== "instruction-fragment",
-      )
-      .map((component) => {
+    scan.catalog.components.map((component) => {
       const provider = component.kind === "git-gate"
         ? component.relations.find((relation) => relation.kind === "requires")?.target
         : undefined;
@@ -135,7 +149,6 @@ export function catalogItemViews(
         impact: componentImpact(component),
         trust: component.trust,
         recommended: recommended.has(component.ref),
-        ...(component.kind === "mcp-integration" ? { mcpAuth: component.auth.type } : {}),
         ...(component.kind === "git-gate" && provider !== undefined
           ? {
               gitGate: Object.freeze({
@@ -146,7 +159,7 @@ export function catalogItemViews(
             }
           : {}),
       });
-      }),
+    }),
   );
 }
 
@@ -156,7 +169,7 @@ export function draftView(
   targets: readonly HarnessTargetId[],
 ): DraftView {
   return Object.freeze({
-    directSelections: Object.freeze(selections.map((selection) => selection.ref)),
+    directSelections: Object.freeze(selectionRefs(selections).direct),
     selectionInputs: selections,
     targets: Object.freeze([...targets]),
     components: Object.freeze(

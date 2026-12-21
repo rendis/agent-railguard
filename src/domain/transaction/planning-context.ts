@@ -57,6 +57,7 @@ export function planningDiagnostic(
   evidence: readonly string[],
   message: string,
   impact: string,
+  action = "Resolve the reported collision or unsafe evidence, then generate a new plan.",
 ): Diagnostic {
   return Object.freeze({
     code,
@@ -67,7 +68,7 @@ export function planningDiagnostic(
     message,
     evidence: Object.freeze([...evidence].sort(compareUtf8)),
     impact,
-    action: "Resolve the reported collision or unsafe evidence, then generate a new plan.",
+    action,
   });
 }
 

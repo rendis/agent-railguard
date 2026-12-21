@@ -1,5 +1,5 @@
+import { planVerification } from "../../../domain/verification/plan.js";
 import type {
-  CatalogAgentHookComponent,
   CatalogComponent,
   CatalogGitGateComponent,
   CatalogSnapshot,
@@ -11,13 +11,12 @@ import type { ArtifactIntent } from "../../../domain/planning/model.js";
 import type {
   ProjectArtifactProjector,
   ProjectProjection,
-  ProjectSelectionInputs,
+  ProjectConfiguration,
   GitHookInventory,
 } from "../../../domain/project/model.js";
 import type { CheckProvider } from "../../../domain/verification/checks.js";
 import {
-  planFullSteps,
-  profileInputs,
+  fullSteps,
   renderVerifyScript,
   verifyScriptPath,
 } from "../../../domain/verification/verify-script.js";
@@ -27,7 +26,6 @@ import {
   ReadonlyBytes,
   compareDiagnostics,
   compareUtf8,
-  componentRef,
   relativePosixPath,
   harnessTargetId,
   semVer,
@@ -38,7 +36,7 @@ import {
   projectProjectionTargetId,
   type ProjectedUnit,
 } from "../../../domain/projection/model.js";
-import { engineUnavailable, launcherBody, launcherPath, type EngineRelease } from "./launcher.js";
+import { launcherBody, launcherPath, type EngineRelease } from "./launcher.js";
 
 export class QualityProjector implements ProjectArtifactProjector {
   readonly #executableProbe: ExecutableProbe;
@@ -64,7 +62,7 @@ export class QualityProjector implements ProjectArtifactProjector {
     snapshot: RepositorySnapshot,
     assessment: RepositoryAssessmentResult,
     _targets: readonly HarnessTargetId[],
-    selectionInputs: ProjectSelectionInputs,
+    configuration: ProjectConfiguration,
   ): Promise<ProjectProjection> {
     const byRef = new Map(catalog.components.map((component) => [component.ref, component]));
     const components = resolution.components
@@ -77,13 +75,7 @@ export class QualityProjector implements ProjectArtifactProjector {
     const gates = components.filter(
       (component): component is CatalogGitGateComponent => component.kind === "git-gate",
     );
-    const agentHooks = components.filter(
-      (component): component is CatalogAgentHookComponent => component.kind === "agent-hook",
-    );
-    const stopHooks = agentHooks.filter((hook) => hook.event === "stop");
-    const guardHooks = agentHooks.filter((hook) => hook.event === "pre-action");
-    const editHooks = agentHooks.filter((hook) => hook.event === "post-edit");
-    if (profiles.length === 0 && gates.length === 0 && agentHooks.length === 0) {
+    if (profiles.length === 0 && gates.length === 0) {
       return emptyProjection();
     }
 
@@ -121,9 +113,13 @@ export class QualityProjector implements ProjectArtifactProjector {
         mode: 0o755,
       }),
     ];
-    const fullSteps = planFullSteps(profiles, assessment.projectUnits, selectionInputs, this.#checkProviders);
-    const scriptSources = [...new Set(fullSteps.filter((step) => step.full.kind === "script").map((step) => step.profile))];
-    const verifyScript = renderVerifyScript(fullSteps);
+    const { selections, projects } = configuration.state;
+    const inputs = new Map(selections.map(selection => [selection.ref, selection.inputs]));
+    const plan = planVerification(profiles, assessment.projectUnits, inputs, projects);
+    const steps = fullSteps(plan, this.#checkProviders);
+    const scriptSources = plan.diagnostics.length ? profiles.map(p => p.ref)
+      : [...new Set(steps.filter(step => step.full.kind === "script").map(step => step.profile))];
+    const verifyScript = renderVerifyScript(steps, plan.diagnostics, configuration.bytes);
     if (verifyScript !== null) {
       intents.push(
         Object.freeze({
@@ -137,65 +133,15 @@ export class QualityProjector implements ProjectArtifactProjector {
       );
     }
     for (const [event, eventGates] of groupGatesByEvent(gates)) {
-      // A commit gate has two hooks: the commit's message exists only after pre-commit.
-      for (const hook of event === "pre-commit" ? ["pre-commit", "commit-msg"] as const : [event]) {
-        intents.push(
-          Object.freeze({
-            kind: "file",
-            owner: `git-gates:${hook}`,
-            scopeRoot: relativePosixPath(".railguard/hooks"),
-            path: relativePosixPath(`.railguard/hooks/${hook}`),
-            bytes: new ReadonlyBytes(
-              Buffer.from(hook === "commit-msg" ? commitMessageHookBody(eventGates) : hookBody(event, eventGates), "utf8"),
-            ),
-            mode: 0o755,
-          }),
-        );
-      }
-    }
-    if (stopHooks.length > 0) {
       intents.push(
         Object.freeze({
           kind: "file",
-          owner: "agent-hooks:stop",
-          scopeRoot: relativePosixPath(".railguard/agent-hooks"),
-          path: relativePosixPath(agentStopScriptPath),
-          bytes: new ReadonlyBytes(Buffer.from(agentStopBody(stopHooks), "utf8")),
-          mode: 0o755,
-        }),
-        Object.freeze({
-          kind: "file",
-          owner: "agent-hooks:session-start",
-          scopeRoot: relativePosixPath(".railguard/agent-hooks"),
-          path: relativePosixPath(agentSessionStartScriptPath),
-          bytes: new ReadonlyBytes(Buffer.from(agentSessionStartBody(), "utf8")),
-          mode: 0o755,
-        }),
-      );
-    }
-    if (editHooks.length > 0) {
-      intents.push(
-        Object.freeze({
-          kind: "file",
-          owner: "agent-hooks:edit",
-          scopeRoot: relativePosixPath(".railguard/agent-hooks"),
-          path: relativePosixPath(agentEditScriptPath),
-          bytes: new ReadonlyBytes(Buffer.from(agentEditBody(), "utf8")),
-          mode: 0o755,
-        }),
-      );
-    }
-    if (guardHooks.length > 0) {
-      const changeGuard = profiles.find((profile) => profile.ref === changeGuardRef);
-      const inputs = changeGuard === undefined ? undefined : profileInputs(changeGuard, selectionInputs.get(changeGuard.ref));
-      const body = agentGuardBody(inputs?.protected_paths ?? [], inputs?.go_complexity_ranges ?? []);
-      intents.push(
-        Object.freeze({
-          kind: "file",
-          owner: "agent-hooks:guard",
-          scopeRoot: relativePosixPath(".railguard/agent-hooks"),
-          path: relativePosixPath(agentGuardScriptPath),
-          bytes: new ReadonlyBytes(Buffer.from(body, "utf8")),
+          owner: `git-gates:${event}`,
+          scopeRoot: relativePosixPath(".railguard/hooks"),
+          path: relativePosixPath(`.railguard/hooks/${event}`),
+          bytes: new ReadonlyBytes(
+            Buffer.from(hookBody(event, eventGates), "utf8"),
+          ),
           mode: 0o755,
         }),
       );
@@ -226,7 +172,7 @@ export class QualityProjector implements ProjectArtifactProjector {
         return Object.freeze({
           kind: "artifact",
           ownershipId: "project.launcher",
-          sources: Object.freeze([...profiles, ...gates, ...agentHooks].map((component) => component.ref)),
+          sources: Object.freeze([...profiles, ...gates].map((component) => component.ref).sort(compareUtf8)),
           intent,
         });
       }
@@ -238,46 +184,10 @@ export class QualityProjector implements ProjectArtifactProjector {
           intent,
         });
       }
-      if (intent.path === agentStopScriptPath) {
-        return Object.freeze({
-          kind: "artifact",
-          ownershipId: "project.agent-hook.stop",
-          sources: Object.freeze(stopHooks.map((hook) => hook.ref)),
-          intent,
-        });
-      }
-      if (intent.path === agentSessionStartScriptPath) {
-        return Object.freeze({
-          kind: "artifact",
-          ownershipId: "project.agent-hook.session-start",
-          sources: Object.freeze(stopHooks.map((hook) => hook.ref)),
-          intent,
-        });
-      }
-      if (intent.path === agentEditScriptPath) {
-        return Object.freeze({
-          kind: "artifact",
-          ownershipId: "project.agent-hook.edit",
-          sources: Object.freeze(editHooks.map((hook) => hook.ref)),
-          intent,
-        });
-      }
-      if (intent.path === agentGuardScriptPath) {
-        const changeGuard = profiles.some((profile) => profile.ref === changeGuardRef) ? [componentRef(changeGuardRef)] : [];
-        return Object.freeze({
-          kind: "artifact",
-          ownershipId: "project.agent-hook.guard",
-          sources: Object.freeze([...guardHooks.map((hook) => hook.ref), ...changeGuard].sort(compareUtf8)),
-          intent,
-        });
-      }
       const sources = intentSources(intent, gates);
       return Object.freeze({
         kind: "artifact",
-        ownershipId:
-          intent.kind === "managed-section"
-            ? `project.${intent.sectionId}`
-            : `project.git-gate.${intent.path.slice(".railguard/hooks/".length)}`,
+        ownershipId: `project.git-gate.${intent.path.slice(".railguard/hooks/".length)}`,
         sources: Object.freeze(sources),
         intent,
       });
@@ -312,8 +222,7 @@ function intentSources(
   gates: readonly CatalogGitGateComponent[],
 ): readonly ComponentRef[] {
   if (intent.kind === "file") {
-    const hook = intent.path.slice(".railguard/hooks/".length);
-    const event = hook === "commit-msg" ? "pre-commit" : hook;
+    const event = intent.path.slice(".railguard/hooks/".length);
     const sources = gates.filter((gate) => gate.event === event).map((gate) => gate.ref);
     if (sources.length > 0) return sources;
   }
@@ -341,140 +250,79 @@ function groupGatesByEvent(
     ] as const);
 }
 
-const agentStopScriptPath = ".railguard/agent-hooks/stop";
-const agentGuardScriptPath = ".railguard/agent-hooks/guard";
-const agentSessionStartScriptPath = ".railguard/agent-hooks/session-start";
-const agentEditScriptPath = ".railguard/agent-hooks/edit";
+// Verification runs against this checkout. Refuse to attest a different commit or a dirty tree.
+// Git supplies the previous destination object, even for pushes without a tracking branch.
+const pushScope = [
+  'if [ "$#" -gt 0 ]; then',
+  '  base=',
+  '  new=',
+  '  while read -r local_ref oid remote_ref remote_oid; do',
+  '    case "$oid" in *[!0]*) ;; *) continue ;; esac',
+  '    commit=$(git rev-parse --verify "$oid^{commit}") || exit 1',
+  '    head=$(git rev-parse --verify HEAD) || exit 1',
+  '    if [ "$commit" != "$head" ]; then',
+  '      echo "Railguard: check out $local_ref before pushing it. Only HEAD can be verified." >&2',
+  '      exit 1',
+  '    fi',
+  '    case "$remote_oid" in *[!0]*) ;; *) new=$remote_oid; continue ;; esac',
+  '    previous=$(git rev-parse --quiet --verify "$remote_oid^{commit}") || {',
+  '      echo "Railguard: fetch $remote_ref before pushing. Its previous commit is unavailable." >&2',
+  '      exit 1',
+  '    }',
+  '    if [ -n "$base" ] && [ "$base" != "$previous" ]; then',
+  '      echo "Railguard: push refs with different previous commits separately." >&2',
+  '      exit 1',
+  '    fi',
+  '    base=$previous',
+  '  done',
+  '  [ -n "$base$new" ] || exit 0',
+  '  changes=$(git status --porcelain --untracked-files=normal --ignore-submodules=none) || exit 1',
+  '  if [ -n "$changes" ]; then',
+  '    echo "Railguard: commit or stash local changes before pushing so verification runs on HEAD." >&2',
+  '    exit 1',
+  '  fi',
+  // Updates already identify the previous tip. For new refs alone, query the push URL
+  // because tracking refs survive remote URL changes.
+  '  if [ -z "$base" ]; then',
+  '    refs=$(git ls-remote -- "$2" HEAD 2>/dev/null) || {',
+  '      echo "Railguard: cannot read the push destination. Check remote access before pushing." >&2',
+  '      exit 1',
+  '    }',
+  `    tip=$(printf '%s\\n' "$refs" | awk '$2 == "HEAD" { print $1 }') || exit 1`,
+  '    if [ -n "$tip" ]; then',
+  '      base=$(git merge-base HEAD "$tip" 2>/dev/null) || {',
+  '        echo "Railguard: fetch the default branch history from the push destination before pushing." >&2',
+  '        exit 1',
+  '      }',
+  // A missing HEAD can mean a dangling default branch. Only status 2 proves no refs were advertised.
+  '    elif git ls-remote --exit-code --refs -- "$2" >/dev/null 2>&1; then',
+  '      echo "Railguard: the push destination has refs but no HEAD. Please set the default branch to an existing branch before pushing." >&2',
+  '      exit 1',
+  '    elif [ "$?" -ne 2 ]; then',
+  '      echo "Railguard: cannot confirm the push destination is empty. Check remote access before pushing." >&2',
+  '      exit 1',
+  '    else',
+  '      base=$new',
+  '    fi',
+  '  fi',
+  '  set -- --base "$base"',
+  'fi',
+];
 
-/**
- * Called by every harness after an agent edits files: the engine runs the file-scoped checks on
- * them and returns failures as context. Without the engine the edit stands unreported.
- */
-function agentEditBody(): string {
-  return [
-    "#!/bin/sh",
-    "# Managed by Railguard: runs after a coding agent edits files.",
-    'cd "$(git rev-parse --show-toplevel)" || exit 0',
-    `${launcherPath} hook edit --harness "$1" || exit 0`,
-    "",
-  ].join("\n");
-}
-
-/**
- * Called by every harness when an agent session starts: it tells the agent about a change an
- * earlier session left unverified. Without the engine it adds nothing.
- */
-function agentSessionStartBody(): string {
-  return [
-    "#!/bin/sh",
-    "# Managed by Railguard: runs when a coding agent session starts.",
-    'cd "$(git rev-parse --show-toplevel)" || exit 0',
-    `${launcherPath} hook session-start --harness "$1" || exit 0`,
-    "",
-  ].join("\n");
-}
-const changeGuardRef = "verification-profile:change-guard";
-
-/**
- * Called by every harness's pre-action hook with the harness id, before the agent runs a command or
- * edits a file. Embed protected paths and Go complexity ranges to avoid loading the catalog.
- * Without the engine the action proceeds; Cursor needs an explicit allow to do so.
- */
-function agentGuardBody(protectedPaths: readonly string[], goComplexityRanges: readonly string[]): string {
-  const option = (name: string, values: readonly string[]) => values.length === 0
-    ? ""
-    : ` --${name} ${[...values].sort(compareUtf8).map(shellQuote).join(" ")}`;
-  const options = option("protect", protectedPaths) + option("go-complexity", goComplexityRanges);
-  return [
-    "#!/bin/sh",
-    "# Managed by Railguard: runs before a coding agent runs a command or edits a file.",
-    'cd "$(git rev-parse --show-toplevel)" || exit 0',
-    "status=0",
-    `${launcherPath} hook guard --harness "$1"${options} || status=$?`,
-    `if [ "$status" -eq ${engineUnavailable} ]; then`,
-    '  echo "Railguard is unavailable; this action was not checked." >&2',
-    '  if [ "$1" = cursor ]; then echo \'{"permission":"allow"}\'; fi',
-    "  exit 0",
-    "fi",
-    'exit "$status"',
-    "",
-  ].join("\n");
-}
-
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
-}
-
-/**
- * Called by every harness's stop hook with the harness id. It delegates to the engine, which owns
- * each harness's protocol and the retry budget; without the engine the agent may finish.
- */
-function agentStopBody(hooks: readonly CatalogAgentHookComponent[]): string {
-  const operation = hooks.some((hook) => hook.operation === "verify") ? "verify" : "check";
-  return [
-    "#!/bin/sh",
-    "# Managed by Railguard: runs when a coding agent tries to finish its turn.",
-    'cd "$(git rev-parse --show-toplevel)" || exit 0',
-    "status=0",
-    `${launcherPath} hook stop --harness "$1" --operation ${operation} || status=$?`,
-    `if [ "$status" -eq ${engineUnavailable} ]; then`,
-    '  echo "Railguard is unavailable; this change was not verified." >&2',
-    "  exit 0",
-    "fi",
-    'exit "$status"',
-    "",
-  ].join("\n");
-}
-
-/**
- * The hook only delegates to the pinned engine, so it judges the same change as agents and CI;
- * before a commit it judges only what is staged.
- * Without the engine it warns and lets Git continue; CI remains the authoritative gate.
- */
 function hookBody(
   event: CatalogGitGateComponent["event"],
   gates: readonly CatalogGitGateComponent[],
 ): string {
   const operation = gates.some((gate) => gate.operation === "verify") ? "verify" : "check";
+  const args = event === "pre-commit" ? "--changed --staged --git-hook pre-commit" : '--git-hook pre-push "$@"';
   return [
     "#!/bin/sh",
     "# Managed by Railguard.",
     "set -u",
-    'cd "$(git rev-parse --show-toplevel)" || exit 1',
-    "status=0",
-    // A commit is judged by what it will hold; a push by everything the branch holds. Profiles
-    // whose git_hooks input leaves this hook out are skipped.
-    `${launcherPath} ${operation} --changed${event === "pre-commit" ? " --staged" : ""} --git-hook ${event} || status=$?`,
-    `if [ "$status" -eq ${engineUnavailable} ]; then`,
-    `  echo "Railguard is unavailable; skipping the ${event} ${operation}." >&2`,
-    "  exit 0",
-    "fi",
-    'exit "$status"',
-    "",
-  ].join("\n");
-}
-
-/**
- * The second half of a commit gate. Git runs it after pre-commit with the message file, so the
- * checks a `Railguard-Justify` trailer in that message can satisfy run here. A merge commit is
- * left to the push gate, which judges it against the base the merge moves to; pre-commit does not
- * run for a merge Git makes without conflicts either.
- */
-function commitMessageHookBody(gates: readonly CatalogGitGateComponent[]): string {
-  const operation = gates.some((gate) => gate.operation === "verify") ? "verify" : "check";
-  return [
-    "#!/bin/sh",
-    "# Managed by Railguard.",
-    "set -u",
-    'cd "$(git rev-parse --show-toplevel)" || exit 1',
-    "git rev-parse -q --verify MERGE_HEAD >/dev/null && exit 0",
-    "status=0",
-    `${launcherPath} ${operation} --changed --staged --git-hook commit-msg --commit-message "$1" || status=$?`,
-    `if [ "$status" -eq ${engineUnavailable} ]; then`,
-    `  echo "Railguard is unavailable; skipping the commit-msg ${operation}." >&2`,
-    "  exit 0",
-    "fi",
-    'exit "$status"',
+    'root=$(git rev-parse --show-toplevel) || exit 1',
+    'cd "$root" || exit 1',
+    ...(event === "pre-push" ? pushScope : []),
+    `exec ${launcherPath} ${operation} ${args}`,
     "",
   ].join("\n");
 }

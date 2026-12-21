@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { completeStdout, TruncatedOutputError } from "../../src/domain/verification/checks.js";
 import {
   gitRepositoryVariables,
   NodeProcessRunner,
@@ -45,7 +46,7 @@ describe("NodeProcessRunner environment", () => {
   it("lets a tool below the root of a linked worktree find the worktree under a hook's environment", async () => {
     const { worktree, module, hookEnvironment } = await linkedWorktree();
     const toplevel = async (runner: NodeProcessRunner) =>
-      (await runner.run("git", ["rev-parse", "--show-toplevel"], { cwd: module })).stdout.trim();
+      completeStdout(await runner.run("git", ["rev-parse", "--show-toplevel"], { cwd: module }), "Git root").trim();
 
     expect(await toplevel(new NodeProcessRunner(() => hookEnvironment))).toBe(module);
     expect(await toplevel(new NodeProcessRunner(() => withoutGitRepository(hookEnvironment)))).toBe(worktree);
@@ -93,12 +94,22 @@ describe.skipIf(process.platform === "win32")("NodeProcessRunner bounds", () => 
     expect(alive(await pid())).toBe(false);
   });
 
+  it("keeps complete stdout usable when only stderr was truncated", async () => {
+    const result = await new NodeProcessRunner().run("sh", ["-c", "yes noise | head -c 10000000 >&2; echo FINAL"], { cwd: tmpdir() });
+
+    expect(result.stderr).toContain("earlier bytes of output were left out");
+    expect(completeStdout(result, "Report")).toBe("FINAL\n");
+  });
+
   it("keeps the end of a long output, where a tool reports its verdict", async () => {
     const result = await new NodeProcessRunner().run("sh", ["-c", "yes noise | head -c 10000000; echo; echo FINAL"], { cwd: tmpdir() });
 
     expect(result.exitCode).toBe(0);
-    expect(result.stdout.endsWith("FINAL\n")).toBe(true);
-    expect(result.stdout.startsWith("noise\n")).toBe(true);
+    expect(() => completeStdout(result, "Report")).toThrow(TruncatedOutputError);
+    expect(result.stdout).toBeNull();
+    const tail = result.stdout ?? result.stdoutTail;
+    expect(tail.endsWith("FINAL\n")).toBe(true);
+    expect(tail.startsWith("noise\n")).toBe(true);
     expect(result.stderr).toMatch(/^\[\d+ earlier bytes of output were left out\]\n$/u);
   });
 });

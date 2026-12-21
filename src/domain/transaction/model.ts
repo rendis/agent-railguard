@@ -43,11 +43,6 @@ export type TransactionOperation =
             readonly kind: "managed-section";
             readonly path: RelativePosixPath;
             readonly sectionId: string;
-          }
-        | {
-            readonly kind: "json-member";
-            readonly path: RelativePosixPath;
-            readonly pointer: readonly string[];
           };
       readonly bytes: ReadonlyBytes;
       readonly mode: number;
@@ -63,11 +58,6 @@ export type TransactionOperation =
             readonly kind: "managed-section";
             readonly path: RelativePosixPath;
             readonly sectionId: string;
-          }
-        | {
-            readonly kind: "json-member";
-            readonly path: RelativePosixPath;
-            readonly pointer: readonly string[];
           };
       readonly before: Extract<TransactionFileState, { readonly kind: "file" }>;
     }

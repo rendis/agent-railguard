@@ -40,57 +40,6 @@ export function validateCatalog(
       .filter(([, entries]) => entries.length === 1)
       .map(([ref, entries]) => [ref, entries[0] as LoadedComponent]),
   );
-  const sectionOwners = new Map<string, LoadedComponent>();
-  const groupOwners = new Map<string, LoadedComponent>();
-  for (const entry of loaded) {
-    if (entry.component.kind !== "instruction-fragment") continue;
-    const canonicalSection = `${entry.component.content.group}.mapping`;
-    if (entry.component.section !== canonicalSection) {
-      diagnostics.push(
-        diagnostic({
-          code: "catalog.instruction-fragment.section-noncanonical",
-          phase: "catalog",
-          message: "A grouped instruction mapping must use its canonical managed section ID.",
-          path: relativePosixPath("railguard.yaml"),
-          pointer: `${entry.authoringPointer}/section`,
-          subjects: [entry.component.ref],
-          evidence: [entry.component.section, canonicalSection],
-        }),
-      );
-    }
-    const previousGroupOwner = groupOwners.get(entry.component.content.group);
-    if (previousGroupOwner !== undefined) {
-      diagnostics.push(
-        diagnostic({
-          code: "catalog.instruction-fragment.group-duplicate",
-          phase: "catalog",
-          message: "Only one managed instruction mapping may own a component group.",
-          path: relativePosixPath("railguard.yaml"),
-          pointer: `${entry.authoringPointer}/content/group`,
-          subjects: [previousGroupOwner.component.ref, entry.component.ref],
-          evidence: [entry.component.content.group],
-        }),
-      );
-    } else {
-      groupOwners.set(entry.component.content.group, entry);
-    }
-    const previousOwner = sectionOwners.get(entry.component.section);
-    if (previousOwner !== undefined) {
-      diagnostics.push(
-        diagnostic({
-          code: "catalog.instruction-fragment.section-duplicate",
-          phase: "catalog",
-          message: "Two instruction fragments cannot own the same managed section.",
-          path: relativePosixPath("railguard.yaml"),
-          pointer: `${entry.authoringPointer}/section`,
-          subjects: [previousOwner.component.ref, entry.component.ref],
-          evidence: [entry.component.section],
-        }),
-      );
-    } else {
-      sectionOwners.set(entry.component.section, entry);
-    }
-  }
   for (const entry of loaded) {
     const component = entry.component;
     for (const language of component.applies?.languages ?? []) {

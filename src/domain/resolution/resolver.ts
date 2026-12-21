@@ -7,6 +7,7 @@ import { recommend } from "../recommendation/recommend.js";
 import {
   compareDiagnostics,
   compareUtf8,
+  componentRef,
   sortedUnique,
   type ComponentRef,
   type Diagnostic,
@@ -36,14 +37,13 @@ export class DefaultResolver implements Resolver {
     );
     const directSelections = sortedUnique(request.directSelections);
     const knownDirectSelections = directSelections.filter((ref) => byRef.has(ref));
-    const selectableDirectSelections = knownDirectSelections.filter(
-      (ref) => requireComponent(byRef, ref).kind !== "instruction-fragment",
-    );
     const disabled = new Set(request.disabled ?? []);
-    const closure = hardClosure(selectableDirectSelections.filter((ref) => !disabled.has(ref)), byRef, disabled);
+    const selected = hardClosure(knownDirectSelections.filter((ref) => !disabled.has(ref)), byRef, disabled);
+    const defaults = defaultGates(selected, byRef, disabled);
+    const closure = defaults.size === 0 ? selected : hardClosure([...selected, ...defaults.keys()], byRef, disabled);
     const orderedRefs = topologicalOrder(closure, byRef);
     const directSet = new Set(directSelections);
-    const causes = inclusionCauses(closure, byRef);
+    const causes = inclusionCauses(closure, byRef, defaults);
     const projectUnits = canonicalProjectUnits(request.projectUnits);
     const components = orderedRefs.map<ResolvedComponent>((ref) => {
       const component = requireComponent(byRef, ref);
@@ -69,11 +69,6 @@ export class DefaultResolver implements Resolver {
         .filter((ref) => !byRef.has(ref))
         .map<ResolutionBlocker>((component) =>
           Object.freeze({ kind: "unknown-selection", component }),
-        ),
-      ...knownDirectSelections
-        .filter((ref) => requireComponent(byRef, ref).kind === "instruction-fragment")
-        .map<ResolutionBlocker>((component) =>
-          Object.freeze({ kind: "non-selectable-component", component }),
         ),
       ...conflictBlockers(closure, byRef),
       ...gateProfileBlockers(closure, byRef),
@@ -114,6 +109,27 @@ export class DefaultResolver implements Resolver {
       readyBrand,
     }) satisfies ReadyResolution;
   }
+}
+
+/** An explicit gate for an event takes precedence, including one brought in by a pack. */
+function defaultGates(
+  selected: ReadonlySet<ComponentRef>,
+  byRef: ReadonlyMap<ComponentRef, CatalogComponent>,
+  disabled: ReadonlySet<ComponentRef>,
+): Map<ComponentRef, InclusionCause[]> {
+  const components = [...selected].map((ref) => requireComponent(byRef, ref));
+  const profiles = components.filter((entry) => entry.kind === "verification-profile");
+  const defaults = new Map<ComponentRef, InclusionCause[]>();
+  if (profiles.length === 0) return defaults;
+  for (const ref of [componentRef("git-gate:pre-commit-check"), componentRef("git-gate:pre-push-verify")]) {
+    const gate = byRef.get(ref);
+    if (gate?.kind !== "git-gate" || disabled.has(ref)) continue;
+    if (components.some((entry) => entry.kind === "git-gate" && entry.event === gate.event)) continue;
+    defaults.set(ref, profiles.map(({ ref: from }) => Object.freeze({
+      kind: "includes" as const, from, reason: `Run the profile at ${gate.event} by default.`,
+    })));
+  }
+  return defaults;
 }
 
 function hardClosure(
@@ -194,8 +210,9 @@ function topologicalOrder(
 function inclusionCauses(
   closure: ReadonlySet<ComponentRef>,
   byRef: ReadonlyMap<ComponentRef, CatalogComponent>,
+  defaults: ReadonlyMap<ComponentRef, InclusionCause[]>,
 ): ReadonlyMap<ComponentRef, readonly InclusionCause[]> {
-  const causes = new Map<ComponentRef, InclusionCause[]>();
+  const causes = new Map(defaults);
   for (const from of [...closure].sort(compareUtf8)) {
     for (const relation of requireComponent(byRef, from).relations.filter(isHardRelation)) {
       if (!closure.has(relation.target)) {
@@ -460,8 +477,6 @@ function blockerKey(blocker: ResolutionBlocker): string {
       return `conflict\0${blocker.pair.join("\0")}`;
     case "unknown-selection":
       return `unknown-selection\0${blocker.component}`;
-    case "non-selectable-component":
-      return `non-selectable-component\0${blocker.component}`;
     case "git-gate-without-profile":
       return `git-gate-without-profile\0${blocker.component}`;
     case "disabled-required":
@@ -508,15 +523,6 @@ function blockerDiagnostic(blocker: ResolutionBlocker): Diagnostic {
         message: "A direct selection is absent from the catalog snapshot.",
         impact: "The desired component set cannot be planned.",
         action: "Choose a component present in the current catalog.",
-      });
-    case "non-selectable-component":
-      return diagnostic({
-        code: "resolution.selection.non-selectable",
-        subjects: [blocker.component],
-        evidence: [blocker.component],
-        message: "Managed instruction mappings are internal and cannot be selected directly.",
-        impact: "The desired component set cannot be planned.",
-        action: "Select a skill, MCP integration, agent, quality profile, Git gate, or pack.",
       });
     case "git-gate-without-profile":
       return diagnostic({

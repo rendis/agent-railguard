@@ -1,7 +1,6 @@
-import type { CatalogVerificationProfileComponent } from "../catalog/model.js";
-import type { ProjectUnit } from "../repository/model.js";
-import { compareUtf8, type ComponentRef } from "../shared/types.js";
-import type { CheckProvider, CheckStage, FullCheck, ProcessResult } from "./checks.js";
+import { sha256, type ReadonlyBytes } from "../shared/types.js";
+import type { CheckProvider, FullCheck, ProcessResult } from "./checks.js";
+import { checksForStage, type CheckIdentity, type PlannedCheck, type VerificationPlan } from "./plan.js";
 
 /**
  * The repository's complete quality checks as one versioned script, generated from the selected
@@ -19,87 +18,47 @@ export interface VerifyScript {
   step(root: string, id: string, signal?: AbortSignal): Promise<ProcessResult>;
 }
 
-export interface FullStep {
-  /** Stable identifier, `profile/check@unit`. */
-  readonly id: string;
-  readonly profile: ComponentRef;
-  readonly check: string;
-  readonly kind: string;
-  readonly stage: CheckStage;
-  readonly unit: string;
+export interface FullStep extends CheckIdentity {
   readonly full: FullCheck;
 }
 
-/** Units a profile judges: those of its languages, or the repository once when it has none. */
-export function profileUnits(
-  profile: CatalogVerificationProfileComponent,
-  projectUnits: readonly ProjectUnit[],
-): readonly string[] {
-  const languages = new Set(profile.applies?.languages ?? []);
-  if (languages.size === 0) return ["."];
-  return projectUnits
-    .filter((unit) => unit.languages.some((language) => languages.has(language)))
-    .map((unit) => unit.root as string)
-    .sort(compareUtf8);
-}
-
-/** Catalog defaults overlaid with the inputs the repository selected. */
-export function profileInputs(
-  profile: CatalogVerificationProfileComponent,
-  selected: Readonly<Record<string, readonly string[]>> | undefined,
-): Readonly<Record<string, readonly string[]>> {
-  return Object.freeze({
-    ...Object.fromEntries(profile.inputs.map((input) => [input.id, input.default])),
-    ...selected,
+/** Compile the plan only when writing or checking the shared script. */
+export function fullSteps(plan: VerificationPlan, providers: readonly CheckProvider[]): (PlannedCheck & FullStep)[] {
+  const byKind = new Map(providers.flatMap(provider => provider.kinds.map(kind => [kind, provider] as const)));
+  return plan.checks.map(check => {
+    const provider = byKind.get(check.kind);
+    const full: FullCheck = provider === undefined
+      ? { kind: "script", body: `unavailable ${shellQuote(`This railguard version has no provider for ${check.kind}`)}` }
+      : provider.full(check.kind, { params: check.params, inputs: check.inputs, unitRoot: check.unit, nestedUnits: check.nestedUnits });
+    return { ...check, full };
   });
 }
 
-/** Every check of every profile on every unit it judges, in a stable order. */
-export function planFullSteps(
-  profiles: readonly CatalogVerificationProfileComponent[],
-  projectUnits: readonly ProjectUnit[],
-  selectedInputs: ReadonlyMap<ComponentRef, Readonly<Record<string, readonly string[]>>>,
-  providers: readonly CheckProvider[],
-): readonly FullStep[] {
-  const byKind = new Map(providers.flatMap((provider) => provider.kinds.map((kind) => [kind, provider] as const)));
-  const steps: FullStep[] = [];
-  for (const profile of [...profiles].sort((left, right) => compareUtf8(left.ref, right.ref))) {
-    const inputs = profileInputs(profile, selectedInputs.get(profile.ref));
-    const name = profile.ref.slice(profile.ref.indexOf(":") + 1);
-    for (const unit of profileUnits(profile, projectUnits)) {
-      for (const check of profile.checks) {
-        const provider = byKind.get(check.kind);
-        const full: FullCheck = provider === undefined
-          ? { kind: "script", body: `unavailable ${shellQuote(`This railguard version has no provider for ${check.kind}`)}` }
-          : provider.full(check.kind, { params: check.params, inputs });
-        steps.push(Object.freeze({
-          id: `${name}/${check.id}@${unit}`,
-          profile: profile.ref,
-          check: check.id,
-          kind: check.kind,
-          stage: check.stage,
-          unit,
-          full,
-        }));
-      }
-    }
+/** Never emit a partial green script when a selected requirement cannot run. */
+export function renderVerifyScript(
+  steps: readonly FullStep[],
+  diagnostics: VerificationPlan["diagnostics"] = [],
+  configuration?: ReadonlyBytes,
+): string | null {
+  if (diagnostics.length) {
+    return [
+      "#!/bin/sh",
+      "# Managed by Railguard. Fix the project configuration and run railguard sync --yes.",
+      ...diagnostics.map(d => `printf '%s\\n' ${shellQuote(d.message)} >&2`),
+      `exit ${scriptExit.unavailable}`,
+      "",
+    ].join("\n");
   }
-  return Object.freeze(steps);
-}
-
-/** The script for these steps, or null when no step judges a whole unit. */
-export function renderVerifyScript(steps: readonly FullStep[]): string | null {
-  const scripted = steps.filter((step): step is FullStep & { full: { kind: "script"; body: string } } =>
+  const scripted = steps.filter((step): step is FullStep & { full: Extract<FullCheck, { kind: "script" }> } =>
     step.full.kind === "script");
   if (scripted.length === 0) return null;
-  const run = (stage: CheckStage) => scripted
-    .filter((step) => stage === "verify" || step.stage === "check")
+  const run = (stage: CheckIdentity["stage"]) => checksForStage(scripted, stage)
     .map((step) => `    run ${shellQuote(step.id)}`);
   return [
     "#!/bin/sh",
     "# Managed by Railguard from .railguard/project.yaml; `railguard sync --yes` regenerates it.",
     "# The complete quality checks of this repository. CI runs this script directly, without",
-    "# Railguard; `railguard check|verify` without --changed runs the same steps.",
+    "# Railguard. Local `railguard verify` runs these steps plus any change and ecosystem checks.",
     "#",
     "#   .railguard/verify.sh [check|verify]   every check of the stage (default: verify)",
     "#   .railguard/verify.sh --step ID        one check",
@@ -147,6 +106,18 @@ export function renderVerifyScript(steps: readonly FullStep[]): string | null {
     '  step "$2"',
     "  exit $?",
     "fi",
+    // The CLI checks the complete script before dispatching individual steps.
+    // Standalone CI has no engine, so compare the policy once before running the suite.
+    ...(configuration ? [
+      'policy=.railguard/project.yaml',
+      '[ -f "$policy" ] || unavailable "Missing $policy. Run railguard sync --yes."',
+      'if command -v sha256sum >/dev/null 2>&1; then hash=sha256sum',
+      'elif command -v shasum >/dev/null 2>&1; then hash="shasum -a 256"',
+      'else unavailable "Install sha256sum or shasum to validate $policy."',
+      'fi',
+      'digest=$(tr -d "\\r" < "$policy" | $hash) || unavailable "Cannot verify $policy."',
+      `[ "\${digest%% *}" = "${sha256(configuration.toString().replaceAll("\r", "")).slice(7)}" ] || unavailable "Changed $policy. Run railguard sync --yes and commit the script."`,
+    ] : []),
     'case "${1:-verify}" in',
     "  check)",
     ...run("check"),

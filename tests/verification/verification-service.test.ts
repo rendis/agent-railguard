@@ -3,13 +3,12 @@ import { describe, expect, it } from "vitest";
 import type { ScanResult } from "../../src/application/model.js";
 import { VerificationService } from "../../src/application/verification-service.js";
 import { FilesystemCatalog } from "../../src/catalog/filesystem-catalog.js";
-import { componentRef, languageId } from "../../src/domain/shared/types.js";
+import { ReadonlyBytes, componentRef, languageId } from "../../src/domain/shared/types.js";
 import type {
   CatalogSnapshot,
   CatalogVerificationProfileComponent,
 } from "../../src/domain/catalog/model.js";
 import type {
-  ChangedLines,
   ChangeSet,
   CheckOutcome,
   CheckProvider,
@@ -17,10 +16,83 @@ import type {
   FullCheckRequest,
 } from "../../src/domain/verification/checks.js";
 import { changedFilesInUnit } from "../../src/domain/verification/checks.js";
-import { planFullSteps, renderVerifyScript } from "../../src/domain/verification/verify-script.js";
+import { planVerification } from "../../src/domain/verification/plan.js";
+import { fullSteps, renderVerifyScript } from "../../src/domain/verification/verify-script.js";
 import { registeredLanguages } from "../helpers/languages.js";
 
 describe("VerificationService", () => {
+  it.each(["typescript", "python"])("combines the default %s test and coverage suite only in full verify", { tags: ["portable"] }, async language => {
+    const units = [{ root: ".", language }];
+    const provider = { ...recordingProvider(() => passed()), kinds: ["command", "command-coverage"] };
+    const quality = "verification-profile:" + language + "-quality";
+    const assurance = "verification-profile:" + language + "-assurance";
+    const profiles = [quality, assurance];
+    const {service, steps} = await serviceFor(provider, profiles, {}, units);
+    await service.run({root: "/repo", stage: "check", changed: false});
+    expect(steps).toContain(language + "-quality/test@.");
+    steps.length = 0;
+    await service.run({root: "/repo", stage: "verify", changed: false});
+    expect(steps).toContain(language + "-assurance/coverage@.");
+    expect(steps).not.toContain(language + "-quality/test@.");
+    const custom = await serviceFor(provider, profiles, {[quality]: {test_command: ["custom-suite"]}}, units);
+    await custom.service.run({root: "/repo", stage: "verify", changed: false});
+    expect(custom.steps).toContain(language + "-quality/test@.");
+  });
+
+  it.each(["typescript", "python"])("runs a single %s suite only when changed coverage actually exercises it", { tags: ["portable"] }, async language => {
+    const units = [{ root: "app", language }];
+    const quality = "verification-profile:" + language + "-quality";
+    const assurance = "verification-profile:" + language + "-assurance";
+    const ext = language === "typescript" ? "ts" : "py";
+    async function calls(file: string, overrides: Record<string, string[]> = {}) {
+      const provider = { ...recordingProvider(() => passed()), kinds: ["command", "command-coverage"] };
+      const changes: ChangeSet = {
+        files: new Map([["app/" + file, "all"]]), deleted: [], base: null, baseRef: null, staged: false,
+      };
+      const { service } = await serviceFor(provider, [quality, assurance], {[assurance]: overrides}, units, changes);
+      await service.run({ root: "/repo", stage: "verify", changed: true });
+      return provider.requests.map(request => request.params.input);
+    }
+    const file = "src/logic." + ext;
+    expect(await calls(file)).not.toContain("test_command");
+    expect(await calls(file)).toContain("coverage_command");
+    expect(await calls("tests/test_case." + ext)).toContain("test_command");
+    expect(await calls(file, {coverage_exclude: ["src"]})).toContain("test_command");
+    expect(await calls(file, {coverage_command: ["custom-runner"]})).toContain("test_command");
+    expect(await calls(file, {coverage_command: ["disabled"]})).toContain("test_command");
+  });
+
+  it("reuses Go coverage only for the same full package suite and preserves the race check", { tags: ["portable"] }, async () => {
+    const quality = "verification-profile:go-quality";
+    const assurance = "verification-profile:go-assurance";
+    const profiles = [quality, assurance];
+    const { service, steps } = await serviceFor(recordingProvider(() => passed()), profiles);
+    await service.run({ root: "/repo", stage: "verify", changed: false });
+    expect(steps).toContain("go-assurance/coverage@.");
+    expect(steps).toContain("go-quality/race@.");
+    expect(steps).not.toContain("go-quality/test@.");
+    const custom = await serviceFor(recordingProvider(() => passed()), profiles, {
+      [assurance]: { test_packages: ["./internal/..."] },
+    });
+    await custom.service.run({ root: "/repo", stage: "verify", changed: false });
+    expect(custom.steps).toContain("go-quality/test@.");
+    const changed = await serviceFor(recordingProvider(() => passed()), profiles, {}, ["."], {
+      files: new Map([["pkg/file.go", "all"]]), deleted: [], base: null, baseRef: null, staged: false,
+    });
+    const partial = await changed.service.run({ root: "/repo", stage: "verify", changed: true });
+    expect(partial.results.map(r => r.check)).toContain("test");
+  });
+
+  it("does not confuse a net-empty diff with an empty commit history", async () => {
+    const provider = recordingProvider(() => passed());
+    const changes: ChangeSet = {
+      files: new Map(), deleted: [], base: "a".repeat(40), head: "b".repeat(40), baseRef: "main", staged: false,
+    };
+    const { service } = await serviceFor(provider, ["verification-profile:secret-guard"], {}, ["."], changes);
+    await service.run({root: "/repo", stage: "verify", changed: true});
+    expect(provider.requests).toHaveLength(1);
+  });
+
   it("runs the stage's steps of the verify script in full mode", async () => {
     const provider = recordingProvider(() => passed());
     const { service, steps } = await serviceFor(provider, ["verification-profile:go-quality"]);
@@ -62,7 +134,7 @@ describe("VerificationService", () => {
       exit: exits({ "go-quality/vet@.": 4, "go-quality/test@.": 1 }),
     })).service.run({ root: "/repo", stage: "check", changed: false });
 
-    expect(unavailable.verdict).toBe("unavailable");
+    expect(unavailable.verdict).toBe("blocked");
     expect(failed.verdict).toBe("failed");
     expect(failed.results.map((result) => result.outcome.status)).toEqual(["passed", "unavailable", "failed"]);
     expect(failed.results[2]?.outcome.details).toEqual(["output of go-quality/test@."]);
@@ -107,6 +179,7 @@ describe("VerificationService", () => {
       "selections:",
       "  - ref: verification-profile:change-guard",
       "    inputs:",
+      '      protected_paths: [".railguard/project.yaml"]',
       '      max_changed_lines: ["120"]',
     ].join("\n");
     const { service } = await serviceFor(provider, [guard], {
@@ -119,47 +192,32 @@ describe("VerificationService", () => {
     expect(provider.requests[0]?.inputs.protected_paths).toContain(".railguard/project.yaml");
   });
 
-  it("does not trust complexity ranges supplied by a newly selected guard", async () => {
+  it.each([[], ["verification-profile:typescript-quality"]].map(profiles => ({ profiles })))(
+    "rejects a false green without any matching project ($profiles)", async ({ profiles }) => {
+      const changes: ChangeSet = {base: null, baseRef: null, files: new Map(), deleted: [], staged: false};
+      const {service} = await serviceFor(recordingProvider(() => passed()), profiles, {}, ["."], changes);
+      const report = await service.run({root: "/repo", stage: "verify", changed: false});
+      expect(report.verdict).toBe("blocked");
+      expect(report.diagnostics[0]?.code).toBe("readiness.scope");
+    },
+  );
+
+  it.each([
+    ["invalid YAML", "invalid: ["],
+    ["invalid guard input", `schema: railguard/project/v1
+targets: []
+selections:
+  - ref: verification-profile:change-guard
+    inputs:
+      max_changed_lines: ["unbounded"]`],
+  ])("blocks malformed base policy (%s) before running any command", async (_, base) => {
     const provider = recordingProvider(() => passed());
-    const guard = "verification-profile:change-guard";
-    const changes: ChangeSet = { base: "a".repeat(40), baseRef: "main", files: new Map([[".golangci.yml", "all"]]), deleted: [], staged: false };
-    const { service } = await serviceFor(provider, [guard], {
-      [guard]: { go_complexity_ranges: ["cyclop=10..20"] },
-    }, ["."], changes);
-
-    await service.run({ root: "/repo", stage: "check", changed: true });
-
-    expect(provider.requests).toHaveLength(1);
-    expect(provider.requests[0]?.inputs.go_complexity_ranges ?? []).toEqual([]);
-  });
-
-  it("judges only the requested kinds on the requested paths of the change", async () => {
-    const provider = recordingProvider(() => passed());
-    const changes: ChangeSet = {
-      base: "a".repeat(40),
-      baseRef: "main",
-      files: new Map<string, ChangedLines>([["a.go", "all"], ["b.go", new Set([3])]]),
-      deleted: ["old_test.go"],
-      staged: false,
-    };
-    const { service } = await serviceFor(
-      provider,
-      ["verification-profile:go-quality", "verification-profile:change-guard", "verification-profile:secret-guard"],
-      {},
-      ["."],
-      changes,
-    );
-
-    const report = await service.run({
-      root: "/repo", stage: "check", changed: true, paths: ["a.go", "old_test.go"], kinds: ["change-integrity", "secret-exposure"],
-    });
-
-    expect(report.results.map((result) => result.kind)).toEqual(["change-integrity", "secret-exposure"]);
-    for (const request of provider.requests) {
-      expect([...request.changes.files.keys()]).toEqual(["a.go"]);
-      expect(request.changes.deleted).toEqual(["old_test.go"]);
-      expect(request.paths).toEqual(["a.go", "old_test.go"]);
-    }
+    const changes: ChangeSet = { base: "a".repeat(40), baseRef: "main", files: new Map([["main.go", "all"]]), deleted: [], staged: false };
+    const { service } = await serviceFor(provider, ["verification-profile:go-quality"], {}, ["."], changes, {}, base);
+    const report = await service.run({ root: "/repo", stage: "verify", changed: false });
+    expect(report.verdict).toBe("blocked");
+    expect(report.diagnostics[0]?.evidence.join()).toContain("base policy");
+    expect(provider.requests).toEqual([]);
   });
 
   it("skips units without changes and hands the change set to providers", async () => {
@@ -232,6 +290,33 @@ describe("VerificationService", () => {
     expect([...ran("packages/api"), ...ran("apps/web")].every((request) => request.inheritedChange === true)).toBe(true);
     expect(ran("apps/web").length).toBeGreaterThan(0);
     expect(ran("apps/docs")).toEqual([]);
+  });
+
+  it.each(["typescript", "python"])("limits custom %s commands to a deletion and its consumers across cycles", async language => {
+    const profile = "verification-profile:" + language + "-quality";
+    const provider = { ...recordingProvider(() => passed()), kinds: ["command"] };
+    const units = [
+      { root: ".", language },
+      { root: "app", language, dependsOn: ["lib", "shared"] },
+      { root: "lib", language, dependsOn: ["app", "shared"] },
+      { root: "shared", language, dependsOn: ["app"] },
+      { root: "other", language, dependsOn: ["other/lib"] },
+      { root: "other/lib", language, dependsOn: ["other"] },
+    ];
+    const changes: ChangeSet = {
+      base: null, baseRef: null, files: new Map(), deleted: ["shared/config.json"], staged: false,
+    };
+    const inputs = { [profile]: { test_command: ["custom-suite"] } };
+    const { service } = await serviceFor(provider, [profile], inputs, units, changes);
+
+    await service.run({ root: "/repo", stage: "check", changed: true });
+
+    const tests = provider.requests.filter(request => request.params.input === "test_command");
+    expect(tests.map(request => request.unitRoot).sort()).toEqual(["app", "lib", "shared"]);
+    for (const request of tests) {
+      expect(request.inputs.test_command).toEqual(["custom-suite"]);
+      expect(request.inheritedChange).toBe(request.unitRoot === "shared" ? undefined : true);
+    }
   });
 
   it("does not run a unit for a documentation change above it", async () => {
@@ -336,7 +421,7 @@ describe("VerificationService", () => {
 
     const report = await service.run({ root: "/repo", stage: "check", changed: true });
 
-    expect(report.verdict).toBe("unavailable");
+    expect(report.verdict).toBe("blocked");
     expect(report.results[0]?.outcome.summary).toContain("no provider for go-format");
   });
 
@@ -396,6 +481,7 @@ async function serviceFor(
   const projectUnits = units.map((unit) => typeof unit === "string"
     ? { id: unit, root: unit, languages: [languageId("go")] }
     : { id: unit.root, root: unit.root, languages: [languageId(unit.language)], ...(unit.dependsOn === undefined ? {} : { dependsOn: unit.dependsOn }) });
+  const bytes = new ReadonlyBytes(Buffer.from("project"));
   const scan = {
     kind: "ready",
     snapshot: { realRoot: "/repo" },
@@ -404,30 +490,33 @@ async function serviceFor(
     desired: selections === null
       ? null
       : {
+          bytes,
           state: {
             selections: selections.map((ref) => ({ ref: componentRef(ref), inputs: inputs[ref] ?? {} })),
           },
         },
     resolution: null,
+    diagnostics: [],
   } as unknown as ScanResult;
   const profiles = catalog.components.filter(
     (component): component is CatalogVerificationProfileComponent =>
       component.kind === "verification-profile" && (selections ?? []).includes(component.ref),
   );
   const probe = { ...provider, full: (kind: string, request: FullCheckRequest) => provider.full(kind, request) };
-  const current = renderVerifyScript(planFullSteps(
+  const plan = planVerification(
     profiles,
     projectUnits as never,
     new Map(Object.entries(inputs).map(([ref, values]) => [componentRef(ref), values])),
-    [probe],
-  ));
+  );
+  const current = renderVerifyScript(fullSteps(plan, [probe]), plan.diagnostics, bytes);
   const steps: string[] = [];
   const service = new VerificationService({
     scan: async () => scan,
+    unstaged: async () => [],
+    withStagedCheckout: async () => { throw new Error("Unexpected isolated checkout"); },
     changeSets: {
       async read() {
-        if (changes === undefined) throw new Error("no change set in this test");
-        return changes;
+        return changes ?? { base: null, baseRef: null, files: new Map(), deleted: [], staged: false };
       },
       content: async () => null,
       show: async (_root, revision, path) => revision === changes?.base && path === ".railguard/project.yaml" ? baseProject : null,

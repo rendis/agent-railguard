@@ -2,8 +2,9 @@ import { lstat, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
-  changesAt,
+  completeStdout,
   parseAddedLines,
+  TruncatedOutputError,
   type ChangedLines,
   type ChangeSet,
   type ChangeSetReader,
@@ -14,7 +15,6 @@ import {
   type ProcessRunner,
 } from "../../domain/verification/checks.js";
 import type { PinnedTool, ToolLocator } from "../platform/tools/pinned-tool.js";
-import { ChangeAcceptance } from "./change-acceptance.js";
 
 const betterleaksRelease = "https://github.com/betterleaks/betterleaks/releases/download/v1.8.1";
 
@@ -62,7 +62,7 @@ const configFiles = [".betterleaks.toml", ".gitleaks.toml"];
 const ignoreFiles = [".betterleaksignore", ".gitleaksignore"];
 const defaultConfig = "[extend]\nuseDefault = true\n";
 const pathsPerScan = 200;
-const maxHistoryBytes = 8 * 1024 * 1024 - 1;
+const maxPolicyBytes = 8 * 1024 * 1024;
 const scanTimeoutMs = 600_000;
 
 interface Finding {
@@ -79,14 +79,12 @@ interface Finding {
  */
 export class SecretCheckProvider implements CheckProvider {
   public readonly kinds = ["secret-exposure"] as const;
-  readonly #acceptance: ChangeAcceptance;
 
   public constructor(
     private readonly process: ProcessRunner,
     private readonly changeSets: ChangeSetReader,
     private readonly tools: ToolLocator,
   ) {
-    this.#acceptance = new ChangeAcceptance(process, changeSets);
   }
 
   public full(): FullCheck {
@@ -101,7 +99,12 @@ export class SecretCheckProvider implements CheckProvider {
     if ("unavailable" in tool) {
       return { status: "unavailable", summary: `Betterleaks ${betterleaks.version} is not available`, details: [tool.unavailable] };
     }
-    return await this.#acceptance.judge(request, kind, (scope) => this.#scan(request, scope, tool.path));
+    try {
+      return await this.#scan(request, request.changes, tool.path);
+    } catch (error) {
+      if (error instanceof TruncatedOutputError) return scanFailed(error.message);
+      throw error;
+    }
   }
 
   async #scan(request: CheckRequest, scope: ChangeSet, executable: string): Promise<CheckOutcome> {
@@ -109,18 +112,18 @@ export class SecretCheckProvider implements CheckProvider {
     const work = await mkdtemp(join(tmpdir(), "railguard-secrets-"));
     try {
       const options = await this.#baseExceptions(root, scope.base, work);
+      if ("error" in options) return scanFailed(options.error);
       const findings: string[] = [];
-      // An agent's single edit is judged in the working tree only; commits are judged with the change.
-      if (scope.base !== null && request.paths === undefined) {
-        const committed = await this.#committed(executable, root, scope.base, options, work, request.signal);
+      const head = scope.head ?? (scope.base === null ? null : "HEAD");
+      if (head !== null && head !== scope.base) {
+        const committed = await this.#committed(executable, root, scope.base, head, options, work, request.signal);
         if ("error" in committed) return scanFailed(committed.error);
         findings.push(...committed.findings);
       }
-      // Committed content is judged above; this covers what is still only in the working tree, or
-      // only in the index when the change is what is staged for the next commit.
-      const pending = scope.base === null
-        ? scope.files
-        : changesAt(await this.changeSets.read(root, "HEAD", { staged: scope.staged }), request.paths).files;
+      // A push sends only commits. Local checks also judge pending edits, relative to HEAD.
+      const pending = scope.push ? new Map<string, ChangedLines>()
+        : head === scope.base ? scope.files
+        : (await this.changeSets.read(root, "HEAD", { staged: scope.staged })).files;
       const scanRoot = scope.staged ? await this.#stagedCopy(root, [...pending.keys()], join(work, "staged")) : root;
       const paths = await regularFiles(scanRoot, [...pending.keys()]);
       for (let start = 0; start < paths.length; start += pathsPerScan) {
@@ -170,26 +173,46 @@ export class SecretCheckProvider implements CheckProvider {
   async #committed(
     executable: string,
     root: string,
-    base: string,
+    base: string | null,
+    head: string,
     options: readonly string[],
     work: string,
     signal: AbortSignal | undefined,
   ): Promise<{ readonly findings: readonly string[] } | { readonly error: string }> {
+    // Classify text using Git's defaults. An attribute in this branch could
+    // otherwise hide text with -diff. Closed stdin gives Git an empty tree in
+    // the repository's object format, without writing an object.
+    const run = { cwd: root, timeoutMs: scanTimeoutMs, ...(signal === undefined ? {} : { signal }) };
+    const tree = await this.process.run("git", ["hash-object", "-t", "tree", "--stdin"], run);
+    if (tree.exitCode !== 0 || !tree.stdout?.trim()) return { error: "Cannot resolve the empty Git tree" };
+    // Traverse all parents. A first-parent diff would also report unchanged content
+    // imported from the base, and would repeat the findings of merged branches.
+    const range = base === null ? head : `${base}..${head}`;
     const log = await this.process.run(
       "git",
-      ["-c", "core.quotePath=false", "log", "-p", "--unified=0", "--no-merges", "--no-renames", "--no-ext-diff",
-        "--no-color", "--format=%x00%H", `${base}..HEAD`, "--"],
-      { cwd: root, timeoutMs: scanTimeoutMs, ...(signal === undefined ? {} : { signal }) },
+      [`--attr-source=${tree.stdout.trim()}`, "-c", "core.quotePath=true", "log", "-p", "--root", "--unified=0", "--diff-merges=combined",
+        "--no-renames", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
+        "--no-color", "--no-notes", "--format=%x00%H %P", range, "--"],
+      run,
     );
+    if (log.exitCode === 129) return { error: "Update Git to a release supporting --attr-source and --diff-merges=combined." };
     if (log.exitCode !== 0) return { error: log.stderr.trim() || "git log failed" };
-    if (Buffer.byteLength(log.stdout) >= maxHistoryBytes) {
-      return { error: `The commits since ${base.slice(0, 12)} add more than ${maxHistoryBytes / 1024 / 1024} MiB; scan them in smaller changes.` };
+    const patch = completeStdout(log, "The log of outgoing commits (scan them in smaller changes)");
+    // Git presents shallow boundaries as root commits. Missing parents would
+    // otherwise leave part of the outgoing history unchecked.
+    if (/\0[0-9a-f]+ *(?:\n|$)/u.test(patch)) {
+      const shallow = await this.process.run("git", ["rev-parse", "--is-shallow-repository"], run);
+      if (shallow.exitCode !== 0 || shallow.stdout?.trim() !== "false") {
+        return { error: "Cannot scan all commits at a shallow boundary. Fetch the complete history first." };
+      }
     }
     const history = join(work, "history");
     const paths: string[] = [];
-    for (const entry of log.stdout.split("\0").slice(1)) {
-      const commit = entry.slice(0, entry.indexOf("\n"));
+    for (const entry of patch.split(/(?:^|\n)\0/u).slice(1)) {
+      const commit = /^([0-9a-f]{40}|[0-9a-f]{64}) /u.exec(entry)?.[1];
+      if (!commit) return { error: "Malformed Git commit header" };
       for (const [path, lines] of parseAddedLines(entry)) {
+        if (!lines.size) continue;
         if (path.split("/").some((segment) => segment === ".." || segment === "")) continue;
         // A spread of every line number overflows the stack on a file with a very large addition.
         let last = 0;
@@ -220,16 +243,19 @@ export class SecretCheckProvider implements CheckProvider {
    * Flags shared by every scan. The configuration and ignore list come from the base, so a change
    * cannot exempt itself; inline allow comments are ignored for the same reason.
    */
-  async #baseExceptions(root: string, base: string | null, work: string): Promise<readonly string[]> {
+  async #baseExceptions(root: string, base: string | null, work: string): Promise<readonly string[] | { readonly error: string }> {
     const config = join(work, "config.toml");
     const ignored = join(work, "ignore");
     await mkdir(ignored);
-    await writeFile(config, (await this.#firstAtBase(root, base, configFiles))?.content ?? defaultConfig);
+    const policy = await this.#firstAtBase(root, base, configFiles);
+    if (policy && "error" in policy) return policy;
+    await writeFile(config, policy?.content ?? defaultConfig);
     const ignore = await this.#firstAtBase(root, base, ignoreFiles);
     if (ignore !== null) {
+      if ("error" in ignore) return ignore;
       // A commit fingerprint `<commit>:<path>:<rule>:<line>` matches the history file `<commit>/<path>`.
       const history = ignore.content.split("\n").flatMap((line) => {
-        const match = /^([0-9a-f]{40}):(.+)$/u.exec(line.trim());
+        const match = /^([0-9a-f]{40}|[0-9a-f]{64}):(.+)$/u.exec(line.trim());
         return match === null ? [] : [`${match[1]}/${match[2]}`];
       });
       await writeFile(join(ignored, ignore.name), [ignore.content.trimEnd(), ...history, ""].join("\n"));
@@ -254,11 +280,15 @@ export class SecretCheckProvider implements CheckProvider {
     root: string,
     base: string | null,
     names: readonly string[],
-  ): Promise<{ readonly name: string; readonly content: string } | null> {
+  ): Promise<{ readonly name: string; readonly content: string } | { readonly error: string } | null> {
     if (base === null) return null;
     for (const name of names) {
-      const shown = await this.process.run("git", ["show", `${base}:${name}`], { cwd: root, timeoutMs: 30_000 });
-      if (shown.exitCode === 0) return { name, content: shown.stdout };
+      try {
+        const content = await this.changeSets.show(root, base, name, maxPolicyBytes);
+        if (content !== null) return { name, content };
+      } catch {
+        return { error: `Cannot read ${name} at ${base.slice(0, 12)}. Check that its Git blob is available and at most ${maxPolicyBytes / 1024 / 1024} MiB.` };
+      }
     }
     return null;
   }
@@ -276,8 +306,9 @@ export class SecretCheckProvider implements CheckProvider {
     });
     if (result.timedOut) return { error: `Betterleaks did not finish within ${scanTimeoutMs / 60_000} minutes` };
     if (result.exitCode !== 0) return { error: result.stderr.trim() || `Betterleaks exited with ${result.exitCode}` };
+    const output = completeStdout(result, "The Betterleaks report");
     try {
-      const report = JSON.parse(result.stdout) as Finding[] | null;
+      const report = JSON.parse(output) as Finding[] | null;
       return { findings: report ?? [] };
     } catch {
       return { error: "Betterleaks did not produce a JSON report" };

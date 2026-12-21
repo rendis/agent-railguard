@@ -48,7 +48,7 @@ describe("RailguardApplication public cases", () => {
       expect(result.kind).toBe("ready");
       if (result.kind === "ready") {
         expect(result.catalog.components.map((component) => component.ref)).toContain(
-          "mcp:context7",
+          "pack:testing-foundation",
         );
       }
     } finally {
@@ -92,7 +92,7 @@ describe("RailguardApplication public cases", () => {
       await writeFile(
         `${repository.root}/AGENTS.md`,
         (await readFile(`${repository.root}/AGENTS.md`, "utf8")).replace(
-          "## Skill routing",
+          "## Railguard",
           "## drifted managed skills",
         ),
       );
