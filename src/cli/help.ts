@@ -7,9 +7,8 @@ Interactive use:
   With a TTY and no subcommand, opens the TUI and scans before enabling actions.
 
 Machine-readable operation:
-  Every subcommand is non-interactive. Use --format json for one result or ndjson for
-  ordered progress events plus the final result. Mutations require --plan-only or --yes;
-  no prompt is opened and stdout remains parseable.
+  Every subcommand is non-interactive. Use --format json for one parseable result.
+  Mutations require --plan-only or --yes and no prompt is opened.
 
 Content source precedence:
   1. --source <path> for this invocation
@@ -43,7 +42,7 @@ Run railguard COMMAND --help for exact effects and examples.`);
   command(root, "status").addHelpText("after", commonReadHelp(`
 Examples:
   railguard status --cwd . --format json
-  railguard --source ../agent-railguard status --cwd . --format ndjson
+  railguard --source ../agent-railguard status --cwd . --format json
 
 Effect: shows detected stacks, harnesses and recommended components, then reports managed
 file drift and readiness. Exit codes: 0 ready, 4 readiness blocked, 5 inspection blocked.
@@ -55,25 +54,13 @@ cursor, vscode and gemini. Set --harness on first use. Later runs keep the exist
 
 Examples:
   railguard init --recommended --harness codex --plan-only --format json
-  railguard init --add skill:tdd --harness codex claude-code --yes
+  railguard init --add skill:testing --harness codex claude-code --yes
 
 Effect: adds selections and harnesses, keeping existing settings unless changed by --set.
 No prompt is opened; use --plan-only for Review or --yes for the exact approved plan.`));
-  command(root, "plan").addHelpText("after", commonReadHelp(`
-Examples:
-  railguard plan --add skill:tdd --harness codex --format json
-  railguard plan --remove skill:tdd --out /tmp/railguard-plan.json
-
-Effect: creates a reviewable plan from current content and real repository state. --out
-must be outside the target repository and never overwrites an existing file.`));
-  command(root, "apply").addHelpText("after", mutationHelp(`
-Examples:
-  railguard apply --plan /tmp/railguard-plan.json --yes --cwd . --format json
-
-Effect: reconstructs the exported plan, rejects stale inputs and applies it transactionally.`));
   command(root, "remove").addHelpText("after", mutationHelp(`
 Examples:
-  railguard remove skill:tdd --plan-only --format json
+  railguard remove skill:testing --plan-only --format json
   railguard remove --all --yes --format json
 
 Effect: removes direct selections and only managed materialization no longer required.
@@ -82,7 +69,7 @@ Choose exactly one of COMPONENT... or --all.`));
 Examples:
   railguard sync --check --format json
   railguard sync --plan-only --format json
-  railguard sync --yes --format ndjson
+  railguard sync --yes --format json
   railguard sync --repair --plan-only
 
 Effect: loads current project content, resolves installed selections, then checks,
@@ -155,7 +142,7 @@ inspect a local authoring checkout.
 
 Examples:
   railguard catalog list --format json
-  railguard catalog show skill:tdd --format json`);
+  railguard catalog show skill:testing --format json`);
   command(catalogCommand, "list").addHelpText("after", commonReadHelp(`
 Types: skill, verification-profile, git-gate, pack.
 
@@ -163,7 +150,7 @@ Examples:
   railguard catalog list --type skill --format json`));
   command(catalogCommand, "show").addHelpText("after", commonReadHelp(`
 Examples:
-  railguard catalog show skill:tdd --format json
+  railguard catalog show skill:testing --format json
 
 Effect: returns version, trust, applicability and declared relations for one component.`));
 }
@@ -175,7 +162,7 @@ function command(parent: Command, name: string): Command {
 }
 
 function commonReadHelp(body: string): string {
-  return `${body}\n\nOutput: --format text|json|ndjson. Global --cwd, --source and --plain apply.`;
+  return `${body}\n\nOutput: --format text|json. Global --cwd, --source and --plain apply.`;
 }
 
 function mutationHelp(body: string): string {

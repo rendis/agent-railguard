@@ -3,14 +3,11 @@ import type { InteractionRuntime } from "../interaction/interaction-session.js";
 import type { InteractionSnapshot } from "../interaction/model.js";
 import {
   publicDiagnostics,
-  toPublicEvent,
   type CatalogComponentSummary,
   type CommandData,
   type CommandName,
   type CommandVerdict,
-  type PublicInteractionEvent,
 } from "../interaction/public-output.js";
-import type { PublicPlan } from "../application/serialization/public-plan.js";
 import type { CatalogComponent } from "../domain/catalog/model.js";
 import {
   compareUtf8,
@@ -20,7 +17,6 @@ import {
 import {
   buildCommandResult,
   type CommandResultEnvelope,
-  type CommandRun,
 } from "./command-result.js";
 
 export interface InputAssignment {
@@ -39,19 +35,6 @@ export type ProductCommandRequest =
       readonly targets: readonly HarnessTargetId[];
       readonly setInputs: readonly InputAssignment[];
       readonly approve: boolean;
-    }
-  | {
-      readonly command: "plan";
-      readonly root: string;
-      readonly add: readonly ComponentRef[];
-      readonly remove: readonly ComponentRef[];
-      readonly targets: readonly HarnessTargetId[] | null;
-      readonly setInputs: readonly InputAssignment[];
-    }
-  | {
-      readonly command: "apply";
-      readonly root: string;
-      readonly plan: PublicPlan;
     }
   | {
       readonly command: "remove";
@@ -74,23 +57,6 @@ export type ProductCommandRequest =
   | { readonly command: "doctor"; readonly root: string };
 
 export async function runProductCommand(
-  runtime: InteractionRuntime,
-  request: ProductCommandRequest,
-): Promise<CommandRun> {
-  const events: PublicInteractionEvent[] = [];
-  const unsubscribe = runtime.session.subscribe(({ event }) => {
-    events.push(toPublicEvent(event));
-  });
-  let result: CommandResultEnvelope;
-  try {
-    result = await execute(runtime, request);
-  } finally {
-    unsubscribe();
-  }
-  return Object.freeze({ events: Object.freeze(events), result });
-}
-
-async function execute(
   runtime: InteractionRuntime,
   request: ProductCommandRequest,
 ): Promise<CommandResultEnvelope> {
@@ -119,35 +85,6 @@ async function execute(
       });
       snapshot = await requestPlan(runtime, snapshot, "reconcile", request.approve);
       return buildPlanResult("init", snapshot, request.approve ? null : "PLAN_READY");
-    }
-    case "plan": {
-      let snapshot = await runtime.session.dispatch({ type: "scan", root: request.root });
-      if (snapshot.phase !== "browsing") return buildCommandResult("plan", snapshot);
-      snapshot = await runtime.session.dispatch({
-        type: "compose-draft",
-        base: "installed",
-        recommended: false,
-        add: request.add.map((ref) => ({ ref })),
-        remove: request.remove,
-        setInputs: request.setInputs,
-        targets: request.targets,
-      });
-      snapshot = await requestPlan(runtime, snapshot, "reconcile", false);
-      return buildPlanResult("plan", snapshot, "PLAN_READY");
-    }
-    case "apply": {
-      let snapshot = await runtime.session.dispatch({
-        type: "load-plan",
-        root: request.root,
-        plan: request.plan,
-      });
-      if (snapshot.phase === "reviewing" && snapshot.plan?.id !== null) {
-        snapshot = await runtime.session.dispatch({
-          type: "approve-plan",
-          planId: snapshot.plan!.id!,
-        });
-      }
-      return buildPlanResult("apply", snapshot, null);
     }
     case "remove": {
       let snapshot = await runtime.session.dispatch({ type: "scan", root: request.root });

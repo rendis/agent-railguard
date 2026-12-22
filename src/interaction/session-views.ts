@@ -15,7 +15,7 @@ import {
 } from "../domain/shared/types.js";
 import type { VerificationResult } from "../domain/verification/model.js";
 import { buildReviewModel } from "../domain/review/review-model.js";
-import { exportPublicPlan, type PublicPlan } from "../application/serialization/public-plan.js";
+import { exportPublicPlan } from "../application/serialization/public-plan.js";
 import type {
   DiagnosticView,
   CatalogItemView,
@@ -241,18 +241,6 @@ export function planView(
       resolution.kind === "ready"
         ? exportPublicPlan({ catalog, resolution, plan })
         : null,
-  });
-}
-
-export function importedBlockedPlanView(plan: PublicPlan): PlanView {
-  return Object.freeze({
-    kind: "blocked",
-    id: plan.plan_id,
-    mode: plan.mode,
-    changes: plan.review.changes,
-    approvable: false,
-    review: null,
-    publicPlan: plan,
   });
 }
 

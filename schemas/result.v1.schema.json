@@ -26,8 +26,6 @@
       "enum": [
         "status",
         "init",
-        "plan",
-        "apply",
         "remove",
         "sync",
         "catalog-list",

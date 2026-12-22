@@ -1,7 +1,5 @@
-import { readFile } from "node:fs/promises";
 import { Command } from "commander";
 import { engineVersion } from "../application/engine-release.js";
-import { decodePublicPlan } from "../application/serialization/public-plan.js";
 import { CommandInputError } from "./command-runner.js";
 import {
   delegateToPinnedEngine,
@@ -15,16 +13,13 @@ import { addDetailedHelp } from "./help.js";
 import { direct, invoke, runVerification } from "./invocation.js";
 import {
   addFormat,
-  addReadOptions,
   mutationApproval,
-  optionalString,
   outputFormat,
   parseAssignments,
   parseCatalogKind,
   parseComponent,
   parseRefs,
   parseTargets,
-  requiredString,
   rootFrom,
   syncAction,
 } from "./options.js";
@@ -57,7 +52,7 @@ export function createProgram(): Command {
     if (!commandsWithoutUpdateNotice.has(actionCommand.name())) await printUpdateNotice();
   });
 
-  addReadOptions(program.command("status").description("Report stacks, harnesses, recommendations, drift and readiness"))
+  addFormat(program.command("status").description("Report stacks, harnesses, recommendations, drift and readiness"))
     .action(async (_options, command) => {
       await invoke("status", command, (options) => ({
         command: "status",
@@ -97,45 +92,6 @@ export function createProgram(): Command {
 
   addFormat(
     program
-      .command("plan")
-      .description("Review changes to the current desired project state")
-      .option("--add <components...>", "direct components to add")
-      .option("--remove <components...>", "direct components to remove")
-      .option("--harness <harnesses...>", "replace explicit harness targets")
-      .option("--set <assignments...>", "component input assignment COMPONENT.INPUT=JSON")
-      .option("--out <file>", "write the reviewed public plan without overwriting"),
-  ).action(async (_options, command) => {
-    await invoke(
-      "plan",
-      command,
-      (options) => ({
-        command: "plan",
-        root: rootFrom(options),
-        add: parseRefs(options.add),
-        remove: parseRefs(options.remove),
-        targets: options.harness === undefined ? null : parseTargets(options.harness),
-        setInputs: parseAssignments(options.set),
-      }),
-      (options) => optionalString(options.out),
-    );
-  });
-
-  addFormat(
-    program
-      .command("apply")
-      .description("Apply an exported plan after deterministic reconstruction")
-      .requiredOption("--plan <file>", "reviewed public plan JSON")
-      .requiredOption("--yes", "approve the exact imported plan"),
-  ).action(async (_options, command) => {
-    await invoke("apply", command, async (options) => ({
-      command: "apply",
-      root: rootFrom(options),
-      plan: decodePublicPlan(await readFile(requiredString(options.plan, "--plan"), "utf8")),
-    }));
-  });
-
-  addFormat(
-    program
       .command("remove")
       .description("Remove direct selections or all managed project configuration")
       .argument("[components...]", "direct component references")
@@ -159,7 +115,7 @@ export function createProgram(): Command {
     });
   });
 
-  addReadOptions(
+  addFormat(
     program
       .command("sync")
       .description("Check, review or apply project content updates from the current source")
@@ -181,8 +137,7 @@ export function createProgram(): Command {
     catalog
       .command("list")
       .description("List catalog components")
-      .option("--type <type>", "filter by component type"),
-    ["text", "json"],
+      .option("--type <type>", "filter by component type")
   ).action(async (_options, command) => {
     await invoke("catalog-list", command, (options) => ({
       command: "catalog-list",
@@ -193,8 +148,7 @@ export function createProgram(): Command {
     catalog
       .command("show")
       .description("Show one catalog component")
-      .argument("<component>", "typed component reference"),
-    ["text", "json"],
+      .argument("<component>", "typed component reference")
   ).action(async (component: string, _options, command) => {
     await invoke("catalog-show", command, () => ({
       command: "catalog-show",
@@ -214,8 +168,7 @@ export function createProgram(): Command {
         .option("--changed", "judge only what changed relative to the base branch", false)
         .option("--staged", "judge only what is staged for the next commit", false)
         .option("--git-hook <event>", "run profiles enabled for pre-commit or pre-push")
-        .option("--base <ref>", "compare with this ref (defaults to the merge-base with the default branch)"),
-      ["text", "json"],
+        .option("--base <ref>", "compare with this ref (defaults to the merge-base with the default branch)")
     ).action(async (_options, command: Command) => {
       await direct(() => runVerification(stage, command));
     });
@@ -228,8 +181,7 @@ export function createProgram(): Command {
       .option("--check", "report whether a newer release exists", false)
       .option("--plan-only", "review the update without applying it", false)
       .option("--yes", "pin the new version and apply its content", false)
-      .option("--to <version>", "pin this exact release instead of the latest, also to go back"),
-    ["text", "json"],
+      .option("--to <version>", "pin this exact release instead of the latest, also to go back")
   ).action(async (_options, command: Command) => {
     await direct(async () => {
       const options = command.optsWithGlobals() as Readonly<Record<string, unknown>>;
@@ -245,7 +197,7 @@ export function createProgram(): Command {
         root: rootFrom(options),
         action: selected[0] ? "check" : selected[1] ? "plan" : "apply",
         to,
-        format: outputFormat(options, ["text", "json"]) === "json" ? "json" : "text",
+        format: outputFormat(options) === "json" ? "json" : "text",
       });
     });
   });

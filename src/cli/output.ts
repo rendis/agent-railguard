@@ -1,28 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { encodePublicResult } from "../application/serialization/public-contracts.js";
 import { harnessSummary } from "../interaction/session-views.js";
-import type { DiagnosticView, InteractionTask } from "../interaction/model.js";
-import type {
-  CommandName,
-  PublicInteractionEvent,
-} from "../interaction/public-output.js";
-import type { CommandResultEnvelope, CommandRun } from "./command-result.js";
+import type { DiagnosticView, InteractionEvent, InteractionTask } from "../interaction/model.js";
+import type { CommandName } from "../interaction/public-output.js";
+import type { CommandResultEnvelope } from "./command-result.js";
 import { exitCodeForVerdict } from "./exit-codes.js";
 
-export type OutputFormat = "text" | "json" | "ndjson";
+export type OutputFormat = "text" | "json";
 
-export function renderRun(run: CommandRun, format: OutputFormat): string {
-  if (format === "json") return encodePublicResult(run.result);
-  if (format === "ndjson") {
-    return `${[
-      ...run.events.map((event) => JSON.stringify(event)),
-      JSON.stringify(run.result),
-    ].join("\n")}\n`;
-  }
-  return renderHumanResult(run.result);
+export function renderResult(result: CommandResultEnvelope, format: OutputFormat): string {
+  return format === "json" ? encodePublicResult(result) : renderHumanResult(result);
 }
 
-export function renderProgress(event: PublicInteractionEvent): string | null {
+export function renderProgress(event: InteractionEvent): string | null {
   if (event.type !== "task") return null;
   const suffix =
     event.task.current === undefined || event.task.total === undefined
@@ -33,34 +23,34 @@ export function renderProgress(event: PublicInteractionEvent): string | null {
 
 export const correctInputStep = "Run railguard --help or the command-specific --help and correct the input.";
 
-export function invalidInputRun(
+export function invalidInputResult(
   command: CommandName,
   message: string,
   nextStep: string = correctInputStep,
-): CommandRun {
-  return errorRun(command, "INVALID_INPUT", "cli.input-invalid", message, nextStep);
+): CommandResultEnvelope {
+  return errorResult(command, "INVALID_INPUT", "cli.input-invalid", message, nextStep);
 }
 
-export function internalErrorRun(
+export function internalErrorResult(
   command: CommandName,
   message: string,
-): CommandRun {
-  return errorRun(
+): CommandResultEnvelope {
+  return errorResult(
     command,
     "INTERNAL_ERROR",
     "cli.internal-error",
     message,
-    "Retry with --format ndjson for operation events; report the diagnostic if it persists.",
+    "Report the diagnostic if it persists.",
   );
 }
 
-function errorRun(
+function errorResult(
   command: CommandName,
   verdict: "INVALID_INPUT" | "INTERNAL_ERROR",
   code: string,
   message: string,
   action: string,
-): CommandRun {
+): CommandResultEnvelope {
   const diagnostic: DiagnosticView = Object.freeze({
     code,
     severity: "failed",
@@ -70,7 +60,7 @@ function errorRun(
     impact: "No repository mutation was attempted.",
     action,
   });
-  const result: CommandResultEnvelope = Object.freeze({
+  return Object.freeze({
     schema: "railguard/command-result/v1",
     type: "result",
     command,
@@ -85,7 +75,6 @@ function errorRun(
     data: null,
     diagnostics: Object.freeze([diagnostic]),
   });
-  return Object.freeze({ events: Object.freeze([]), result });
 }
 
 function renderHumanResult(result: CommandResultEnvelope): string {

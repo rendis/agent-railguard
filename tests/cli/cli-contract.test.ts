@@ -72,14 +72,14 @@ describe("production CLI contract", () => {
     const source = await localCatalogSource("9.9.9");
     try {
       for (const args of [
-        ["--source", source, "catalog", "show", "skill:tdd", "--format", "json"],
-        ["catalog", "show", "skill:tdd", "--source", source, "--format", "json"],
+        ["--source", source, "catalog", "show", "skill:testing", "--format", "json"],
+        ["catalog", "show", "skill:testing", "--source", source, "--format", "json"],
       ]) {
         const result = await cli(args);
         expect(result.code).toBe(0);
         expect(JSON.parse(result.stdout)).toMatchObject({
           verdict: "READY",
-          data: { component: { ref: "skill:tdd", version: "9.9.9" } },
+          data: { component: { ref: "skill:testing", version: "9.9.9" } },
           diagnostics: [
             expect.objectContaining({ code: "catalog.source.local" }),
           ],
@@ -119,7 +119,7 @@ describe("production CLI contract", () => {
     try {
       const installed = await cli([
         "init",
-        "--add", "skill:tdd",
+        "--add", "skill:testing",
         "--harness", "codex",
         "--yes",
         "--cwd", repository.root,
@@ -165,7 +165,7 @@ describe("production CLI contract", () => {
     }
   }, 60_000);
 
-  it("keeps JSON atomic and NDJSON ordered for read-only status", async () => {
+  it("keeps JSON atomic for read-only status", async () => {
     const repository = await goRepository("status");
     try {
       const text = await cli(["status", "--plain", "--cwd", repository.root]);
@@ -195,17 +195,6 @@ describe("production CLI contract", () => {
           ]),
         },
       });
-
-      const ndjson = await cli(["status", "--cwd", repository.root, "--format", "ndjson"]);
-      expect(ndjson.code).toBe(0);
-      const entries = ndjson.stdout.trimEnd().split("\n").map((line) => JSON.parse(line));
-      expect(entries.at(-1)).toMatchObject({ type: "result", command: "status", data: result.data });
-      expect(entries.find((entry) => entry.type === "scan-result")?.recommendations).toEqual(result.data.recommendations);
-      const events = entries.slice(0, -1);
-      expect(events.length).toBeGreaterThan(0);
-      expect(events.map((entry) => entry.sequence)).toEqual(
-        events.map((_, index) => index + 1),
-      );
     } finally {
       await repository.cleanup();
     }
@@ -227,7 +216,7 @@ describe("production CLI contract", () => {
           ],
         },
       });
-      const invalid = await cli(["catalog", "show", "tdd", "--format", "json"]);
+      const invalid = await cli(["catalog", "show", "testing", "--format", "json"]);
       expect(invalid.code).toBe(2);
       expect(JSON.parse(invalid.stdout)).toMatchObject({
         verdict: "INVALID_INPUT", diagnostics: [{ action: expect.stringContaining("TYPE:NAME") }],
@@ -235,11 +224,11 @@ describe("production CLI contract", () => {
       const shown = await cli([
         "catalog",
         "show",
-        "skill:tdd",
+        "skill:testing",
         "--format",
         "json",
       ]);
-      expect(JSON.parse(shown.stdout).data.component.ref).toBe("skill:tdd");
+      expect(JSON.parse(shown.stdout).data.component.ref).toBe("skill:testing");
 
       const doctor = await cli(["doctor", "--cwd", repository.root, "--format", "json"]);
       expect(JSON.parse(doctor.stdout)).toMatchObject({

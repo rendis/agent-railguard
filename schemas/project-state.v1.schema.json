@@ -9,9 +9,6 @@
     },
     {
       "$ref": "#/$defs/lock"
-    },
-    {
-      "$ref": "#/$defs/plan"
     }
   ],
   "$defs": {
@@ -39,16 +36,6 @@
       "type": "string",
       "minLength": 1,
       "pattern": "^(?!/)(?!.*\\\\)\\.?[A-Za-z0-9_-][A-Za-z0-9._-]*(?:/\\.?[A-Za-z0-9_-][A-Za-z0-9._-]*)*$"
-    },
-    "nullableDigest": {
-      "oneOf": [
-        {
-          "$ref": "#/$defs/sha256"
-        },
-        {
-          "type": "null"
-        }
-      ]
     },
     "inputs": {
       "type": "object",
@@ -249,46 +236,6 @@
         }
       }
     },
-    "artifactPointer": {
-      "oneOf": [
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "path"
-          ],
-          "properties": {
-            "kind": {
-              "const": "file"
-            },
-            "path": {
-              "$ref": "#/$defs/relativePath"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "path",
-            "section_id"
-          ],
-          "properties": {
-            "kind": {
-              "const": "managed-section"
-            },
-            "path": {
-              "$ref": "#/$defs/relativePath"
-            },
-            "section_id": {
-              "$ref": "#/$defs/stableId"
-            }
-          }
-        }
-      ]
-    },
     "lockedDirectory": {
       "type": "object",
       "additionalProperties": false,
@@ -377,18 +324,32 @@
             "link_target"
           ],
           "properties": {
-            "kind": { "const": "symlink" },
-            "ownership_id": { "$ref": "#/$defs/stableId" },
-            "target": { "$ref": "#/$defs/stableId" },
-            "adapter": { "$ref": "#/$defs/stableId" },
-            "path": { "$ref": "#/$defs/relativePath" },
+            "kind": {
+              "const": "symlink"
+            },
+            "ownership_id": {
+              "$ref": "#/$defs/stableId"
+            },
+            "target": {
+              "$ref": "#/$defs/stableId"
+            },
+            "adapter": {
+              "$ref": "#/$defs/stableId"
+            },
+            "path": {
+              "$ref": "#/$defs/relativePath"
+            },
             "sources": {
               "type": "array",
               "minItems": 1,
               "uniqueItems": true,
-              "items": { "$ref": "#/$defs/componentRef" }
+              "items": {
+                "$ref": "#/$defs/componentRef"
+              }
             },
-            "content_digest": { "$ref": "#/$defs/sha256" },
+            "content_digest": {
+              "$ref": "#/$defs/sha256"
+            },
             "link_target": {
               "type": "string",
               "minLength": 1,
@@ -542,295 +503,6 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/lockedGitConfigEffect"
-          }
-        }
-      }
-    },
-    "observedUnitState": {
-      "oneOf": [
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "kind"
-          ],
-          "properties": {
-            "kind": {
-              "const": "absent"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "digest"
-          ],
-          "properties": {
-            "kind": {
-              "const": "present"
-            },
-            "digest": {
-              "$ref": "#/$defs/sha256"
-            }
-          }
-        }
-      ]
-    },
-    "pathPrecondition": {
-      "oneOf": [
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "path",
-            "observed"
-          ],
-          "properties": {
-            "kind": {
-              "const": "file"
-            },
-            "path": {
-              "$ref": "#/$defs/relativePath"
-            },
-            "observed": {
-              "$ref": "#/$defs/observedUnitState"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "path",
-            "section_id",
-            "container_digest",
-            "content_digest"
-          ],
-          "properties": {
-            "kind": {
-              "const": "managed-section"
-            },
-            "path": {
-              "$ref": "#/$defs/relativePath"
-            },
-            "section_id": {
-              "$ref": "#/$defs/stableId"
-            },
-            "container_digest": {
-              "$ref": "#/$defs/nullableDigest"
-            },
-            "content_digest": {
-              "$ref": "#/$defs/nullableDigest"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "key",
-            "value_digest"
-          ],
-          "properties": {
-            "kind": {
-              "const": "git-config"
-            },
-            "key": {
-              "const": "core.hooksPath"
-            },
-            "value_digest": {
-              "$ref": "#/$defs/nullableDigest"
-            }
-          }
-        }
-      ]
-    },
-    "planBasis": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "repository_fingerprint",
-        "desired_before_digest",
-        "desired_after_digest",
-        "lock_before_digest",
-        "catalog_digest"
-      ],
-      "properties": {
-        "repository_fingerprint": {
-          "$ref": "#/$defs/sha256"
-        },
-        "desired_before_digest": {
-          "$ref": "#/$defs/nullableDigest"
-        },
-        "desired_after_digest": {
-          "$ref": "#/$defs/sha256"
-        },
-        "lock_before_digest": {
-          "$ref": "#/$defs/nullableDigest"
-        },
-        "catalog_digest": {
-          "$ref": "#/$defs/sha256"
-        }
-      }
-    },
-    "artifactChange": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "unit_id",
-        "owner",
-        "action",
-        "target",
-        "before",
-        "after"
-      ],
-      "properties": {
-        "unit_id": {
-          "$ref": "#/$defs/stableId"
-        },
-        "owner": {
-          "$ref": "#/$defs/stableId"
-        },
-        "action": {
-          "enum": [
-            "create",
-            "replace",
-            "remove"
-          ]
-        },
-        "target": {
-          "$ref": "#/$defs/artifactPointer"
-        },
-        "before": {
-          "$ref": "#/$defs/observedUnitState"
-        },
-        "after": {
-          "$ref": "#/$defs/observedUnitState"
-        }
-      }
-    },
-    "gitConfigChange": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "kind",
-        "unit_id",
-        "action",
-        "key",
-        "before_value_digest",
-        "after_value"
-      ],
-      "properties": {
-        "kind": {
-          "const": "git-config"
-        },
-        "unit_id": {
-          "$ref": "#/$defs/stableId"
-        },
-        "action": {
-          "enum": [
-            "set",
-            "restore"
-          ]
-        },
-        "key": {
-          "const": "core.hooksPath"
-        },
-        "before_value_digest": {
-          "$ref": "#/$defs/nullableDigest"
-        },
-        "after_value": {
-          "oneOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      }
-    },
-    "verificationRequirement": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "id",
-        "kind",
-        "required"
-      ],
-      "properties": {
-        "id": {
-          "$ref": "#/$defs/stableId"
-        },
-        "kind": {
-          "enum": [
-            "materialization",
-            "certification"
-          ]
-        },
-        "required": {
-          "type": "boolean"
-        }
-      }
-    },
-    "plan": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "schema",
-        "plan_id",
-        "mode",
-        "basis",
-        "preconditions",
-        "changes",
-        "local_effects",
-        "verification"
-      ],
-      "properties": {
-        "schema": {
-          "const": "railguard/plan/v1"
-        },
-        "plan_id": {
-          "$ref": "#/$defs/sha256"
-        },
-        "mode": {
-          "enum": [
-            "reconcile",
-            "repair",
-            "remove"
-          ]
-        },
-        "basis": {
-          "$ref": "#/$defs/planBasis"
-        },
-        "preconditions": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/pathPrecondition"
-          }
-        },
-        "changes": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/artifactChange"
-          }
-        },
-        "local_effects": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/gitConfigChange"
-          }
-        },
-        "verification": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/verificationRequirement"
           }
         }
       }

@@ -10,7 +10,6 @@ import {
   type CommandVerdict,
   type CommandName,
   type CommandData,
-  type PublicInteractionEvent,
   type PublicReceiptView,
   type PublicRepositoryView,
 } from "../interaction/public-output.js";
@@ -31,11 +30,6 @@ export interface CommandResultEnvelope {
   readonly receipt: PublicReceiptView | null;
   readonly data: CommandData | null;
   readonly diagnostics: readonly DiagnosticView[];
-}
-
-export interface CommandRun {
-  readonly events: readonly PublicInteractionEvent[];
-  readonly result: CommandResultEnvelope;
 }
 
 export function buildCommandResult(

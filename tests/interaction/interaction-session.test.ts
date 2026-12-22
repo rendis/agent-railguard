@@ -9,7 +9,8 @@ import {
 } from "../../src/domain/shared/types.js";
 import { runProductCommand } from "../../src/cli/command-runner.js";
 import { exitCodeForVerdict } from "../../src/cli/exit-codes.js";
-import { renderRun } from "../../src/cli/output.js";
+import { renderResult } from "../../src/cli/output.js";
+import type { InteractionEvent } from "../../src/interaction/model.js";
 import { createInteractionRuntime } from "../../src/interaction/interaction-session.js";
 import { createTempRepository } from "../helpers/temp-repository.js";
 
@@ -42,8 +43,8 @@ describe("production shared CLI/TUI interaction contract", () => {
         setInputs: [],
         approve: false,
       });
-      expect(result.result.verdict).toBe("BLOCKED");
-      expect(result.result.diagnostics).toContainEqual(expect.objectContaining({
+      expect(result.verdict).toBe("BLOCKED");
+      expect(result.diagnostics).toContainEqual(expect.objectContaining({
         code: "repository.gate.git-uninitialized",
         severity: "blocked",
       }));
@@ -70,19 +71,18 @@ describe("production shared CLI/TUI interaction contract", () => {
         setInputs: [],
         approve: true,
       });
-      expect(install.result.verdict).toBe("SUCCEEDED");
-      expect(install.result.receipt?.materialization).toBe("committed");
-      expect(install.result.components.map(({ ref }) => ref).sort()).toEqual([
+      expect(install.verdict).toBe("SUCCEEDED");
+      expect(install.receipt?.materialization).toBe("committed");
+      expect(install.components.map(({ ref }) => ref).sort()).toEqual([
         "git-gate:pre-commit-check",
         "git-gate:pre-push-verify",
         "skill:build-e2e-test-suite",
         "skill:configure-go-quality",
-        "skill:design-tests",
         "skill:develop-go-hexagonal-service",
         "skill:develop-hexagonal-service",
         "skill:review-go-quality",
-        "skill:tdd",
         "skill:test-go-service",
+        "skill:testing",
         "verification-profile:go-quality",
       ]);
 
@@ -93,11 +93,11 @@ describe("production shared CLI/TUI interaction contract", () => {
         components: [],
         approve: true,
       });
-      expect(removal.result.verdict).toBe("SUCCEEDED");
-      expect(removal.result.direct_selections).toEqual([]);
-      expect(removal.result.components).toEqual([]);
-      expect(removal.result.plan?.mode).toBe("remove");
-      expect(removal.result.plan?.review.changes.every((change) => change.action === "remove")).toBe(true);
+      expect(removal.verdict).toBe("SUCCEEDED");
+      expect(removal.direct_selections).toEqual([]);
+      expect(removal.components).toEqual([]);
+      expect(removal.plan?.mode).toBe("remove");
+      expect(removal.plan?.review.changes.every((change) => change.action === "remove")).toBe(true);
 
       const restored = await interaction.applicationRuntime.application.scan(repository.root);
       expect(restored.kind).toBe("ready");
@@ -106,36 +106,6 @@ describe("production shared CLI/TUI interaction contract", () => {
       }
     } finally {
       await Promise.all([interaction.dispose(), repository.cleanup()]);
-    }
-  });
-
-  it("applies an exported plan through a fresh interaction session", async () => {
-    const repository = await goRepository();
-    const planner = await runtime("99999999-9999-4999-8999-999999999999");
-    const applier = await runtime("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
-    try {
-      const planned = await runProductCommand(planner, {
-        command: "init",
-        root: repository.root,
-        recommended: false,
-        add: [goHexagonal],
-        targets: [codex],
-        setInputs: [],
-        approve: false,
-      });
-      if (planned.result.plan === null) throw new Error("Expected exported plan");
-
-      const applied = await runProductCommand(applier, {
-        command: "apply",
-        root: repository.root,
-        plan: planned.result.plan,
-      });
-
-      expect(applied.result.verdict, JSON.stringify(applied.result.diagnostics)).toBe("SUCCEEDED");
-      expect(applied.result.receipt?.plan_id).toBe(planned.result.plan.plan_id);
-      expect(applied.result.plan?.plan_id).toBe(planned.result.plan.plan_id);
-    } finally {
-      await Promise.all([planner.dispose(), applier.dispose(), repository.cleanup()]);
     }
   });
 
@@ -153,11 +123,11 @@ describe("production shared CLI/TUI interaction contract", () => {
         setInputs: [],
         approve: false,
       });
-      expect(planned.result.verdict).toBe("PLAN_READY");
+      expect(planned.verdict).toBe("PLAN_READY");
 
       await interaction.session.dispatch({ type: "cancel-operation" });
       expect(interaction.session.snapshot.receipt).toMatchObject({
-        planId: planned.result.plan?.plan_id,
+        planId: planned.plan?.plan_id,
         result: "cancelled",
         materialization: "unchanged",
       });
@@ -260,10 +230,12 @@ describe("production shared CLI/TUI interaction contract", () => {
     }
   });
 
-  it("keeps JSON atomic, NDJSON ordered, and exit meanings explicit", async () => {
+  it("keeps JSON atomic, task states ordered and exit meanings explicit", async () => {
     const repository = await goRepository();
     const interaction = await runtime("55555555-5555-4555-8555-555555555555");
     try {
+      const events: InteractionEvent[] = [];
+      interaction.session.subscribe(({ event }) => events.push(event));
       const run = await runProductCommand(interaction, {
         command: "init",
         root: repository.root,
@@ -273,19 +245,11 @@ describe("production shared CLI/TUI interaction contract", () => {
         setInputs: [],
         approve: false,
       });
-      const jsonLines = renderRun(run, "json").trimEnd().split("\n");
+      const jsonLines = renderResult(run, "json").trimEnd().split("\n");
       expect(jsonLines).toHaveLength(1);
-      expect(JSON.parse(jsonLines[0]!)).toEqual(run.result);
+      expect(JSON.parse(jsonLines[0]!)).toEqual(run);
 
-      const ndjson = renderRun(run, "ndjson")
-        .trimEnd()
-        .split("\n")
-        .map((line) => JSON.parse(line) as Record<string, unknown>);
-      expect(ndjson.at(-1)).toEqual(run.result);
-      expect(ndjson.slice(0, -1).map((entry) => entry.sequence)).toEqual(
-        run.events.map((_, index) => index + 1),
-      );
-      expect(run.events).toEqual(
+      expect(events).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
             type: "task",
@@ -302,7 +266,7 @@ describe("production shared CLI/TUI interaction contract", () => {
         ]),
       );
       const terminalTasks = new Set<string>();
-      for (const event of run.events) {
+      for (const event of events) {
         if (event.type !== "task") {
           continue;
         }

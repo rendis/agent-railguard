@@ -1,25 +1,14 @@
-import { realpath, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Command } from "commander";
 import { createDefaultApplication } from "../application/composition-root.js";
-import {
-  encodePublicPlan,
-  PublicPlanValidationError,
-} from "../application/serialization/public-plan.js";
-import {
-  encodePublicEvent,
-  encodePublicResult,
-} from "../application/serialization/public-contracts.js";
 import { createInteractionRuntime, InvalidRemovalError } from "../interaction/interaction-session.js";
-import { toPublicEvent, type CommandName } from "../interaction/public-output.js";
+import type { CommandName } from "../interaction/public-output.js";
 import { errorMessage } from "../shared/error-message.js";
-import type { CommandRun } from "./command-result.js";
+import type { CommandResultEnvelope } from "./command-result.js";
 import {
   CommandInputError,
   runProductCommand,
   type ProductCommandRequest,
 } from "./command-runner.js";
-import { exitCodeForVerdict } from "./exit-codes.js";
 import {
   baseFrom,
   gitHookFrom,
@@ -28,11 +17,11 @@ import {
   sourceFrom,
 } from "./options.js";
 import {
-  internalErrorRun,
+  internalErrorResult,
   correctInputStep,
-  invalidInputRun,
+  invalidInputResult,
   renderProgress,
-  renderRun,
+  renderResult,
   type OutputFormat,
 } from "./output.js";
 import {
@@ -47,21 +36,20 @@ export async function invoke(
   command: Command,
   request: (
     options: Readonly<Record<string, unknown>>,
-  ) => ProductCommandRequest | Promise<ProductCommandRequest>,
-  planOut: (options: Readonly<Record<string, unknown>>) => string | null = () => null,
+  ) => ProductCommandRequest,
 ): Promise<void> {
   const options = command.optsWithGlobals() as Readonly<Record<string, unknown>>;
   let format: OutputFormat = "text";
   try {
     format = outputFormat(options);
-    const productRequest = await request(options);
-    await executeProduct(productRequest, format, planOut(options), sourceFrom(options));
+    await executeProduct(request(options), format, sourceFrom(options));
   } catch (error) {
-    const known = isInputError(error);
-    const run = known
-      ? invalidInputRun(commandName, errorMessage(error), nextStep(error))
-      : internalErrorRun(commandName, errorMessage(error));
-    writeRun(run, format);
+    writeResult(
+      isInputError(error)
+        ? invalidInputResult(commandName, errorMessage(error), nextStep(error))
+        : internalErrorResult(commandName, errorMessage(error)),
+      format,
+    );
   }
 }
 
@@ -82,91 +70,32 @@ export async function direct(action: () => Promise<void>): Promise<void> {
 async function executeProduct(
   request: ProductCommandRequest,
   format: OutputFormat,
-  outputFile: string | null,
   sourcePath: string | undefined,
 ): Promise<void> {
-  await assertPlanOutputOutsideRepository(request, outputFile);
   const runtime = await createInteractionRuntime({
     ...(sourcePath === undefined ? {} : { sourcePath }),
   });
   const unsubscribe = runtime.session.subscribe(({ event }) => {
-    const publicEvent = toPublicEvent(event);
-    if (format === "ndjson") {
-      process.stdout.write(encodePublicEvent(publicEvent));
-    } else if (format === "text") {
-      const progress = renderProgress(publicEvent);
-      if (progress !== null) process.stderr.write(progress);
-    }
+    if (format !== "text") return;
+    const progress = renderProgress(event);
+    if (progress !== null) process.stderr.write(progress);
   });
   try {
-    const run = await runProductCommand(runtime, request);
-    if (outputFile !== null) {
-      if (run.result.plan === null) {
-        // Say why, as the result does, instead of a bare refusal: the diagnostics hold the cause.
-        writeRun(run, format);
-        process.stderr.write(`No plan file was written: the command ended ${run.result.verdict} without a ready plan.\n`);
-        if (process.exitCode === 0) process.exitCode = exitCodeForVerdict("BLOCKED");
-        return;
-      }
-      await writeFile(resolve(outputFile), encodePublicPlan(run.result.plan), {
-        encoding: "utf8",
-        flag: "wx",
-        mode: 0o600,
-      });
-    }
-    if (format === "ndjson") {
-      process.stdout.write(encodePublicResult(run.result));
-    } else {
-      process.stdout.write(renderRun(run, format));
-    }
-    process.exitCode = run.result.exit_code;
+    writeResult(await runProductCommand(runtime, request), format);
   } finally {
     unsubscribe();
     await runtime.dispose();
   }
 }
 
-async function assertPlanOutputOutsideRepository(
-  request: ProductCommandRequest,
-  outputFile: string | null,
-): Promise<void> {
-  if (outputFile === null || !("root" in request)) return;
-  let repositoryRoot: string;
-  let outputParent: string;
-  try {
-    [repositoryRoot, outputParent] = await Promise.all([
-      realpath(request.root),
-      realpath(dirname(resolve(outputFile))),
-    ]);
-  } catch (error) {
-    throw new CommandInputError(
-      `Plan output path is not ready: ${errorMessage(error)}`,
-    );
-  }
-  const destination = join(outputParent, basename(resolve(outputFile)));
-  const difference = relative(repositoryRoot, destination);
-  const isInside =
-    difference === "" ||
-    (!isAbsolute(difference) && difference !== ".." && !difference.startsWith(`..${sep}`));
-  if (isInside) {
-    throw new CommandInputError(
-      "--out must be outside the target repository so exporting a plan cannot make that plan stale",
-    );
-  }
-}
-
-function writeRun(run: CommandRun, format: OutputFormat): void {
-  if (format === "ndjson") {
-    process.stdout.write(encodePublicResult(run.result));
-  } else {
-    process.stdout.write(renderRun(run, format));
-  }
-  process.exitCode = run.result.exit_code;
+function writeResult(result: CommandResultEnvelope, format: OutputFormat): void {
+  process.stdout.write(renderResult(result, format));
+  process.exitCode = result.exit_code;
 }
 
 export async function runVerification(stage: "check" | "verify", command: Command): Promise<void> {
   const options = command.optsWithGlobals() as Readonly<Record<string, unknown>>;
-  const format = outputFormat(options, ["text", "json"]);
+  const format = outputFormat(options);
   const plain = options.plain === true || !process.stdout.isTTY;
   const sourcePath = sourceFrom(options);
   const root = rootFrom(options);
@@ -201,7 +130,7 @@ export async function runVerification(stage: "check" | "verify", command: Comman
 }
 
 function isInputError(error: unknown): boolean {
-  if (error instanceof CommandInputError || error instanceof InvalidRemovalError || error instanceof PublicPlanValidationError) {
+  if (error instanceof CommandInputError || error instanceof InvalidRemovalError) {
     return true;
   }
   if (error !== null && typeof error === "object" && "code" in error) {
