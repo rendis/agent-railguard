@@ -49,10 +49,16 @@ metric is an extension.
 - **People and agents.** Skills guide design and test selection. Reviewers judge
   whether assertions prove the requested behavior. Coverage cannot establish
   correctness. Detecting removed assertions inside a file requires review.
-  Railguard does not supervise agent sessions.
+  Railguard trusts agents to follow the project's instructions and does not
+  supervise their sessions.
+- **Linters and coverage.** Change Guard does not read code, so it ignores lint
+  suppressions such as `//nolint` and skipped tests. The project's linter decides
+  which suppressions are valid. Changed-line coverage reports new code that no
+  test ran. Select an assurance profile to run both.
 - **Git and CI.** A fresh clone needs `railguard sync --yes` to activate local
-  hooks. CI runs `.railguard/verify.sh` with the service's tools, independently
-  of the Railguard binary. The host controls approvals and enforcement. See the
+  hooks. Skills, local checks and hooks give fast feedback, and none is a final
+  authority. CI is an optional extra layer that can run `.railguard/verify.sh`
+  with the service's tools and without the Railguard binary. See the
   [security model](security.md) before running project code.
 
 ### Classifying findings
@@ -73,4 +79,4 @@ The engine layers run from `shared` and `domain` through `adapters` and `catalog
 then `application`, `interaction`, and the CLI and TUI. The boundary check enforces
 [import rules](../.dependency-cruiser.cjs). Changes to public formats need corresponding
 [schema](../schemas/) and behavior tests on temporary repositories. `pnpm run check`
-exercises those contracts, skill scripts, eval structure and the bundled command.
+exercises those contracts, eval structure and the bundled command.

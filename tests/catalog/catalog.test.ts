@@ -33,12 +33,11 @@ describe("FilesystemCatalog", () => {
       "skill:build-e2e-test-suite",
       "skill:configure-go-quality",
       "skill:define-acceptance-criteria",
-      "skill:design-tests",
       "skill:develop-go-hexagonal-service",
       "skill:develop-hexagonal-service",
       "skill:review-go-quality",
-      "skill:tdd",
       "skill:test-go-service",
+      "skill:testing",
     ]);
     expect(
       first.catalog.components.filter((component) => component.kind === "skill").flatMap((component) =>
@@ -97,6 +96,7 @@ describe("FilesystemCatalog", () => {
       "verification-profile:secret-guard",
       "verification-profile:typescript-assurance",
       "verification-profile:typescript-css",
+      "verification-profile:typescript-dead-code",
       "verification-profile:typescript-e2e",
       "verification-profile:typescript-mutation",
       "verification-profile:typescript-quality",
@@ -176,7 +176,7 @@ describe("FilesystemCatalog", () => {
 
     expect(byRef.get(componentRef("pack:testing-foundation"))?.relations).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ kind: "includes", target: "skill:tdd" }),
+        expect.objectContaining({ kind: "includes", target: "skill:testing" }),
       ]),
     );
     expect(byRef.get(componentRef("pack:go-service-foundation"))?.relations).toEqual(

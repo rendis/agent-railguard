@@ -16,13 +16,11 @@ import type {
   ComponentRef,
   HarnessTargetId,
 } from "../domain/shared/types.js";
-import { rehydratePublicPlan, type PublicPlan } from "../application/serialization/public-plan.js";
 import {
   initialInteractionSnapshot,
   reduceInteraction,
   type InteractionAction,
   type InteractionEvent,
-  type InteractionEventPayload,
   type InteractionPhase,
   type InteractionSession,
   type InteractionSnapshot,
@@ -37,7 +35,6 @@ import {
   catalogItemViews,
   diagnosticViews,
   draftView,
-  importedBlockedPlanView,
   interactionDiagnostic,
   planView,
   receiptFromApply,
@@ -66,7 +63,6 @@ class DefaultInteractionSession implements InteractionSession {
   readonly #operationId: string;
   readonly #subscribers = new Set<InteractionSubscriber>();
   #snapshot: InteractionSnapshot;
-  #sequence = 0;
   #scan: ScanResult | null = null;
   #plan: Extract<DurableProjectPlan, { readonly kind: "ready" }> | null = null;
   #selections: readonly ComponentSelectionDraft[] = Object.freeze([]);
@@ -115,8 +111,6 @@ class DefaultInteractionSession implements InteractionSession {
           return this.#composeDraft(action);
         case "request-plan":
           return await this.#requestPlan(action.mode);
-        case "load-plan":
-          return await this.#loadPlan(action.root, action.plan);
         case "request-managed-plan":
           return await this.#requestManagedPlan(action.mode);
         case "approve-plan":
@@ -327,75 +321,6 @@ class DefaultInteractionSession implements InteractionSession {
     return this.#snapshot;
   }
 
-  async #loadPlan(root: string, publicPlan: PublicPlan): Promise<InteractionSnapshot> {
-    this.#cancellationRequested = false;
-    this.#scan = null;
-    this.#plan = null;
-    this.#selections = Object.freeze([]);
-    this.#targets = Object.freeze([]);
-    this.#emitState("scanning");
-    const replay = await this.#withAsyncTaskScope("plan-import", () =>
-      rehydratePublicPlan(this.#application, root, publicPlan),
-    );
-    this.#scan = replay.scan;
-
-    if (replay.kind === "stale") {
-      this.#emit({
-        type: "scan-result",
-        repository:
-          replay.scan.kind === "ready"
-            ? repositoryView(replay.scan)
-            : blockedRepositoryView(replay.scan),
-        catalog:
-          replay.scan.kind === "ready"
-            ? catalogItemViews(replay.scan, null)
-            : Object.freeze([]),
-        recommendations: Object.freeze([]),
-        diagnostics: diagnosticViews(replay.diagnostics),
-      });
-      this.#emit({
-        type: "plan-ready",
-        plan: importedBlockedPlanView(publicPlan),
-        diagnostics: diagnosticViews(replay.diagnostics),
-      });
-      this.#emitState("blocked");
-      return this.#snapshot;
-    }
-
-    this.#selections = canonicalSelections(
-      publicPlan.desired_after?.selections ?? [],
-    );
-    this.#targets = canonical(publicPlan.desired_after?.targets ?? []);
-    this.#plan = replay.plan;
-    this.#emit({
-      type: "scan-result",
-      repository: repositoryView(replay.scan),
-      catalog: catalogItemViews(replay.scan, null),
-      recommendations: Object.freeze([]),
-      diagnostics: diagnosticViews([
-        ...replay.scan.diagnostics,
-        ...replay.diagnostics,
-      ]),
-    });
-    this.#emit({
-      type: "draft-resolved",
-      draft: draftView(replay.preparation.resolution, this.#selections, this.#targets),
-      diagnostics: diagnosticViews(replay.preparation.resolution.diagnostics),
-    });
-    this.#emit({
-      type: "plan-ready",
-      plan: planView(
-        replay.plan,
-        publicPlan.mode,
-        replay.scan.catalog,
-        replay.preparation.resolution,
-      ),
-      diagnostics: diagnosticViews(replay.diagnostics),
-    });
-    this.#emitState("reviewing");
-    return this.#snapshot;
-  }
-
   async #approvePlan(planId: string): Promise<InteractionSnapshot> {
     const plan = this.#plan;
     if (plan === null || plan.id !== planId) {
@@ -562,15 +487,9 @@ class DefaultInteractionSession implements InteractionSession {
     });
   }
 
-  #emit(event: InteractionEventPayload): void {
-    const complete = Object.freeze({
-      schema: "railguard/interaction-event/v1" as const,
-      operation_id: this.#operationId,
-      sequence: ++this.#sequence,
-      ...event,
-    }) as InteractionEvent;
-    this.#snapshot = reduceInteraction(this.#snapshot, complete);
-    const update = Object.freeze({ event: complete, snapshot: this.#snapshot });
+  #emit(event: InteractionEvent): void {
+    this.#snapshot = reduceInteraction(this.#snapshot, event);
+    const update = Object.freeze({ event, snapshot: this.#snapshot });
     for (const subscriber of this.#subscribers) {
       subscriber(update);
     }

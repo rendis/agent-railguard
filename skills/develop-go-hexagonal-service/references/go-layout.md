@@ -1,6 +1,6 @@
 # Go Hexagonal Layout
 
-The generic architecture contract assigns responsibilities by role; this file gives each role its Go path. A legacy repository with another declared layering keeps that layering.
+`develop-hexagonal-service` assigns responsibilities by role; this file gives each role its Go path. A legacy repository with another declared layering keeps that layering.
 
 ## Paths by role
 

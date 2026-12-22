@@ -1,37 +1,23 @@
 import { describe, expect, it } from "vitest";
-import type { CommandResultEnvelope, CommandRun } from "../../src/cli/command-result.js";
+import type { CommandResultEnvelope } from "../../src/cli/command-result.js";
 import {
-  internalErrorRun,
-  invalidInputRun,
+  internalErrorResult,
+  invalidInputResult,
   renderProgress,
-  renderRun,
+  renderResult,
 } from "../../src/cli/output.js";
-import type { PublicInteractionEvent } from "../../src/interaction/public-output.js";
+import type { InteractionEvent } from "../../src/interaction/model.js";
 import { componentRef, harnessTargetId } from "../../src/domain/shared/types.js";
 
 describe("CLI output renderer", () => {
-  it("keeps JSON atomic and NDJSON event-first", () => {
-    const run = invalidInputRun("status", "bad input");
-    expect(JSON.parse(renderRun(run, "json"))).toMatchObject({
-      verdict: "INVALID_INPUT",
-      exit_code: 2,
-    });
-    const lines = renderRun(run, "ndjson").trimEnd().split("\n");
+  it("renders JSON as one line", () => {
+    const lines = renderResult(invalidInputResult("status", "bad input"), "json").trimEnd().split("\n");
     expect(lines).toHaveLength(1);
-    expect(JSON.parse(lines[0]!)).toMatchObject({ type: "result" });
-
-    const withEvent: CommandRun = Object.freeze({
-      events: Object.freeze([taskEvent("running", 1, 2)]),
-      result: run.result,
-    });
-    const eventLines = renderRun(withEvent, "ndjson").trimEnd().split("\n");
-    expect(eventLines).toHaveLength(2);
-    expect(JSON.parse(eventLines[0]!)).toMatchObject({ type: "task", sequence: 1 });
-    expect(JSON.parse(eventLines[1]!)).toMatchObject({ type: "result" });
+    expect(JSON.parse(lines[0]!)).toMatchObject({ type: "result", verdict: "INVALID_INPUT", exit_code: 2 });
   });
 
   it("renders every human result section without hiding effects", () => {
-    const output = renderRun({ events: [], result: fullResult() }, "text");
+    const output = renderResult(fullResult(), "text");
     expect(output).toContain("Repository: /tmp/project");
     expect(output).toContain("Stack: go, typescript");
     expect(output).toContain("State: managed · clean · ready");
@@ -47,28 +33,19 @@ describe("CLI output renderer", () => {
 
   it("renders each query data family", () => {
     const component = catalogComponent();
-    const list = renderRun({
-      events: [],
-      result: resultWithData({ kind: "catalog-list", components: [component] }),
-    }, "text");
+    const list = renderResult(resultWithData({ kind: "catalog-list", components: [component] }), "text");
     expect(list).toContain("Catalog components: 1");
-    expect(list).toContain("skill:tdd 0.1.0");
+    expect(list).toContain("skill:testing 0.1.0");
 
-    const show = renderRun({
-      events: [],
-      result: resultWithData({ kind: "catalog-show", component }),
-    }, "text");
+    const show = renderResult(resultWithData({ kind: "catalog-show", component }), "text");
     expect(show).toContain("skill · passive");
-    expect(show).toContain("Detailed guidance for applying test-driven development");
-    expect(show).toContain("requires skill:design-tests");
+    expect(show).toContain("Detailed guidance for writing tests first");
+    expect(show).toContain("requires skill:define-acceptance-criteria");
 
-    const doctor = renderRun({
-      events: [],
-      result: resultWithData({
+    const doctor = renderResult(resultWithData({
         kind: "doctor",
         checks: [{ id: "catalog", status: "passed", message: "Catalog is valid" }],
-      }),
-    }, "text");
+      }), "text");
     expect(doctor).toContain("passed  catalog");
   });
 
@@ -87,19 +64,13 @@ describe("CLI output renderer", () => {
       expect(rendered).toContain("— detail");
     }
     expect(renderProgress(taskEvent("running", 2, 4))).toContain("2/4");
-    expect(renderProgress({
-      schema: "railguard/interaction-event/v1",
-      operation_id: "11111111-1111-4111-8111-111111111111",
-      sequence: 1,
-      type: "state",
-      phase: "browsing",
-    })).toBeNull();
+    expect(renderProgress({ type: "state", phase: "browsing" })).toBeNull();
 
-    expect(invalidInputRun("plan", "invalid").result).toMatchObject({
+    expect(invalidInputResult("init", "invalid")).toMatchObject({
       verdict: "INVALID_INPUT",
       exit_code: 2,
     });
-    expect(internalErrorRun("apply", "boom").result).toMatchObject({
+    expect(internalErrorResult("sync", "boom")).toMatchObject({
       verdict: "INTERNAL_ERROR",
       exit_code: 70,
     });
@@ -110,11 +81,8 @@ function taskEvent(
   state: "waiting" | "running" | "done" | "warning" | "failed" | "skipped",
   current?: number,
   total?: number,
-): PublicInteractionEvent {
+): InteractionEvent {
   return Object.freeze({
-    schema: "railguard/interaction-event/v1",
-    operation_id: "11111111-1111-4111-8111-111111111111",
-    sequence: 1,
     type: "task",
     task: Object.freeze({
       id: `task.${state}`,
@@ -128,23 +96,23 @@ function taskEvent(
 }
 
 function resultWithData(data: CommandResultEnvelope["data"]): CommandResultEnvelope {
-  return Object.freeze({ ...invalidInputRun("status", "fixture").result, data });
+  return Object.freeze({ ...invalidInputResult("status", "fixture"), data });
 }
 
 function catalogComponent() {
   return Object.freeze({
-    ref: componentRef("skill:tdd"),
+    ref: componentRef("skill:testing"),
     kind: "skill" as const,
     version: "0.1.0",
-    description: "Use test-driven development.",
-    details: "Detailed guidance for applying test-driven development safely and effectively.",
+    description: "Write tests first.",
+    details: "Detailed guidance for writing tests first safely and effectively.",
     trust: "passive" as const,
     applies_languages: Object.freeze([]),
     relations: Object.freeze([
       Object.freeze({
         kind: "requires" as const,
-        target: componentRef("skill:design-tests"),
-        reason: "Tests require a proof contract.",
+        target: componentRef("skill:define-acceptance-criteria"),
+        reason: "Tests need written criteria.",
       }),
     ]),
   });
@@ -152,7 +120,7 @@ function catalogComponent() {
 
 function fullResult(): CommandResultEnvelope {
   const digest = `sha256:${"a".repeat(64)}`;
-  const base = invalidInputRun("init", "fixture").result;
+  const base = invalidInputResult("init", "fixture");
   return Object.freeze({
     ...base,
     verdict: "SUCCEEDED",
@@ -165,8 +133,8 @@ function fullResult(): CommandResultEnvelope {
       integrity: "clean",
       readiness: "ready",
       updates: "none",
-      installed_direct_selections: Object.freeze([componentRef("skill:tdd")]),
-      installed_components: Object.freeze([componentRef("skill:tdd")]),
+      installed_direct_selections: Object.freeze([componentRef("skill:testing")]),
+      installed_components: Object.freeze([componentRef("skill:testing")]),
       installed_targets: Object.freeze([harnessTargetId("codex")]),
       harnesses: Object.freeze([]),
     }),
@@ -176,8 +144,8 @@ function fullResult(): CommandResultEnvelope {
         changes: Object.freeze([
           Object.freeze({ action: "create", path: "AGENTS.md", owner: "project.instructions" }),
         ]),
-        direct: Object.freeze([Object.freeze({ ref: "skill:tdd" })]),
-        required: Object.freeze([Object.freeze({ ref: "skill:design-tests" })]),
+        direct: Object.freeze([Object.freeze({ ref: "skill:testing" })]),
+        required: Object.freeze([Object.freeze({ ref: "skill:define-acceptance-criteria" })]),
       }),
     }) as CommandResultEnvelope["plan"],
     receipt: Object.freeze({

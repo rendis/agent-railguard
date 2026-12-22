@@ -16,10 +16,10 @@ import { DefaultReconciler } from "../../src/domain/reconciliation/reconciler.js
 import type { DesiredState } from "../../src/domain/project-state/desired-state.js";
 import type { LockState } from "../../src/domain/project-state/lock-state.js";
 
-const ref = componentRef("skill:tdd");
+const ref = componentRef("skill:testing");
 const target = harnessTargetId("codex");
 const adapter = harnessTargetId("project");
-const path = relativePosixPath(".agents/skills/tdd/SKILL.md");
+const path = relativePosixPath(".agents/skills/testing/SKILL.md");
 const fingerprint = sha256("repository");
 const desiredDigest = sha256("desired");
 const contentDigest = sha256("skill content");
@@ -50,7 +50,7 @@ describe("DefaultReconciler", () => {
       integrity: "clean",
       updates: { kind: "none", components: [] },
       readiness: "ready",
-      units: [{ ownershipId: "project.skill.tdd", classification: "clean" }],
+      units: [{ ownershipId: "project.skill.testing", classification: "clean" }],
       pendingComponents: [],
       orphanedComponents: [],
       orphanedUnits: [],
@@ -108,7 +108,7 @@ describe("DefaultReconciler", () => {
 
     expect(result.updates).toEqual({ kind: "components", components: [ref] });
     expect(result.orphanedComponents).toEqual([ref]);
-    expect(result.orphanedUnits).toEqual(["project.skill.tdd"]);
+    expect(result.orphanedUnits).toEqual(["project.skill.testing"]);
     expect(result.units[0]).toMatchObject({ classification: "removal-pending" });
   });
 });
@@ -191,7 +191,7 @@ function lock(): LockState {
     artifacts: Object.freeze([
       Object.freeze({
         kind: "file" as const,
-        ownership_id: "project.skill.tdd",
+        ownership_id: "project.skill.testing",
         target: adapter,
         adapter,
         path,
@@ -212,7 +212,7 @@ function observed(
     snapshotFingerprint: fingerprint,
     units: Object.freeze([
       Object.freeze({
-        ownershipId: "project.skill.tdd",
+        ownershipId: "project.skill.testing",
         kind: "file" as const,
         status,
         expectedDigest: contentDigest,

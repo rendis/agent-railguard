@@ -88,11 +88,10 @@ in the intended checkout. Railguard records new activations and their ownership
 marker together in that worktree. Enabling the extension leaves earlier settings
 in their original scope.
 
-## Stale plan
+## Repository changed after review
 
-Recreate the [plan](cli.md#save-a-plan-for-later) with the intended selections
-and a fresh output path outside the repository. Review it again before applying.
-Changes to the repository, catalog or configuration can invalidate a saved plan.
+With `apply.repository.changed`, something edited the repository between the plan and
+its apply, so nothing was written. Run the command again and review the new plan.
 
 ## Interrupted operation
 

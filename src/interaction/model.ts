@@ -163,45 +163,31 @@ export interface InteractionSnapshot {
   readonly cancellationRequested: boolean;
 }
 
-interface EventBase {
-  readonly schema: "railguard/interaction-event/v1";
-  readonly operation_id: string;
-  readonly sequence: number;
-}
-
-export type InteractionEvent = EventBase &
-  (
-    | {
-        readonly type: "state";
-        readonly phase: InteractionPhase;
-        readonly cancellation_requested?: boolean;
-      }
-    | { readonly type: "task"; readonly task: InteractionTask }
-    | {
-        readonly type: "scan-result";
-        readonly repository: RepositoryView;
-        readonly catalog: readonly CatalogItemView[];
-        readonly recommendations: readonly RecommendationView[];
-        readonly diagnostics: readonly DiagnosticView[];
-      }
-    | {
-        readonly type: "draft-resolved";
-        readonly draft: DraftView;
-        readonly diagnostics: readonly DiagnosticView[];
-      }
-    | {
-        readonly type: "plan-ready";
-        readonly plan: PlanView;
-        readonly diagnostics: readonly DiagnosticView[];
-      }
-    | { readonly type: "receipt"; readonly receipt: ReceiptView; readonly repository?: RepositoryView }
-  );
-
-type WithoutEventEnvelope<Event> = Event extends unknown
-  ? Omit<Event, "schema" | "operation_id" | "sequence">
-  : never;
-
-export type InteractionEventPayload = WithoutEventEnvelope<InteractionEvent>;
+export type InteractionEvent =
+  | {
+      readonly type: "state";
+      readonly phase: InteractionPhase;
+      readonly cancellation_requested?: boolean;
+    }
+  | { readonly type: "task"; readonly task: InteractionTask }
+  | {
+      readonly type: "scan-result";
+      readonly repository: RepositoryView;
+      readonly catalog: readonly CatalogItemView[];
+      readonly recommendations: readonly RecommendationView[];
+      readonly diagnostics: readonly DiagnosticView[];
+    }
+  | {
+      readonly type: "draft-resolved";
+      readonly draft: DraftView;
+      readonly diagnostics: readonly DiagnosticView[];
+    }
+  | {
+      readonly type: "plan-ready";
+      readonly plan: PlanView;
+      readonly diagnostics: readonly DiagnosticView[];
+    }
+  | { readonly type: "receipt"; readonly receipt: ReceiptView; readonly repository?: RepositoryView };
 
 export type InteractionAction =
   | { readonly type: "scan"; readonly root: string }
@@ -228,7 +214,6 @@ export type InteractionAction =
       readonly type: "request-plan";
       readonly mode: "reconcile" | "repair" | "remove";
     }
-  | { readonly type: "load-plan"; readonly root: string; readonly plan: PublicPlan }
   | { readonly type: "request-managed-plan"; readonly mode: "sync" | "repair" }
   | { readonly type: "approve-plan"; readonly planId: string }
   | { readonly type: "cancel-operation" };

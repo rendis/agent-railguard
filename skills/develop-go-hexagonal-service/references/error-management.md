@@ -1,6 +1,6 @@
 # Go Error Idioms
 
-The generic error contract (ownership per seam, boundary translation, retry, logging, tests) still governs; this file gives its Go form. Placement uses the paths of [go-layout.md](go-layout.md).
+The error and retry rules of `develop-hexagonal-service` still apply; this file gives their Go form. Placement uses the paths of [go-layout.md](go-layout.md).
 
 ## Representation
 
@@ -27,4 +27,4 @@ Secondary adapters translate `*url.Error`, `sql.ErrNoRows`, driver and SDK types
 
 ## Terminate
 
-Propagate configuration errors to `main` and exit there with one actionable message; never `panic` or `log.Fatal` inside libraries. Verify decisions against the Go `errors` package docs and the protocol sources the generic contract names.
+Propagate configuration errors to `main` and exit there with one actionable message; never `panic` or `log.Fatal` inside libraries. Verify decisions against the Go `errors` package docs.

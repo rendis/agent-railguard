@@ -1,6 +1,6 @@
 # Official Cloud Emulators
 
-Read when a journey crosses a managed cloud service. Use the provider's own emulator, in the order of [environment-strategies.md](environment-strategies.md): native process first, then the provider's image through Testcontainers. Claim only the semantics the emulator implements, and pin the version the run used. Checked against the providers' documentation in November 2026; confirm a row before relying on a detail it does not list.
+Read when a journey crosses a managed cloud service. Use the provider's own emulator, native process first, then the provider's image through Testcontainers. Claim only the semantics the emulator implements, and pin the version the run used. Checked against the providers' documentation in November 2026; confirm a row before relying on a detail it does not list.
 
 ## Google Cloud
 
@@ -20,7 +20,7 @@ A `gcloud` alpha or beta command whose component is missing offers to install it
 
 1. Check the component is present before starting it: `gcloud components list --filter=id:<component> --show-versions` (or the apt/yum package, where the component manager is disabled).
 2. Start the installed emulator, or run its binary under the SDK root (`$(gcloud info --format='value(installation.sdk_root)')/platform/<component>/...`) so nothing can be installed on the way.
-3. When it is missing, follow *A missing prerequisite* in [environment-strategies.md](environment-strategies.md) with `gcloud components install <component>` (or the package) as the proposed command. Some emulators need a Java runtime: check it too.
+3. When it is missing, report it as a missing prerequisite ([environments.md](environments.md)) with `gcloud components install <component>` (or the package) as the proposed command. Some emulators need a Java runtime: check it too.
 4. Record the component version in the evidence, and report when `--show-versions` lists a newer one.
 
 ### Known differences

@@ -1,4 +1,4 @@
-import type { Diagnostic } from "../shared/types.js";
+import type { Diagnostic, RelativePosixPath } from "../shared/types.js";
 
 export type RepositoryGateResult = Readonly<{
   kind: "ready" | "blocked";
@@ -10,4 +10,6 @@ export type RepositoryGateResult = Readonly<{
 
 export interface RepositoryGate {
   check(root: string): Promise<RepositoryGateResult>;
+  /** Reasons not to write these paths: they lie in a submodule, or Git LFS stores them. */
+  checkPaths(root: string, paths: readonly RelativePosixPath[]): Promise<readonly Diagnostic[]>;
 }

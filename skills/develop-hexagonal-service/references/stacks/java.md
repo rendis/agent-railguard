@@ -33,18 +33,10 @@ class ArchitectureTest {
 
 JUnit 5 and 6 pick up ArchUnit's test engine without a runner, so the rule runs with the ordinary test command in the gate.
 
-## Test layers
-
-- Domain and application: JUnit unit tests with in-memory port implementations.
-- Secondary adapters: integration tests with Testcontainers — `@Testcontainers` on the class and `@Container` on fields; a `static` field shares one container across the class's tests. The extension supports sequential execution only.
-- One abstract contract test per port, extended for each implementation, so an adapter swap is proved by the same assertions.
-
 ## Configuration
 
-With Spring Boot, bind each cohesive section to a `@ConfigurationProperties("prefix")` class annotated `@Validated` with `jakarta.validation` constraints, kept in the configuration package; OS environment variables override `application.properties`/`application.yaml` in Boot's documented source order. Pass plain values or records to adapters; the core carries no Spring annotation. Without Spring, build one validated record in `main`.
+With Spring Boot, bind each section to a `@Validated` `@ConfigurationProperties` class in the configuration package and pass plain values or records on. The core carries no Spring annotation, including `@Value`. Without Spring, build one validated record in `main`.
 
 ## Errors
 
-Give each stable category its own exception type carrying typed fields, declared beside its owning port or domain concept. Translate provider exceptions in the adapter by constructing the port's exception with the original as `cause`; driver, HTTP-client, and framework exceptions never reach the core.
-
-Sources: [Maven standard directory layout](https://maven.apache.org/guides/introduction/introduction-to-the-standard-directory-layout.html); ArchUnit [library API](https://github.com/tng/archunit/blob/main/docs/userguide/008_The_Library_API.adoc) and [JUnit support](https://github.com/tng/archunit/blob/main/docs/userguide/009_JUnit_Support.adoc); [Testcontainers JUnit 5](https://java.testcontainers.org/test_framework_integration/junit_5/); [Spring Boot externalized configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
+Give each category its own exception type beside its port or domain concept. Adapters construct it with the provider exception as `cause`.

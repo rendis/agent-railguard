@@ -35,7 +35,7 @@ printf 'package core\n\n// Sum adds two numbers.\nfunc Sum(a, b int) int { retur
 printf 'package core\n\nimport "testing"\n\nfunc TestSum(t *testing.T) {\n\tif Sum(1, 2) != 3 {\n\t\tt.Fatal("sum")\n\t}\n}\n' > internal/core/sum_test.go
 git add -A && git commit -qm init
 
-quiet railguard init --add verification-profile:go-quality skill:tdd \
+quiet railguard init --add verification-profile:go-quality skill:testing \
   verification-profile:change-guard verification-profile:secret-guard \
   --harness claude-code codex cursor gemini --yes --plain || fail "init failed"
 [ -f AGENTS.md ] && [ ! -e CLAUDE.md ] || fail "unexpected project instructions"

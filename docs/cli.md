@@ -10,7 +10,7 @@ stdout must be terminals or the command exits with code 2.
 | --- | --- |
 | `railguard status` | Detected languages, agent tools, recommendations and differences from the managed configuration |
 | `railguard catalog list --type skill` | Available skills |
-| `railguard catalog show skill:tdd` | What a component does and requires |
+| `railguard catalog show skill:testing` | What a component does and requires |
 | `railguard doctor` | What still needs configuration |
 
 Use `--cwd <path>` to select the Git root and `--plain` for unstyled text.
@@ -25,7 +25,7 @@ development through `AGENTS.md` and skills, and enables Git hooks that check
 changes for issues such as edits to protected files.
 
 ```bash
-railguard init --add skill:tdd verification-profile:change-guard --harness codex --plan-only
+railguard init --add skill:testing verification-profile:change-guard --harness codex --plan-only
 ```
 
 Review the plan, then replace `--plan-only` with `--yes` to apply. Use
@@ -34,7 +34,8 @@ the form `skill:NAME`, `pack:NAME`, `verification-profile:NAME` or `git-gate:NAM
 
 On first use, choose one or more targets with `--harness` from `codex`,
 `claude-code`, `cursor`, `vscode`, `opencode` and `gemini`. Later `init` calls
-keep existing targets and can add more. With `plan`, `--harness` replaces the list.
+keep existing targets and can add more. To drop one, delete it from `targets` in
+`.railguard/project.yaml` and sync.
 
 ### Configure inputs
 
@@ -64,24 +65,13 @@ selections:
     disabled: true
 ```
 
-### Save a plan for later
-
-```bash
-railguard plan --add skill:define-acceptance-criteria --harness codex cursor --out ../plan.json
-railguard apply --plan ../plan.json --yes
-```
-
-Use a new file outside the repository. A blocked plan writes no file (exit 5).
-Apply scans again and rejects the plan if the repository, catalog, selections,
-targets or inputs have changed.
-
 ### Sync or remove
 
 ```bash
 railguard sync --check          # exit 6 if changes are available
 railguard sync --plan-only      # review project content and local hook activation
 railguard sync --yes
-railguard remove skill:tdd --plan-only
+railguard remove skill:testing --plan-only
 railguard remove --all --plan-only
 ```
 
@@ -132,7 +122,6 @@ engine leaves repository pins intact and can require another download.
 | 130 | Cancelled |
 
 Check `railguard COMMAND --help` for supported formats. `--format json` writes
-one result to stdout. Where available, `--format ndjson` emits ordered events
-followed by the result. Read `schema`, `verdict`, `exit_code` and diagnostic codes
+one result to stdout for scripts and agents. Read `schema`, `verdict`, `exit_code` and diagnostic codes
 when present. `check` and `verify` support text and JSON
 (`railguard/verification-report/v1`). Inspect individual results for skipped checks.

@@ -128,7 +128,7 @@ describe("LockStateModule", () => {
           target: harnessTargetId("project"),
           adapter: harnessTargetId("quality"),
           path: relativePosixPath("generated.txt"),
-          sources: [componentRef("skill:tdd")],
+          sources: [componentRef("skill:testing")],
           contentDigest: sha256("generated"),
           portableMode: "regular",
         },

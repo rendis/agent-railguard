@@ -16,6 +16,8 @@ import {
 } from "../../../domain/shared/types.js";
 
 const execute = promisify(execFile);
+/** Keeps a command line well below the shortest limit, which is the one of Windows. */
+const pathsPerCommand = 100;
 const gitLockNames = Object.freeze(["HEAD.lock", "config.lock", "index.lock", "packed-refs.lock"]);
 
 export class NodeRepositoryGate implements RepositoryGate {
@@ -86,30 +88,6 @@ export class NodeRepositoryGate implements RepositoryGate {
       if (await exists(path)) diagnostics.push(gitLockDiagnostic(basename(path)));
     }
 
-    let tracked: readonly string[] = [];
-    try {
-      tracked = splitNull(await runGit(rootRealPath, ["ls-files", "-z"]));
-
-      const staged = splitNull(await runGit(rootRealPath, ["ls-files", "--stage", "-z"]));
-      const submodules = staged
-        .filter((record) => record.startsWith("160000 "))
-        .map((record) => record.slice(record.indexOf("\t") + 1))
-        .sort(compareUtf8);
-      if (submodules.length > 0) diagnostics.push(submoduleDiagnostic(submodules));
-
-      const attributeFiles = tracked
-        .filter((path) => basename(path) === ".gitattributes")
-        .sort(compareUtf8);
-      const lfsPolicies: string[] = [];
-      for (const path of attributeFiles) {
-        const source = await runGit(rootRealPath, ["show", `:${path}`], false);
-        if (/(?:^|\s)filter=lfs(?:\s|$)/mu.test(source)) lfsPolicies.push(path);
-      }
-      if (lfsPolicies.length > 0) diagnostics.push(lfsDiagnostic(lfsPolicies));
-    } catch (error) {
-      diagnostics.push(inventoryDiagnostic(error));
-    }
-
     diagnostics.sort(compareDiagnostics);
     return Object.freeze({
       kind: diagnostics.some((diagnostic) => diagnostic.severity === "blocked")
@@ -120,6 +98,30 @@ export class NodeRepositoryGate implements RepositoryGate {
       gitDirectory,
       diagnostics: Object.freeze(diagnostics),
     });
+  }
+
+  public async checkPaths(root: string, paths: readonly RelativePosixPath[]): Promise<readonly Diagnostic[]> {
+    if (paths.length === 0) return Object.freeze([]);
+    try {
+      const submodules = splitNull(await runGit(root, ["ls-files", "--stage", "-z"], false))
+        .filter((record) => record.startsWith("160000 "))
+        .map((record) => record.slice(record.indexOf("\t") + 1));
+      // check-attr prints path, attribute and value, each ended by NUL.
+      const filters: string[] = [];
+      for (let start = 0; start < paths.length; start += pathsPerCommand) {
+        filters.push(...splitNull(await runGit(root, ["check-attr", "-z", "filter", "--", ...paths.slice(start, start + pathsPerCommand)], false)));
+      }
+      const diagnostics: Diagnostic[] = [];
+      for (const submodule of submodules) {
+        const inside = paths.filter((path) => path === submodule || path.startsWith(`${submodule}/`));
+        if (inside.length > 0) diagnostics.push(submoduleDiagnostic(submodule, inside));
+      }
+      const lfs = filters.flatMap((value, index) => index % 3 === 2 && value === "lfs" ? [filters[index - 2]!] : []);
+      if (lfs.length > 0) diagnostics.push(lfsDiagnostic(lfs));
+      return Object.freeze(diagnostics.sort(compareDiagnostics));
+    } catch (error) {
+      return Object.freeze([inventoryDiagnostic(error)]);
+    }
   }
 }
 
@@ -237,25 +239,25 @@ function gitLockDiagnostic(name: string): Diagnostic {
   });
 }
 
-function submoduleDiagnostic(paths: readonly string[]): Diagnostic {
+function submoduleDiagnostic(submodule: string, paths: readonly string[]): Diagnostic {
   return diagnostic({
-    code: "repository.gate.submodule-unsupported",
-    path: relativePosixPath(paths[0] ?? ".git"),
-    message: "The repository contains Git submodules that v0.1.0 has not certified.",
+    code: "repository.gate.submodule-path",
+    path: relativePosixPath(submodule),
+    message: `The plan writes inside the Git submodule ${submodule}.`,
     evidence: paths,
-    impact: "Path ownership and rollback cannot yet be proven across nested Git identities.",
-    action: "Run Railguard in a repository without submodules or wait for certified submodule support.",
+    impact: "Those files belong to another repository, so this one could not commit them.",
+    action: `Move the submodule out of ${submodule}, or choose a harness that does not use that directory.`,
   });
 }
 
 function lfsDiagnostic(paths: readonly string[]): Diagnostic {
   return diagnostic({
-    code: "repository.gate.lfs-unsupported",
+    code: "repository.gate.lfs-path",
     path: relativePosixPath(paths[0] ?? ".gitattributes"),
-    message: "The repository declares Git LFS filters that v0.1.0 has not certified.",
+    message: "Git LFS stores files that the plan writes.",
     evidence: paths,
-    impact: "The worktree may contain pointer files instead of the bytes a plan would review.",
-    action: "Materialize and certify LFS objects in an explicit evaluation profile before using Railguard.",
+    impact: "The working tree may hold an LFS pointer instead of the text Railguard would edit.",
+    action: "Exclude those paths from Git LFS in .gitattributes, for example with `AGENTS.md !filter !diff !merge text`.",
   });
 }
 

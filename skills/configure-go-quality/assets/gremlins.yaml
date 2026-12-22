@@ -1,13 +1,10 @@
 unleash:
   output-statuses: lct
   workers: 1
-  # Railguard runs Gremlins with --test-cpu=0: v0.6 passed a non-zero value to go test as one
-  # invalid argument, so every test run failed and every covered mutant read as KILLED.
-  test-cpu: 0
   timeout-coefficient: 50
   # Railguard's go-mutation check applies the verdict (no LIVED or NOT COVERED mutant on a
-  # changed line) because Gremlins thresholds cannot express that policy. With a base and
-  # v0.9.1 or later it also passes --diff, so only the changed lines are mutated.
+  # changed line) because Gremlins thresholds cannot express that policy. With a base it also
+  # passes --diff, so only the changed lines are mutated.
   threshold:
     efficacy: 0
     mutant-coverage: 0

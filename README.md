@@ -25,7 +25,7 @@ the testing skills to make that decision explicit before touching the code.
 | [03 Implement](https://rendis.github.io/agent-railguard/#implement) | The new test fails with **50**. The agent fixes the calculation and the test passes. |
 | [04 Detect](https://rendis.github.io/agent-railguard/#detect) | **Commit blocked.** The patch also disables `errcheck` in a protected file. |
 | [05 Fix](https://rendis.github.io/agent-railguard/#fix) | The agent restores the lint rule and reruns `railguard check`. Both checks pass. |
-| [06 Deliver](https://rendis.github.io/agent-railguard/#deliver) | `railguard verify` checks the repo. CI runs the service checks independently. |
+| [06 Deliver](https://rendis.github.io/agent-railguard/#deliver) | `railguard verify` checks the repo. If you use CI, it can repeat the service checks. |
 
 The Go test checks the refund. Change Guard checks the staged files. Here’s what
 the pre-commit hook catches even after the test passes.
@@ -62,8 +62,9 @@ Run `railguard doctor` to find missing prerequisites, then `railguard check` to
 test your changes. The Go pack protects `.golangci.yml` and checks architecture,
 quality and secrets. [Add coverage and service E2E separately](#go-service-example).
 
-**For other stacks**, run `railguard` to [choose skills and verification profiles](docs/tui.md)
-for TypeScript, Python, Java or Rust. In a monorepo, [configure each project](docs/guardrails.md#configure-a-project).
+**For TypeScript, Python, Java or Rust**, Railguard recommends the quality profile of each
+language it detects, so a mixed repository gets one per stack. Run `railguard` to
+[choose more skills and profiles](docs/tui.md). In a monorepo, [configure each project](docs/guardrails.md#configure-a-project).
 
 **For project recommendations**, preview `railguard init --recommended --harness codex --plan-only`.
 Recommendations depend on the detected stack and installed components. Review the
@@ -72,14 +73,14 @@ For guidance alone, select skills explicitly with `--add skill:NAME`.
 If verification reports `verification.project.uninitialized`
 or no selected profile, [select a verification profile](docs/cli.md#initialize-and-manage).
 
-## From editor to CI
+## When checks run
 
 | When | What runs |
 | --- | --- |
 | While editing | `railguard check` runs fast checks on changes. |
 | Before delivery | `railguard verify` adds whole-repository checks and any configured local ecosystem tests. |
 | With hooks enabled | Pre-commit checks staged changes. Pre-push verifies a clean HEAD against the destination. |
-| In service CI | The generated `.railguard/verify.sh verify` runs native service checks without downloading Railguard. |
+| In CI (optional) | The generated `.railguard/verify.sh verify` repeats the service checks without downloading Railguard. |
 
 A ready setup means the inputs are in place. Run the checks to see what passes.
 Your team still decides whether the tests cover the right behavior.

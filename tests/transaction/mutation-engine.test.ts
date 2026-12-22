@@ -233,7 +233,7 @@ async function prepare(root: string, gitConfig: GitConfigPort, withGitEffect = f
   const catalog = catalogResult.catalog;
   const resolution = new DefaultResolver().resolve({
     catalog,
-    directSelections: [componentRef("skill:tdd")],
+    directSelections: [componentRef("skill:testing")],
     projectUnits: [],
     targets: [
       { target: harnessTargetId("codex"), capabilities: [capabilityId("project.skills")] },
@@ -258,7 +258,7 @@ async function prepare(root: string, gitConfig: GitConfigPort, withGitEffect = f
           Object.freeze({
             kind: "local-effect" as const,
             ownershipId: "codex.test.activation",
-            sources: Object.freeze([componentRef("skill:tdd")]),
+            sources: Object.freeze([componentRef("skill:testing")]),
             intent: Object.freeze({
               kind: "git-config" as const,
               owner: "codex:test.activation",
@@ -271,7 +271,7 @@ async function prepare(root: string, gitConfig: GitConfigPort, withGitEffect = f
       })
     : projectProjection;
   const desired = new DesiredStateModule().evaluate(
-    { kind: "draft", targets: ["codex"], selections: [{ ref: "skill:tdd" }] },
+    { kind: "draft", targets: ["codex"], selections: [{ ref: "skill:testing" }] },
     catalog,
   );
   if (desired.kind !== "ready") throw new Error("Expected desired state");

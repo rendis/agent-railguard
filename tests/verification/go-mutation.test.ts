@@ -12,8 +12,10 @@ import { runFullCheck } from "../helpers/full-check.js";
 const go = execFileSync("sh", ["-c", "command -v go"], { encoding: "utf8" }).trim();
 const listPackages = `  "list "*) exec ${JSON.stringify(go)} "$@" ;;`;
 
-const gremlins060 = "\nrequire github.com/go-gremlins/gremlins v0.6.0\n";
-const oldModule = "module example.com/svc\n\ngo 1.26\n" + gremlins060;
+const gremlins091 = "\ntool github.com/go-gremlins/gremlins/cmd/gremlins\n\nrequire github.com/go-gremlins/gremlins v0.9.1 // indirect\n";
+const goMod = "module example.com/svc\n\ngo 1.26\n" + gremlins091;
+/** Shell that writes a report without mutants wherever `-o` points. */
+const emptyReport = `while [ "$#" -gt 0 ]; do [ "$1" = "-o" ] && printf '{"files":[]}' > "$2"; shift; done`;
 
 const cleanups: (() => Promise<void>)[] = [];
 
@@ -33,22 +35,22 @@ afterEach(async () => {
 
 /**
  * A module whose `go` stands in for the toolchain: the gremlins tool is pinned, `go list` finds
- * one package, and gremlins exits with GREMLINS_EXIT without writing a report, as it does for a
+ * one package, and gremlins exits with GREMLINS_EXIT. By default it writes the empty report of a
  * package that only declares types.
  */
-async function module(gremlinsExit: number) {
+async function module(gremlinsExit: number, writeReport = emptyReport) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "railguard-mutation-")));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   const bin = join(root, ".bin");
   await mkdir(join(root, "internal/port"), { recursive: true });
   await mkdir(bin);
-  await writeFile(join(root, "go.mod"), oldModule);
+  await writeFile(join(root, "go.mod"), goMod);
   await writeFile(join(root, "internal/port/port.go"), "package port\n\n// Reader reads.\ntype Reader interface{ Read() }\n");
   await writeFile(join(bin, "go"), [
     "#!/bin/sh",
     'case "$*" in',
     listPackages,
-    `  *" unleash "*) echo "No results to report."; exit ${gremlinsExit} ;;`,
+    `  *" unleash "*) echo "No results to report."; ${writeReport}; exit ${gremlinsExit} ;;`,
     "esac",
     "exit 0",
     "",
@@ -59,7 +61,7 @@ async function module(gremlinsExit: number) {
 }
 
 describe("go-mutation on a package without statements", () => {
-  it("passes in the verify script and on a change when gremlins succeeds without a report", async () => {
+  it("passes in the verify script and on a change when gremlins finds no mutant", async () => {
     const { root, environment, changes } = await module(0);
     const provider = new GoCheckProvider(new NodeProcessRunner());
 
@@ -85,12 +87,12 @@ describe("go-mutation on a package without statements", () => {
   });
 });
 
-/** A report Gremlins v0.6.0 wrote for `calc/calc.go` below with `--test-cpu=0`. */
-const gremlinsReport = resolve(import.meta.dirname, "../fixtures/gremlins/unleash-v0.6.0.json");
+/** What Gremlins v0.9.1 reported for `calc/calc.go` below. */
+const gremlinsReport = resolve(import.meta.dirname, "../fixtures/gremlins/unleash-v0.9.1.json");
 
 /**
  * A module whose `go` stands in for the toolchain: `go list` finds `calc`, and gremlins records
- * its arguments and writes the real v0.6.0 report wherever `-o` points.
+ * its arguments and writes the real report wherever `-o` points.
  */
 async function reportingModule(gremlins = "", report = gremlinsReport) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "railguard-mutation-")));
@@ -98,7 +100,7 @@ async function reportingModule(gremlins = "", report = gremlinsReport) {
   const bin = join(root, ".bin");
   await mkdir(join(root, "calc"), { recursive: true });
   await mkdir(bin);
-  await writeFile(join(root, "go.mod"), `module example.com/svc\n\ngo 1.26\n${gremlins || gremlins060}`);
+  await writeFile(join(root, "go.mod"), `module example.com/svc\n\ngo 1.26\n${gremlins || gremlins091}`);
   await writeFile(join(root, "calc/calc.go"), [
     "package calc", "", "// Max returns the larger value.", "func Max(a, b int) int {", "\tif a > b {", "\t\treturn a",
     "\t}", "\treturn b", "}", "", "// Neg negates a value.", "func Neg(a int) int {", "\treturn -a", "}", "",
@@ -146,31 +148,27 @@ describe("go-mutation on a real Gremlins report", () => {
     expect({ full, changed }).toMatchObject({ full: { code }, changed: { status } });
   });
 
-  it("fails on lived and not covered mutants and runs every test with the default CPU count", async () => {
-    const { root, environment, changes, args } = await reportingModule();
+  it("fails on lived and not covered mutants", async () => {
+    const { root, environment, changes } = await reportingModule();
     const provider = new GoCheckProvider(new NodeProcessRunner());
 
     expect(await runFullCheck(root, provider, "go-mutation", {}, environment))
-      .toMatchObject({ code: 1, output: expect.stringContaining("3 mutant(s) survived or were not covered") });
+      .toMatchObject({ code: 1, output: expect.stringContaining("2 mutant(s) survived or were not covered") });
     const previous = process.env.PATH;
     process.env.PATH = environment.PATH;
     try {
       const outcome = await provider.run("go-mutation", { repositoryRoot: root, unitRoot: ".", params: {}, inputs: {}, changes });
       expect(outcome).toMatchObject({
         status: "failed",
-        summary: "3 mutant(s) survived on changed lines",
+        summary: "2 mutant(s) survived on changed lines",
         details: [
           "calc/calc.go:5:7 CONDITIONALS_BOUNDARY LIVED",
           "calc/calc.go:13:9 INVERT_NEGATIVES NOT COVERED",
-          "calc/calc.go:13:9 ARITHMETIC_BASE NOT COVERED",
         ],
       });
     } finally {
       process.env.PATH = previous;
     }
-    const runs = await args();
-    expect(runs).toHaveLength(2);
-    for (const run of runs) expect(run).toMatch(/ unleash --test-cpu=0 /u);
   });
 });
 
@@ -185,7 +183,7 @@ describe("go-mutation build cache", () => {
     const provider = new GoCheckProvider(new NodeProcessRunner());
     const run = () => provider.run("go-mutation", { repositoryRoot: root, unitRoot: ".", params: {}, inputs: {}, changes });
     const [full, first, second] = await Promise.all([runFullCheck(root, provider, "go-mutation"), run(), run()]);
-    expect(full).toMatchObject({ code: 1, output: expect.stringContaining("3 mutant(s) survived") });
+    expect(full).toMatchObject({ code: 1, output: expect.stringContaining("2 mutant(s) survived") });
     expect(first.status).toBe("failed");
     expect(second.status).toBe("failed");
     const used = await caches();
@@ -208,13 +206,13 @@ describe("go-mutation in a repository whose path holds a space", () => {
     const unleashed = join(root, ".unleashed");
     await mkdir(join(root, "internal/port"), { recursive: true });
     await mkdir(bin);
-    await writeFile(join(root, "go.mod"), oldModule);
+    await writeFile(join(root, "go.mod"), goMod);
     await writeFile(join(root, "internal/port/types.go"), "package port\ntype User int\n");
     await writeFile(join(bin, "go"), [
       "#!/bin/sh",
       'case "$*" in',
       listPackages,
-      `  *" unleash "*) for last; do :; done; echo "$last" >> ${JSON.stringify(unleashed)} ;;`,
+      `  *" unleash "*) for last; do :; done; echo "$last" >> ${JSON.stringify(unleashed)}; ${emptyReport} ;;`,
       "esac",
       "exit 0",
       "",
@@ -240,13 +238,13 @@ async function twoPackageModule() {
     await writeFile(join(root, name, `${name}.go`), `package ${name}\n\n// Neg negates.\nfunc Neg(a int) int { return -a }\n`);
   }
   await mkdir(bin);
-  await writeFile(join(root, "go.mod"), oldModule);
+  await writeFile(join(root, "go.mod"), goMod);
   await writeFile(join(bin, "go"), [
     "#!/bin/sh",
     'case "$*" in',
     listPackages,
     `  "test -c "*) echo warmup >> ${JSON.stringify(seen)} ;;`,
-    `  *" unleash "*) mkdir -p "$GOCACHE"; echo "$GOCACHE" >> ${JSON.stringify(seen)} ;;`,
+    `  *" unleash "*) mkdir -p "$GOCACHE"; echo "$GOCACHE" >> ${JSON.stringify(seen)}; ${emptyReport} ;;`,
     "esac",
     "exit 0",
     "",
@@ -280,8 +278,6 @@ describe("go-mutation build cache between packages", () => {
   });
 });
 
-const gremlins091 = "\ntool github.com/go-gremlins/gremlins/cmd/gremlins\n\nrequire github.com/go-gremlins/gremlins v0.9.1 // indirect\n";
-
 describe("go-mutation against a base", () => {
   async function judge(gremlins: string, report?: string) {
     const { root, environment, changes, args } = await reportingModule(gremlins, report);
@@ -297,19 +293,8 @@ describe("go-mutation against a base", () => {
     }
   }
 
-  it("uses Go's selected Gremlins version even when the modfile excludes a newer version", async () => {
-    const { root, environment, changes } = await module(0);
-    await writeFile(join(root, "go.mod"), oldModule + "exclude github.com/go-gremlins/gremlins v0.9.1\n");
-    vi.stubEnv("PATH", environment.PATH);
-    const provider = new GoCheckProvider(new NodeProcessRunner());
-    expect.soft(await runFullCheck(root, provider, "go-mutation")).toMatchObject({ code: 0 });
-    expect(await provider.run("go-mutation", { repositoryRoot: root, unitRoot: ".", params: {}, inputs: {}, changes }))
-      .toMatchObject({ status: "passed" });
-  });
-
-  it("requires a report from Gremlins v0.9.1 even without a diff", async () => {
-    const { root, environment, changes } = await module(0);
-    await writeFile(join(root, "go.mod"), `module example.com/svc\n\ngo 1.26\n${gremlins091}`);
+  it("requires a report even when Gremlins succeeds", async () => {
+    const { root, environment, changes } = await module(0, ":");
     vi.stubEnv("PATH", environment.PATH);
     const provider = new GoCheckProvider(new NodeProcessRunner());
     expect(await runFullCheck(root, provider, "go-mutation")).toMatchObject({ code: 1, output: expect.stringContaining("no report") });
@@ -317,17 +302,28 @@ describe("go-mutation against a base", () => {
       .toMatchObject({ status: "failed", summary: expect.stringContaining("Gremlins report") });
   });
 
-  it("mutates only the changed lines with Gremlins v0.9.1, without the project's whole-package thresholds", async () => {
-    const { outcome, runs } = await judge(gremlins091);
+  it.each([
+    ["v0.6.0", true], ["v0.9.0", true], ["v0.9.1", false], ["v0.9.2", false], ["v0.10.0", false],
+  ])("asks to update Gremlins %s: %s", async (version, old) => {
+    const { root, environment, changes } = await module(0);
+    await writeFile(join(root, "go.mod"), goMod.replace("v0.9.1", version));
+    vi.stubEnv("PATH", environment.PATH);
+    const provider = new GoCheckProvider(new NodeProcessRunner());
+    const full = await runFullCheck(root, provider, "go-mutation");
+    const changed = await provider.run("go-mutation", { repositoryRoot: root, unitRoot: ".", params: {}, inputs: {}, changes });
 
-    expect(outcome).toMatchObject({ status: "failed", summary: "3 mutant(s) survived on changed lines" });
-    expect(runs).toEqual([expect.stringMatching(/ unleash --test-cpu=0 --diff 0123abc --threshold-efficacy 0 --threshold-mcover 0 --silent /u)]);
+    expect({ full, changed }).toMatchObject({ full: { code: old ? 4 : 0 }, changed: { status: old ? "unavailable" : "passed" } });
+    if (old && "output" in full) {
+      expect(full.output).toContain("Gremlins v0.9.1 or later");
+      expect(changed.summary).toContain("Gremlins v0.9.1 or later");
+    }
   });
 
-  it("keeps the whole-package run with an older Gremlins, whose --diff matches no file below the root", async () => {
-    const { runs } = await judge(gremlins091.replace("v0.9.1", "v0.6.0"));
+  it("mutates only the changed lines without the project's whole-package thresholds", async () => {
+    const { outcome, runs } = await judge(gremlins091);
 
-    expect(runs).toEqual([expect.not.stringContaining("--diff")]);
+    expect(outcome).toMatchObject({ status: "failed", summary: "2 mutant(s) survived on changed lines" });
+    expect(runs).toEqual([expect.stringMatching(/ unleash --diff 0123abc --threshold-efficacy 0 --threshold-mcover 0 --silent /u)]);
   });
 
   it("fails when Gremlins skipped a mutant on a changed line", async () => {
@@ -352,109 +348,8 @@ describe("go-mutation against a base", () => {
   });
 });
 
-/** A report Gremlins v0.6.0 wrote for `conflict/conflict.go` below with `--test-cpu=0`. */
-const switchReport = resolve(import.meta.dirname, "../fixtures/gremlins/switch-v0.6.0.json");
-
-/**
- * The profile Go 1.27.0's `go test -covermode=set` wrote for the same module. From Go 1.27 a
- * clause's block starts at its first statement (`12.3`, `14.3`, `15.17`); up to Go 1.26 it starts
- * right after the header's colon (`11.18`, `13.23`, `15.16`).
- */
-const go127Profile = resolve(import.meta.dirname, "../fixtures/go/switch-cover-go1.27.0.out");
-
-/**
- * A real module with a switch: its test runs the second clause, whose body sits on the line after
- * the header as gofmt lays it out, and the third, whose body shares the header's line; the first
- * never runs. Gremlins stands in for the pinned tool and writes its real v0.6.0 report. Every other
- * `go` command is the real one, the build of the case-header helper included; the coverage run is
- * the local Go's, or, with `profile`, writes that recorded profile instead.
- */
-async function switchModule(profile?: string) {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "railguard-mutation-")));
-  cleanups.push(() => rm(root, { recursive: true, force: true }));
-  const bin = join(root, ".bin");
-  await mkdir(join(root, "conflict"), { recursive: true });
-  await mkdir(bin);
-  await writeFile(join(root, "go.mod"), oldModule);
-  await writeFile(join(root, "conflict/conflict.go"), [
-    "package conflict", "", 'import "errors"', "", "// ErrConflict reports a version that changed since it was read.",
-    'var ErrConflict = errors.New("conflict")', "", "// Check returns the version when it is still the one seen.",
-    "func Check(err error, seen, version int) (int, error) {", "\tswitch {", "\tcase err != nil:", "\t\treturn 0, err",
-    "\tcase seen != version:", "\t\treturn 0, ErrConflict", "\tcase seen < 0: return 0, ErrConflict", "\t}",
-    "\treturn version, nil", "}", "",
-  ].join("\n"));
-  await writeFile(join(root, "conflict/conflict_test.go"), [
-    "package conflict", "", "import (", '\t"errors"', '\t"testing"', ")", "",
-    "func TestCheckRefusesAChangedVersion(t *testing.T) {", "\tif _, err := Check(nil, 1, 2); !errors.Is(err, ErrConflict) {",
-    '\t\tt.Fatalf("got %v, want ErrConflict", err)', "\t}", "\tif _, err := Check(nil, -1, -1); !errors.Is(err, ErrConflict) {",
-    '\t\tt.Fatalf("got %v, want ErrConflict", err)', "\t}", "}", "",
-  ].join("\n"));
-  await writeFile(join(bin, "go"), [
-    "#!/bin/sh",
-    'case "$*" in',
-    '  "tool -modfile=go.mod -n gremlins") exit 0 ;;',
-    "  *\" unleash \"*)",
-    '    while [ "$#" -gt 0 ]; do [ "$1" = "-o" ] && report=$2; shift; done',
-    `    cp ${JSON.stringify(switchReport)} "$report"; exit 0 ;;`,
-    ...(profile === undefined ? [] : [
-      '  "test "*"-coverprofile="*)',
-      '    for arg in "$@"; do case "$arg" in -coverprofile=*) out=${arg#-coverprofile=} ;; esac; done',
-      `    cp ${JSON.stringify(profile)} "$out"; exit 0 ;;`,
-    ]),
-    "esac",
-    `exec ${JSON.stringify(go)} "$@"`,
-    "",
-  ].join("\n"));
-  await chmod(join(bin, "go"), 0o755);
-  const judge = async (changedLines: readonly number[]) => {
-    const changes: ChangeSet = {
-      base: null, baseRef: null, files: new Map([["conflict/conflict.go", new Set(changedLines)]]), deleted: [], staged: false,
-    };
-    const previous = process.env.PATH;
-    process.env.PATH = `${bin}:${previous ?? ""}`;
-    try {
-      return await new GoCheckProvider(new NodeProcessRunner()).run("go-mutation", {
-        repositoryRoot: root, unitRoot: ".", params: {}, inputs: {}, changes,
-      });
-    } finally {
-      process.env.PATH = previous;
-    }
-  };
-  return { judge };
-}
-
-// Each test builds the module, its coverage helper and Gremlins' mutants with a cold cache; with
-// the suite's files running in parallel on a CI runner this takes longer than the default limit.
-const slowGoTest = 120_000;
-
-const limitation = (position: string, type: string) =>
-  `conflict/conflict.go:${position} ${type} NOT COVERED: engine limitation, a case header has no coverage block; its clause ran`;
-
-describe.each([
-  ["the local Go's profile", undefined],
-  ["a recorded Go 1.27 profile", go127Profile],
-])("go-mutation on a NOT COVERED case header, with %s", (_name, profile) => {
-  it("reports it as an engine limitation when its clause's body ran, on the next line or the header's", async () => {
-    const { judge } = await switchModule(profile);
-
-    expect(await judge([13, 14, 15])).toEqual({
-      status: "passed",
-      summary: "0 mutant(s) killed on changed lines; 3 on case headers left to the engine's limitation",
-      details: [
-        limitation("13:12", "CONDITIONALS_NEGATION"),
-        limitation("15:12", "CONDITIONALS_NEGATION"),
-        limitation("15:12", "CONDITIONALS_BOUNDARY"),
-      ],
-    });
-  }, slowGoTest);
-
-  it("still fails when its clause's body never ran", async () => {
-    const { judge } = await switchModule(profile);
-
-    expect(await judge([11, 12, 13])).toEqual({
-      status: "failed",
-      summary: "1 mutant(s) survived on changed lines; 1 on case headers left to the engine's limitation",
-      details: ["conflict/conflict.go:11:11 CONDITIONALS_NEGATION NOT COVERED", limitation("13:12", "CONDITIONALS_NEGATION")],
-    });
-  }, slowGoTest);
+it("keeps embedded Go indentation compatible with the generated shell script", () => {
+  const check = new GoCheckProvider(new NodeProcessRunner()).full("go-mutation", { params: {}, inputs: { packages: ["./internal/..."] } });
+  expect(check.kind).toBe("script");
+  if (check.kind === "script") expect(check.body).not.toMatch(/^\t/m);
 });

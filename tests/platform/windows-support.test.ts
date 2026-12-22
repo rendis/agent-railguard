@@ -84,11 +84,16 @@ describe("Windows support", () => {
     expect(fromIndex(join(root, "tool.sh"), 0o100666, relativePosixPath("tool.sh"))).toBe("100755");
   });
 
-  it("ignores the directories Go ignores in gofmt output with Windows separators", async () => {
+  it("ignores nested modules, other repositories and the directories Go ignores in gofmt output with Windows separators", async () => {
     const root = await directory();
     const bin = join(root, ".bin");
     await mkdir(bin);
-    await writeFile(join(bin, "gofmt"), '#!/bin/sh\nprintf "%s\\n" "vendor\\\\lib\\\\a.go" ".agents\\\\skill\\\\b.go" "internal\\\\core\\\\c.go"\n');
+    await writeFile(join(bin, "gofmt"), '#!/bin/sh\nprintf "%s\\n" "vendor\\\\lib\\\\a.go" ".agents\\\\skill\\\\b.go" "tools\\\\gen\\\\d.go" "submodule\\\\e.go" "internal\\\\core\\\\c.go"\n');
+    await mkdir(join(root, "tools"));
+    await writeFile(join(root, "tools", "go.mod"), "module example.com/tools\n");
+    await mkdir(join(root, "submodule"));
+    await writeFile(join(root, "submodule", ".git"), "gitdir: ../.git/modules/submodule\n");
+    await writeFile(join(root, "go.mod"), "module example.com/root\n");
     await chmod(join(bin, "gofmt"), 0o755);
 
     const result = await runFullCheck(root, new GoCheckProvider(new NodeProcessRunner()), "go-format", {}, {

@@ -35,7 +35,7 @@ describe("InstructionProjector", () => {
         directSelections: [
           componentRef("verification-profile:go-quality"),
           componentRef("git-gate:pre-commit-check"),
-          componentRef("skill:tdd"),
+          componentRef("skill:testing"),
         ],
         projectUnits: [
           {
@@ -75,11 +75,13 @@ describe("InstructionProjector", () => {
 
       expect(sections).toMatchObject([{ id: "workflow", path: "AGENTS.md" }]);
       const body = sections[0]?.body;
+      expect(body).toContain("Follow the project’s workflow first.");
+      expect(body).toContain("Use the project’s verification steps");
+      expect(body).toContain("same revision and scope");
+      expect(body).toContain("Fix failures at their source. Never bypass hooks or loosen checks");
+      expect(body).toContain("If none are defined, run");
       expect(body).toContain("Stack: go");
       expect(body).toContain(".agents/skills/<skill>/SKILL.md");
-      expect(body).toContain("delegate independent tasks");
-      expect(body).toContain("low effort");
-      expect(body).toContain("high effort");
       expect(body).toContain(".railguard/bin/railguard check --changed");
       expect(body).toContain(".railguard/bin/railguard verify`");
       expect(body?.length).toBeLessThan(600);
@@ -99,7 +101,7 @@ describe("InstructionProjector", () => {
       const targets = [harnessTargetId("codex"), harnessTargetId("claude-code")];
       const resolution = new DefaultResolver().resolve({
         catalog: catalogResult.catalog,
-        directSelections: [componentRef("skill:tdd")],
+        directSelections: [componentRef("skill:testing")],
         projectUnits: [],
         targets: targets.map((target) => ({
           target,

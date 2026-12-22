@@ -26,21 +26,21 @@ linters:
     - govet
     - ineffassign
     - loggercheck
-    - maintidx
+    - modernize
     - musttag
-    - nestif
     - nilerr
     - nilnil
     - noctx
     - nolintlint
     - revive
+    - rowserrcheck
     - sloglint
+    - sqlclosecheck
     - staticcheck
     - testifylint
     - thelper
     - unused
     - usetesting
-    - wastedassign
   settings:
     cyclop:
       max-complexity: 5
@@ -74,10 +74,9 @@ linters:
       keywords:
         - FIXME
         - TODO
-    maintidx:
-      under: 20
-    nestif:
-      min-complexity: 4
+    govet:
+      enable:
+        - nilness
     nolintlint:
       allow-unused: false
       require-explanation: true
@@ -95,6 +94,11 @@ linters:
         - name: redefines-builtin-id
         - name: superfluous-else
         - name: unconditional-recursion
+    rowserrcheck:
+      packages:
+        - github.com/jackc/pgx/v5
+        - github.com/jackc/pgx/v5/pgxpool
+        - github.com/jmoiron/sqlx
   exclusions:
     rules:
       - path: _test\.go
@@ -103,10 +107,10 @@ linters:
           - funlen
           - gocognit
           - godoclint
-          - maintidx
-          - nestif
           - nilnil
 
 issues:
+  # One finding must not hide another on the same line.
+  uniq-by-line: false
   max-issues-per-linter: 0
   max-same-issues: 0

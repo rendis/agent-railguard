@@ -28,7 +28,7 @@ describe("RailguardApplication public cases", () => {
 
       const preparation = await runtime.application.preparePlan(
         scan,
-        [{ ref: componentRef("skill:tdd") }],
+        [{ ref: componentRef("skill:testing") }],
         [harnessTargetId("codex")],
         "reconcile",
       );
@@ -72,7 +72,7 @@ describe("RailguardApplication public cases", () => {
             ref: componentRef("verification-profile:go-quality"),
             inputs: { test_packages: ["./cmd/...", "./internal/..."] },
           },
-          { ref: componentRef("skill:tdd") },
+          { ref: componentRef("skill:testing") },
         ],
         [harnessTargetId("codex")],
         "reconcile",

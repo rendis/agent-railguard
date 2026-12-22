@@ -7,74 +7,40 @@ import { registeredLanguages } from "../helpers/languages.js";
 
 describe("testing assurance contract", () => {
   it("keeps full verification with the outer workflow for an unchanged candidate", async () => {
-    const [delivery, go, tdd] = await Promise.all(
-      ["develop-hexagonal-service", "develop-go-hexagonal-service", "tdd"]
+    const [delivery, go, testing] = await Promise.all(
+      ["develop-hexagonal-service", "develop-go-hexagonal-service", "testing"]
         .map((id) => readFile(`skills/${id}/SKILL.md`, "utf8")),
     );
     expect(delivery).toContain("`railguard check`");
     expect(delivery).toContain("`railguard verify` once");
     expect(delivery).not.toMatch(/\*\*Deliver\.\*\*.*run .*final gate/i);
     expect(go).not.toContain("At Verify and Deliver");
-    expect(tdd).toContain("outer workflow");
+    expect(testing).toContain("outer workflow");
   });
 
-  it("carries a complete behavior inventory from design through TDD reconciliation", async () => {
-    const [designSkill, behavioralProof, tddSkill] = await Promise.all([
-      readFile("skills/design-tests/SKILL.md", "utf8"),
-      readFile("skills/design-tests/references/behavioral-proof.md", "utf8"),
-      readFile("skills/tdd/SKILL.md", "utf8"),
-    ]);
-
-    for (const field of [
-      "behavior/risk",
-      "reason",
-      "plausible defect",
-      "seam",
-      "evidence state",
-    ]) {
-      expect(behavioralProof).toContain(`\`${field}\``);
-    }
-    expect(designSkill).toContain("`planned` rows are what `tdd` proves next");
-    const contractIndex = tddSkill.indexOf("**Inventory.**");
-    const redIndex = tddSkill.indexOf("**RED.**");
-    expect(contractIndex).toBeGreaterThan(-1);
-    expect(contractIndex).toBeLessThan(redIndex);
-    expect(tddSkill).toContain("**Reconcile.**");
-    expect(tddSkill).toContain("any decision the implementation revealed");
-    expect(tddSkill).toContain("`railguard verify`");
+  it("carries planned cases through observed failure, rejected wrong implementations and honest evidence", async () => {
+    const skill = await readFile("skills/testing/SKILL.md", "utf8");
+    expect(skill).toContain("every rule in scope has a planned case");
+    expect(skill).toContain("A timeout, broken setup or unrelated error is not RED");
+    expect(skill).toContain("never from the code under test");
+    expect(skill).toContain("`railguard verify`");
+    expect(skill).toContain("Do not lower a threshold");
   });
 
   it("keeps Go coverage facts separate from contextual gap closure", async () => {
-    const [testSkill, gapAnalysis, criticalAssurance, parser] = await Promise.all([
-      readFile("skills/test-go-service/SKILL.md", "utf8"),
-      readFile("skills/test-go-service/references/coverage-gap-analysis.md", "utf8"),
-      readFile("skills/test-go-service/references/critical-code-assurance.md", "utf8"),
-      readFile("skills/test-go-service/scripts/coverage-gaps/main.go", "utf8"),
-    ]);
-
-    expect(testSkill).toContain(
-      "[coverage-gap-analysis.md](references/coverage-gap-analysis.md)",
-    );
-    expect(gapAnalysis).toContain(
-      "go run <skill-root>/scripts/coverage-gaps/main.go -profile <fresh-coverprofile>",
-    );
-    expect(gapAnalysis).toContain("repository-owned producer");
-    expect(gapAnalysis).toContain("task-local standard Go fallback");
-    expect(gapAnalysis).toContain("authorized changed or audited production scope");
-    expect(gapAnalysis).toContain("mechanical regression floor");
-    expect(criticalAssurance).toContain("three coverage tiers");
-    expect(parser).toContain("railguard/go-coverage-gaps/v1");
-    expect(parser).not.toMatch(/85|threshold/i);
+    const skill = await readFile("skills/test-go-service/SKILL.md", "utf8");
+    expect(skill).toContain("A passing percentage is only a floor");
+    expect(skill).toContain("the changed or audited scope");
+    expect(skill).toContain("zero unclassified gaps");
+    expect(skill).toContain("`--changed` measures only changed lines");
   });
 
   it("keeps thresholds mechanical and challenges changed-scope gaps before delivery", async () => {
-    const [deterministicGate, qualityProfiles, reviewSkill, qualityModel, reviewWorkflow, delivery, e2e] =
+    const [deterministicGate, qualityProfiles, reviewSkill, delivery, e2e] =
       await Promise.all([
         readFile("skills/configure-go-quality/references/deterministic-gate.md", "utf8"),
         readFile("skills/configure-go-quality/references/quality-profiles.md", "utf8"),
         readFile("skills/review-go-quality/SKILL.md", "utf8"),
-        readFile("skills/review-go-quality/references/go-quality-model.md", "utf8"),
-        readFile("skills/review-go-quality/references/review-workflow.md", "utf8"),
         readFile("skills/develop-go-hexagonal-service/references/verification.md", "utf8"),
         readFile("skills/build-e2e-test-suite/SKILL.md", "utf8"),
       ]);
@@ -84,8 +50,8 @@ describe("testing assurance contract", () => {
     expect(qualityProfiles).toContain("semantic test completeness");
     expect(reviewSkill).toContain("load `test-go-service`");
     expect(reviewSkill).toContain("the change touches Go production");
-    expect(reviewWorkflow).toContain("passing percentage");
-    expect(qualityModel).toContain("unclassified in-scope block");
+    expect(reviewSkill).toContain("passing percentage");
+    expect(reviewSkill).toContain("unclassified in-scope block");
     expect(delivery).toContain("zero unclassified gaps");
     expect(delivery).toContain("`planned`, `blocked`, or `unavailable`");
     expect(delivery).toContain("cannot be reclassified as `out_of_scope`");

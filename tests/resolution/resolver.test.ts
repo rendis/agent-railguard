@@ -31,9 +31,8 @@ describe("DefaultResolver", () => {
     expect(result.kind).toBe("ready");
     expect(result.components.map((component) => component.ref)).toEqual([
       "skill:configure-go-quality",
-      "skill:design-tests",
+      "skill:testing",
       "skill:build-e2e-test-suite",
-      "skill:tdd",
       "skill:develop-hexagonal-service",
       "skill:test-go-service",
       "skill:review-go-quality",
@@ -48,13 +47,12 @@ describe("DefaultResolver", () => {
     ).toEqual(["skill:develop-go-hexagonal-service", "skill:review-go-quality"]);
     expect(result.recommendations.map(({ ref }) => ref)).toContain("verification-profile:go-quality");
     expect(
-      result.components.find((component) => component.ref === "skill:design-tests")?.includedBy
+      result.components.find((component) => component.ref === "skill:testing")?.includedBy
         .map((cause) => cause.from)
         .sort(),
     ).toEqual([
       "skill:build-e2e-test-suite",
       "skill:develop-hexagonal-service",
-      "skill:tdd",
       "skill:test-go-service",
     ]);
     expect(result.blockers).toEqual([]);
@@ -112,8 +110,8 @@ describe("DefaultResolver", () => {
     ]);
     expect(
       result.blockers.filter((blocker) => blocker.kind === "unsupported-capability"),
-    ).toHaveLength(8);
-    expect(result.components).toHaveLength(11);
+    ).toHaveLength(7);
+    expect(result.components).toHaveLength(10);
   });
 
   it("accepts an empty desired state", async () => {
@@ -257,7 +255,7 @@ describe("DefaultResolver", () => {
       directSelections: [
         componentRef("skill:build-e2e-test-suite"),
         componentRef("skill:define-acceptance-criteria"),
-        componentRef("skill:tdd"),
+        componentRef("skill:testing"),
       ],
       projectUnits: [],
       targets: targetFacts,
@@ -302,14 +300,14 @@ describe("DefaultResolver", () => {
     const result = new DefaultResolver().resolve({
       catalog: await loadCatalog(),
       directSelections: [componentRef("pack:testing-foundation")],
-      disabled: [componentRef("skill:design-tests")],
+      disabled: [componentRef("skill:testing")],
       projectUnits: [],
       targets: [{ target: codex, capabilities: [projectSkills] }],
     });
 
     expect(result.kind).toBe("blocked");
     expect(result.blockers).toEqual([
-      { kind: "disabled-required", component: "skill:design-tests", requiredBy: ["skill:build-e2e-test-suite", "skill:tdd"] },
+      { kind: "disabled-required", component: "skill:testing", requiredBy: ["skill:build-e2e-test-suite"] },
     ]);
     expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toContain("resolution.selection.disabled-required");
   });
@@ -339,7 +337,7 @@ describe("DefaultResolver", () => {
   it("projects recommends without expanding closure and blocks a selected conflict", async () => {
     const original = await loadCatalog();
     const configure = componentRef("skill:configure-go-quality");
-    const tdd = componentRef("skill:tdd");
+    const testing = componentRef("skill:testing");
     const catalog: CatalogSnapshot = Object.freeze({
       ...original,
       components: Object.freeze(
@@ -350,12 +348,12 @@ describe("DefaultResolver", () => {
                 relations: Object.freeze([
                   {
                     kind: "recommends" as const,
-                    target: tdd,
+                    target: testing,
                     reason: "Quality setup benefits from a test-first workflow.",
                   },
                   {
                     kind: "conflicts" as const,
-                    target: tdd,
+                    target: testing,
                     reason: "Synthetic conflict for the resolver contract.",
                   },
                 ]),
@@ -374,11 +372,11 @@ describe("DefaultResolver", () => {
     });
     expect(recommended.kind).toBe("ready");
     expect(recommended.components.map((component) => component.ref)).toEqual([configure]);
-    expect(recommended.recommendations.map((component) => component.ref)).toEqual([tdd]);
+    expect(recommended.recommendations.map((component) => component.ref)).toEqual([testing]);
 
     const conflicted = resolver.resolve({
       catalog,
-      directSelections: [configure, tdd],
+      directSelections: [configure, testing],
       projectUnits: [goUnit()],
       targets: [{ target: codex, capabilities: codexCapabilities }],
     });

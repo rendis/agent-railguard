@@ -12,31 +12,17 @@ import { compareUtf8 } from "../shared/compare-utf8.js";
 import { CommandInputError, type InputAssignment } from "./command-runner.js";
 import type { OutputFormat } from "./output.js";
 
-export function addFormat(
-  command: Command,
-  supported: readonly OutputFormat[] = ["text", "json", "ndjson"],
-): Command {
-  return command.option(
-    "--format <format>",
-    `output format (${supported.join("|")})`,
-    supported[0],
-  );
+export function addFormat(command: Command): Command {
+  return command.option("--format <format>", "output format (text|json)", "text");
 }
 
-export function addReadOptions(command: Command): Command {
-  return addFormat(command);
-}
-
-export function outputFormat(
-  options: Readonly<Record<string, unknown>>,
-  supported: readonly OutputFormat[] = ["text", "json", "ndjson"],
-): OutputFormat {
+export function outputFormat(options: Readonly<Record<string, unknown>>): OutputFormat {
   if (options.plain === true) return "text";
   const value = String(options.format ?? "text");
-  if (!(supported as readonly string[]).includes(value)) {
+  if (value !== "text" && value !== "json") {
     throw new CommandInputError(`Unsupported output format: ${value}`);
   }
-  return value as OutputFormat;
+  return value;
 }
 
 export function gitHookFrom(options: Readonly<Record<string, unknown>>): GitHook | undefined {
@@ -85,7 +71,7 @@ export function parseComponent(value: string): ComponentRef {
     return componentRef(value);
   } catch (error) {
     if (!(error instanceof TypeError)) throw error;
-    throw new CommandInputError(error.message, "Use TYPE:NAME, for example skill:tdd. Run railguard catalog list for available components.");
+    throw new CommandInputError(error.message, "Use TYPE:NAME, for example skill:testing. Run railguard catalog list for available components.");
   }
 }
 
@@ -164,13 +150,9 @@ function canonicalStrings<Value extends string>(values: readonly Value[]): reado
   return Object.freeze([...new Set(values)].sort(compareUtf8));
 }
 
-export function requiredString(value: unknown, option: string): string {
+function requiredString(value: unknown, option: string): string {
   if (typeof value !== "string" || value.length === 0) {
     throw new CommandInputError(`${option} requires a non-empty path`);
   }
   return value;
-}
-
-export function optionalString(value: unknown): string | null {
-  return value === undefined ? null : requiredString(value, "--out");
 }

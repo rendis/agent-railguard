@@ -43,16 +43,16 @@ export async function goRepository(name: string) {
 export async function localCatalogSource(version: string): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "railguard-cli-source-"));
   await mkdir(join(root, "skills"), { recursive: true });
-  await cp(resolve("skills/tdd"), join(root, "skills/tdd"), { recursive: true });
+  await cp(resolve("skills/testing"), join(root, "skills/testing"), { recursive: true });
   await writeFile(join(root, "railguard.yaml"), [
     "schema: railguard/v1",
     `version: ${version}`,
     "catalog:",
     "  skills:",
-    "    tdd:",
+    "    testing:",
     `      version: ${version}`,
     "      details: Apply a complete test-driven development workflow with explicit red, green and refactor evidence.",
-    "      source: skills/tdd",
+    "      source: skills/testing",
     "  verification-profiles: {}",
     "  git-gates: {}",
     "  packs: {}",

@@ -1,6 +1,6 @@
 # Go Migration Milestones
 
-The generic H0–H6 milestones still govern; this file adds what each one means in a Go service.
+The H0–H6 milestones of `develop-hexagonal-service` still apply; this file adds what each one means in a Go service.
 
 - **Every milestone.** The gate is `railguard verify`; the review is an independent `review-go-quality` pass over the fixed diff.
 - **H0.** Repair the existing tests until `go test ./...` passes. For the message-consumer Ack/Nack scenarios, follow `build-e2e-test-suite`'s broker guidance.

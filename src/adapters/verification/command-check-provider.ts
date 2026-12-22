@@ -22,10 +22,11 @@ import {
   coverageLimits,
   lineRanges,
 } from "../../domain/verification/coverage.js";
-import { scriptExit, shellQuote } from "../../domain/verification/verify-script.js";
+import { scriptExit, shellQuote, skippedStep } from "../../domain/verification/verify-script.js";
 import { runShell } from "../platform/process/posix-shell.js";
 import javaBuild from "../stack/java/build.sh";
 import cargoBuild from "../stack/rust/build.sh";
+import osvScript from "./osv-scan.sh";
 import coverageScript from "./reports/coverage.sh";
 import junitScript from "./reports/junit.sh";
 import { readMutationReport, UnreadableReportError } from "./reports/mutation-report.js";
@@ -73,6 +74,11 @@ type Kind = "command" | "command-coverage" | "command-e2e" | "command-mutation";
  * where the unit sits in its build and leaves the answer in variables, for the catalog's command
  * and for one a project writes in its place. A command or prelude that finds nothing of the unit's
  * own to check (a workspace root that holds no package) says so with `skip <reason>`.
+ * `{osv-lockfiles}` followed by file names scans the nearest of those lockfiles for vulnerable
+ * dependencies, and `{osv-files}` passes its arguments to the same osv-scanner run.
+ *
+ * `params.when` limits a check on a change to one that touches a matching path, for a check that
+ * judges only those files, such as lockfiles.
  */
 export class CommandCheckProvider implements CheckProvider {
   public readonly kinds = ["command", "command-coverage", "command-e2e", "command-mutation"] as const;
@@ -88,6 +94,10 @@ export class CommandCheckProvider implements CheckProvider {
     const changed = changedFilesInUnit(request.changes, request.unitRoot);
     if (changed.size === 0 && deletedFilesInUnit(request.changes, request.unitRoot).length === 0 && request.inheritedChange !== true) {
       return outcome("skipped", "Unit unchanged");
+    }
+    const { when } = request.params;
+    if (typeof when === "string" && ![...request.changes.files.keys(), ...request.changes.deleted].some((path) => new RegExp(when, "u").test(path))) {
+      return outcome("skipped", "No file it judges changed");
     }
     const script = prepare(command, request);
     const template = [...script.helpers, script.body].join("\n");
@@ -184,7 +194,7 @@ export class CommandCheckProvider implements CheckProvider {
       ")",
       "status=$?",
       notInstalled,
-      ...(script.canSkip ? [`[ "$status" -eq 0 ] && [ -f "$reports/${skipFile}" ] && exit ${scriptExit.passed}`] : []),
+      ...(script.canSkip ? [`[ "$status" -eq 0 ] && [ -f "$reports/${skipFile}" ] && { echo "${skippedStep}"; exit ${scriptExit.passed}; }`] : []),
     ];
     if (kind === "command-e2e" || kind === "command-coverage") {
       const report = String(request.params.report).split("{reports}").map(shellQuote).join('"$reports"');
@@ -291,7 +301,11 @@ function prepare(command: string, { params, unitRoot }: FullCheckRequest) {
     helpers.push(nearestScript);
     body = body.replace(nearestPattern, (_, wrapper: string, tool: string) => `"$(nearest ${shellQuote(wrapper)} ${shellQuote(tool)} ${root})"`);
   }
-  const canSkip = /(?:^|[\s;({&|])skip\s/u.test(body);
+  if (body.includes("{osv-")) {
+    helpers.push(osvScript);
+    body = body.replaceAll("{osv-lockfiles}", `railguard_osv ${root}`).replaceAll("{osv-files}", "railguard_osv_files");
+  }
+  const canSkip = body.includes("railguard_osv ") || /(?:^|[\s;({&|])skip\s/u.test(body);
   if (canSkip) body = `skip() { echo "$*" | tee {reports}/${skipFile}; exit 0; }; ${body}`;
   body = guarded(body, params.requires);
   return { helpers, body, canSkip, needsReports: body.includes("{reports}") || body.includes("{changed_diff}") };

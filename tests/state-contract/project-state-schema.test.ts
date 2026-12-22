@@ -14,7 +14,7 @@ const project = {
     "services/api": { inputs: { "verification-profile:go-quality": { test_packages: ["./cmd/..."] } } },
   },
   selections: [
-    { ref: "skill:tdd" },
+    { ref: "skill:testing" },
     {
       ref: "verification-profile:go-quality",
       inputs: { test_packages: ["./...", "./internal/..."] },
@@ -35,7 +35,7 @@ const lock = {
   ],
   components: [
     {
-      ref: "skill:tdd",
+      ref: "skill:testing",
       version: "0.1.0",
       digest,
       direct: true,
@@ -44,19 +44,19 @@ const lock = {
   ],
   directories: [
     {
-      ownership_id: "directory.agents-skills-tdd",
-      path: ".agents/skills/tdd",
-      sources: ["skill:tdd"],
+      ownership_id: "directory.agents-skills-testing",
+      path: ".agents/skills/testing",
+      sources: ["skill:testing"],
     },
   ],
   artifacts: [
     {
       kind: "file",
-      ownership_id: "codex.skill.tdd",
+      ownership_id: "codex.skill.testing",
       target: "codex",
       adapter: "codex",
-      path: ".agents/skills/tdd/SKILL.md",
-      sources: ["skill:tdd"],
+      path: ".agents/skills/testing/SKILL.md",
+      sources: ["skill:testing"],
       content_digest: digest,
       portable_mode: "regular",
     },
@@ -69,45 +69,11 @@ const lock = {
       section_id: "skills.mapping",
       placement: "append",
       marker_style: "markdown",
-      sources: ["skill:tdd"],
+      sources: ["skill:testing"],
       content_digest: otherDigest,
     },
   ],
   local_effects: [],
-};
-
-const plan = {
-  schema: "railguard/plan/v1",
-  plan_id: digest,
-  mode: "reconcile",
-  basis: {
-    repository_fingerprint: digest,
-    desired_before_digest: null,
-    desired_after_digest: digest,
-    lock_before_digest: null,
-    catalog_digest: digest,
-  },
-  preconditions: [
-    {
-      kind: "file",
-      path: ".agents/skills/tdd/SKILL.md",
-      observed: { kind: "absent" },
-    },
-  ],
-  changes: [
-    {
-      unit_id: "codex.skill.tdd",
-      owner: "codex.skill.tdd",
-      action: "create",
-      target: { kind: "file", path: ".agents/skills/tdd/SKILL.md" },
-      before: { kind: "absent" },
-      after: { kind: "present", digest },
-    },
-  ],
-  local_effects: [],
-  verification: [
-    { id: "codex.skill.tdd.materialization", kind: "materialization", required: true },
-  ],
 };
 
 describe("project state v1 schema", () => {
@@ -116,7 +82,6 @@ describe("project state v1 schema", () => {
   it.each([
     ["desired state", project],
     ["portable lock", lock],
-    ["plan", plan],
   ])("accepts a representative %s envelope", (_name, value) => {
     expect(validate(value), JSON.stringify(validate.errors)).toBe(true);
   });
@@ -127,7 +92,7 @@ describe("project state v1 schema", () => {
     for (const root of ["/tmp", "a/../b", "a//b", "C:/project"]) {
       expect(validate({ ...project, projects: { [root]: override } })).toBe(false);
     }
-    for (const inputs of [{ "skill:tdd": { key: ["x"] } }, { "verification-profile:go-quality": {} }]) {
+    for (const inputs of [{ "skill:testing": { key: ["x"] } }, { "verification-profile:go-quality": {} }]) {
       expect(validate({ ...project, projects: { ".": { inputs } } })).toBe(false);
     }
   });
@@ -148,9 +113,5 @@ describe("project state v1 schema", () => {
     invalid.artifacts[0]!.path = ".agents/../outside/SKILL.md";
 
     expect(validate(invalid)).toBe(false);
-  });
-
-  it("rejects an unmanage plan mode", () => {
-    expect(validate({ ...plan, mode: "unmanage" })).toBe(false);
   });
 });

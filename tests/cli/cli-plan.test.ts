@@ -1,47 +1,27 @@
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { cli, goRepository } from "../helpers/cli.js";
 
 // dist/cli.js is built once for the whole run by tests/global-setup.ts.
 describe("production CLI contract: plans", () => {
-  it("runs plan export, fresh apply, status, idempotent sync and exact remove", async () => {
+  it("runs review, apply, status, idempotent sync and exact remove", async () => {
     const repository = await goRepository("lifecycle");
-    const outputDirectory = await mkdtemp(join(tmpdir(), "railguard-cli-plan-"));
-    const planPath = join(outputDirectory, "plan.json");
+    const options = ["--cwd", repository.root, "--format", "json"];
+    const init = ["init", "--add", "pack:testing-foundation", "--harness", "codex"];
     try {
-      const planned = await cli([
-        "plan",
-        "--add",
-        "pack:testing-foundation",
-        "--harness",
-        "codex",
-        "--out",
-        planPath,
-        "--cwd",
-        repository.root,
-        "--format",
-        "json",
-      ]);
+      const planned = await cli([...init, "--plan-only", ...options]);
       expect(planned.code).toBe(0);
-      const plan = JSON.parse(await readFile(planPath, "utf8"));
+      const { plan, verdict } = JSON.parse(planned.stdout);
+      expect(verdict).toBe("PLAN_READY");
       expect(plan).toMatchObject({ schema: "railguard/plan/v1", mode: "reconcile" });
-      expect((await stat(planPath)).mode & 0o777).toBe(0o600);
+      await expect(readFile(join(repository.root, ".railguard/project.yaml"), "utf8"))
+        .rejects.toMatchObject({ code: "ENOENT" });
 
-      const applied = await cli([
-        "apply",
-        "--plan",
-        planPath,
-        "--yes",
-        "--cwd",
-        repository.root,
-        "--format",
-        "json",
-      ]);
+      const applied = await cli([...init, "--yes", ...options]);
       expect(applied.code).toBe(0);
       expect(JSON.parse(applied.stdout)).toMatchObject({
-        command: "apply",
+        command: "init",
         verdict: "SUCCEEDED",
         plan: { plan_id: plan.plan_id },
         receipt: { plan_id: plan.plan_id, materialization: "committed" },
@@ -89,10 +69,7 @@ describe("production CLI contract: plans", () => {
         code: "ENOENT",
       });
     } finally {
-      await Promise.all([
-        repository.cleanup(),
-        rm(outputDirectory, { recursive: true, force: true }),
-      ]);
+      await repository.cleanup();
     }
   }, 60_000);
 
@@ -115,13 +92,11 @@ describe("production CLI contract: plans", () => {
       ].join("\n"));
       const sync = await cli(["sync", "--yes", ...options]);
       expect(sync.code, sync.stdout + sync.stderr).toBe(0);
-      for (const args of [["remove", ref, "--plan-only"], ["plan", "--remove", ref]]) {
-        const result = await cli([...args, ...options]);
-        expect(result.code).toBe(2);
-        expect(JSON.parse(result.stdout)).toMatchObject({
-          verdict: "INVALID_INPUT", plan: null, diagnostics: [{ message: expect.stringContaining(ref) }],
-        });
-      }
+      const result = await cli(["remove", ref, "--plan-only", ...options]);
+      expect(result.code).toBe(2);
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        verdict: "INVALID_INPUT", plan: null, diagnostics: [{ message: expect.stringContaining(ref) }],
+      });
     } finally {
       await repository.cleanup();
     }
@@ -177,10 +152,10 @@ describe("production CLI contract: plans", () => {
         "json",
       ]);
       expect(JSON.parse(already.stdout).verdict).toBe("NO_CHANGES");
-      const added = await cli(["init", "--add", "skill:tdd", "--harness", "gemini", "--yes", "--cwd", repository.root]);
+      const added = await cli(["init", "--add", "skill:testing", "--harness", "gemini", "--yes", "--cwd", repository.root]);
       expect(added.code, added.stdout + added.stderr).toBe(0);
       const project = await readFile(join(repository.root, ".railguard/project.yaml"), "utf8");
-      for (const expected of ["./cmd/...", "skill:tdd", "codex", "gemini"]) expect(project).toContain(expected);
+      for (const expected of ["./cmd/...", "skill:testing", "codex", "gemini"]) expect(project).toContain(expected);
     } finally {
       await repository.cleanup();
     }
@@ -212,7 +187,7 @@ describe("production CLI contract: plans", () => {
     const repository = await goRepository("direct-input");
     try {
       for (const args of [
-        ["verify", "--format", "ndjson"],
+        ["verify", "--format", "yaml"],
         ["check", "--changed", "--base", ""],
         ["verify", "--git-hook", "unsupported"],
       ]) {
@@ -238,7 +213,7 @@ describe("production CLI contract: plans", () => {
       expect(project).toContain("- ref: pack:go-service-foundation");
       expect(project).toMatch(/- ref: verification-profile:change-guard\n\s+inputs:\n\s+max_changed_lines:\n\s+- "800"/u);
 
-      const unknown = await cli(["plan", "--set", "verification-profile:nope.max_changed_lines=[\"1\"]", "--cwd", repository.root]);
+      const unknown = await cli(["init", "--plan-only", "--set", "verification-profile:nope.max_changed_lines=[\"1\"]", "--cwd", repository.root]);
       expect(unknown.code).toBe(5);
       expect(unknown.stdout).toContain("resolution.selection.unknown");
     } finally {
@@ -246,100 +221,15 @@ describe("production CLI contract: plans", () => {
     }
   }, 60_000);
 
-  it("explains why no plan file was written instead of refusing the export", async () => {
-    const repository = await goRepository("blocked-plan-out");
-    const out = await mkdtemp(join(tmpdir(), "railguard-plan-out-"));
+  it("explains why a selection cannot be planned", async () => {
+    const repository = await goRepository("blocked-plan");
     try {
-      const result = await cli(["plan", "--add", "skill:nope", "--out", join(out, "plan.json"), "--cwd", repository.root]);
-
+      const result = await cli(["init", "--add", "skill:nope", "--harness", "codex", "--plan-only", "--cwd", repository.root]);
       expect(result.code).toBe(5);
       expect(result.stdout).toContain("resolution.selection.unknown: A direct selection is absent from the catalog snapshot.");
       expect(result.stdout).toContain("Next: Choose a component present in the current catalog.");
-      expect(result.stderr).toContain("No plan file was written");
-      expect(await stat(join(out, "plan.json")).catch(() => null)).toBeNull();
     } finally {
-      await rm(out, { recursive: true, force: true });
       await repository.cleanup();
     }
   });
-
-  it("rejects a stale exported plan without mutating", async () => {
-    const repository = await goRepository("stale");
-    const outputDirectory = await mkdtemp(join(tmpdir(), "railguard-cli-stale-"));
-    const planPath = join(outputDirectory, "plan.json");
-    try {
-      const planned = await cli([
-        "plan",
-        "--add",
-        "skill:tdd",
-        "--harness",
-        "codex",
-        "--out",
-        planPath,
-        "--cwd",
-        repository.root,
-        "--format",
-        "json",
-      ]);
-      expect(planned.code).toBe(0);
-      await writeFile(join(repository.root, "README.md"), "changed after review\n", "utf8");
-
-      const applied = await cli([
-        "apply",
-        "--plan",
-        planPath,
-        "--yes",
-        "--cwd",
-        repository.root,
-        "--format",
-        "json",
-      ]);
-      expect(applied.code).toBe(5);
-      expect(JSON.parse(applied.stdout)).toMatchObject({
-        verdict: "BLOCKED",
-        diagnostics: [
-          expect.objectContaining({ code: "plan-import.repository-fingerprint-changed" }),
-        ],
-      });
-      await expect(readFile(join(repository.root, ".railguard/project.yaml"), "utf8"))
-        .rejects.toMatchObject({ code: "ENOENT" });
-    } finally {
-      await Promise.all([
-        repository.cleanup(),
-        rm(outputDirectory, { recursive: true, force: true }),
-      ]);
-    }
-  }, 45_000);
-
-  it("rejects a plan output inside the target repository before writing it", async () => {
-    const repository = await goRepository("inside-plan-output");
-    const planPath = join(repository.root, "plan.json");
-    try {
-      const planned = await cli([
-        "plan",
-        "--add",
-        "skill:tdd",
-        "--harness",
-        "codex",
-        "--out",
-        planPath,
-        "--cwd",
-        repository.root,
-        "--format",
-        "json",
-      ]);
-      expect(planned.code).toBe(2);
-      expect(JSON.parse(planned.stdout)).toMatchObject({
-        verdict: "INVALID_INPUT",
-        diagnostics: [
-          expect.objectContaining({
-            message: expect.stringContaining("outside the target repository"),
-          }),
-        ],
-      });
-      await expect(readFile(planPath, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
-    } finally {
-      await repository.cleanup();
-    }
-  }, 30_000);
 });

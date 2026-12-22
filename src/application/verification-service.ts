@@ -20,6 +20,7 @@ import {
   fullSteps,
   renderVerifyScript,
   scriptExit,
+  skippedStep,
   verifyScriptPath,
   type VerifyScript,
 } from "../domain/verification/verify-script.js";
@@ -270,8 +271,13 @@ export class VerificationService {
 
 function stepOutcome(step: CheckIdentity, result: ProcessResult): CheckOutcome {
   switch (result.exitCode) {
-    case scriptExit.passed:
+    case scriptExit.passed: {
+      const printed = (result.stdout ?? "").trimEnd().split("\n");
+      if (printed.at(-1) === skippedStep) {
+        return Object.freeze({ status: "skipped", summary: printed.at(-2) ?? "Nothing to check", details: Object.freeze([]) });
+      }
       return Object.freeze({ status: "passed", summary: `${step.id} passed`, details: Object.freeze([]) });
+    }
     case scriptExit.unavailable:
       return Object.freeze({ status: "unavailable", summary: `${step.id} could not run`, details: processDetails(result) });
     case scriptExit.usage:

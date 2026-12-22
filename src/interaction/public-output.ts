@@ -1,4 +1,3 @@
-import type { PublicPlan } from "../application/serialization/public-plan.js";
 import type {
   ComponentRef,
   Diagnostic,
@@ -7,11 +6,7 @@ import type {
 } from "../domain/shared/types.js";
 import type {
   DiagnosticView,
-  CatalogItemView,
-  DraftComponentView,
-  InteractionEvent,
   InteractionSnapshot,
-  InteractionTask,
   RecommendationView,
   ReceiptVerdict,
 } from "./model.js";
@@ -19,8 +14,6 @@ import type {
 export type CommandName =
   | "status"
   | "init"
-  | "plan"
-  | "apply"
   | "remove"
   | "sync"
   | "catalog-list"
@@ -108,13 +101,6 @@ export interface PublicRepositoryView {
   }[];
 }
 
-export interface PublicDraftView {
-  readonly direct_selections: readonly ComponentRef[];
-  readonly targets: readonly HarnessTargetId[];
-  readonly components: readonly DraftComponentView[];
-  readonly blocked: boolean;
-}
-
 export interface PublicReceiptView {
   readonly operation_id: string;
   readonly plan_id: string | null;
@@ -124,41 +110,6 @@ export interface PublicReceiptView {
   readonly changed_paths: readonly string[];
   readonly diagnostics: readonly DiagnosticView[];
 }
-
-interface PublicEventBase {
-  readonly schema: "railguard/interaction-event/v1";
-  readonly operation_id: string;
-  readonly sequence: number;
-}
-
-export type PublicInteractionEvent = PublicEventBase &
-  (
-    | {
-        readonly type: "state";
-        readonly phase: InteractionSnapshot["phase"];
-        readonly cancellation_requested?: boolean;
-      }
-    | { readonly type: "task"; readonly task: InteractionTask }
-    | {
-        readonly type: "scan-result";
-        readonly repository: PublicRepositoryView;
-        readonly catalog: readonly CatalogItemView[];
-        readonly recommendations: readonly RecommendationView[];
-        readonly diagnostics: readonly DiagnosticView[];
-      }
-    | {
-        readonly type: "draft-resolved";
-        readonly draft: PublicDraftView;
-        readonly diagnostics: readonly DiagnosticView[];
-      }
-    | {
-        readonly type: "plan-ready";
-        readonly plan: PublicPlan | null;
-        readonly blocked: boolean;
-        readonly diagnostics: readonly DiagnosticView[];
-      }
-    | { readonly type: "receipt"; readonly receipt: PublicReceiptView }
-  );
 
 export function publicRepository(
   repository: NonNullable<InteractionSnapshot["repository"]>,
@@ -178,17 +129,6 @@ export function publicRepository(
   });
 }
 
-function publicDraft(
-  draft: NonNullable<InteractionSnapshot["draft"]>,
-): PublicDraftView {
-  return Object.freeze({
-    direct_selections: draft.directSelections,
-    targets: draft.targets,
-    components: draft.components,
-    blocked: draft.blocked,
-  });
-}
-
 export function publicReceipt(
   receipt: NonNullable<InteractionSnapshot["receipt"]>,
 ): PublicReceiptView {
@@ -201,57 +141,6 @@ export function publicReceipt(
     changed_paths: receipt.changedPaths,
     diagnostics: receipt.diagnostics,
   });
-}
-
-export function toPublicEvent(event: InteractionEvent): PublicInteractionEvent {
-  const base = {
-    schema: event.schema,
-    operation_id: event.operation_id,
-    sequence: event.sequence,
-  } as const;
-  switch (event.type) {
-    case "state":
-      return Object.freeze({
-        ...base,
-        type: event.type,
-        phase: event.phase,
-        ...(event.cancellation_requested === undefined
-          ? {}
-          : { cancellation_requested: event.cancellation_requested }),
-      });
-    case "task":
-      return Object.freeze({ ...base, type: event.type, task: event.task });
-    case "scan-result":
-      return Object.freeze({
-        ...base,
-        type: event.type,
-        repository: publicRepository(event.repository),
-        catalog: event.catalog,
-        recommendations: event.recommendations,
-        diagnostics: event.diagnostics,
-      });
-    case "draft-resolved":
-      return Object.freeze({
-        ...base,
-        type: event.type,
-        draft: publicDraft(event.draft),
-        diagnostics: event.diagnostics,
-      });
-    case "plan-ready":
-      return Object.freeze({
-        ...base,
-        type: event.type,
-        plan: event.plan.publicPlan,
-        blocked: event.plan.kind === "blocked",
-        diagnostics: event.diagnostics,
-      });
-    case "receipt":
-      return Object.freeze({
-        ...base,
-        type: event.type,
-        receipt: publicReceipt(event.receipt),
-      });
-  }
 }
 
 export function publicDiagnostics(

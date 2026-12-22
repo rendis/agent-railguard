@@ -7,12 +7,9 @@ import gremlinsReport from "./gremlins/main.go";
 import importsSource from "./imports/main.go";
 import e2eSource from "./e2e/main.go";
 
-/**
- * Settings forced on every Gremlins run. A non-zero `test-cpu` makes Gremlins v0.6 pass `-cpu N`
- * to `go test` as one argument, so every test run fails to start and every covered mutant reads
- * as KILLED.
- */
-export const gremlinsOverrides = ["--test-cpu=0"] as const;
+/** Before v0.9.1, `--diff` matched no file below the repository root and a run could pass without judging a mutant. */
+export const oldGremlins = /^v0\.(?:[0-8]\.|9\.0(?:$|-))/u;
+export const gremlinsTooOld = "Mutation checks need Gremlins v0.9.1 or later; update the pinned tool";
 
 /** Ask Go for the selected version. Excludes and comments in go.mod are not pins. */
 export function gremlinsVersion(modfile: string): string[] {
@@ -52,7 +49,10 @@ export function goFullCheck(kind: string, request: FullCheckRequest): FullCheck 
         'listed=$(gofmt -l .) || { echo "gofmt could not read the sources" >&2; exit 1; }',
         // The Go tool ignores vendor, testdata and directories that start with . or _; gofmt on
         // Windows separates paths with a backslash.
-        `unformatted=$(printf '%s\\n' "$listed" | tr '\\\\' / | awk -F/ 'NF { for (i = 1; i < NF; i++) if ($i == "vendor" || $i == "testdata" || $i ~ /^[._]/) next; print }') ||`,
+        // A directory with its own go.mod is checked as its own unit, and one with its own .git is
+        // another repository, such as a submodule.
+        "nested=$(find . \\( -name go.mod -o -name .git \\) | sed 's|^\\./||; s|[^/]*$||') || exit 1",
+        `unformatted=$(printf '%s\\n' "$listed" | tr '\\\\' / | nested="$nested" awk -F/ 'BEGIN { n = split(ENVIRON["nested"], other, "\\n") } NF { for (i = 1; i < NF; i++) if ($i == "vendor" || $i == "testdata" || $i ~ /^[._]/) next; for (i = 1; i <= n; i++) if (other[i] != "" && index($0, other[i]) == 1) next; print }') ||`,
         '  { echo "gofmt output could not be filtered" >&2; exit 1; }',
         '[ -z "$unformatted" ] || { echo "Go files need gofmt -w:" >&2; echo "$unformatted" >&2; exit 1; }',
       );
@@ -97,6 +97,7 @@ export function goFullCheck(kind: string, request: FullCheckRequest): FullCheck 
         'trap \'rm -rf "$scratch"\' EXIT',
         moduleIdentity,
         `version=$(GOWORK=off go ${words(gremlinsVersion(modfile))}) || exit 1`,
+        `case "$version" in v0.[0-8].*|v0.9.0|v0.9.0-*) unavailable ${shellQuote(gremlinsTooOld)} ;; esac`,
         `packages=$(go list -f '{{.ImportPath}}' ${words(input("packages", ["./..."]))}) || exit 1`,
         '[ -n "$packages" ] || { echo "No package in the mutation scope"; exit 0; }',
         "index=0",
@@ -108,16 +109,12 @@ export function goFullCheck(kind: string, request: FullCheckRequest): FullCheck 
         '  report="$scratch/$index.json"',
         "  set --",
         "  [ ! -f .gremlins.yaml ] || set -- --config .gremlins.yaml",
-        `  GOCACHE="$scratch/go-build" ${run("gremlins")} "$@" unleash ${words(gremlinsOverrides)} -o "$report" "$package" || { echo "Gremlins failed for $package" >&2; exit 1; }`,
-        '  if [ ! -f "$report" ] && [ "$version" != v0.6.0 ]; then',
-        '    echo "Gremlins wrote no report for $package" >&2; exit 1',
-        '  fi',
+        `  GOCACHE="$scratch/go-build" ${run("gremlins")} "$@" unleash -o "$report" "$package" || { echo "Gremlins failed for $package" >&2; exit 1; }`,
+        '  [ -f "$report" ] || { echo "Gremlins wrote no report for $package" >&2; exit 1; }',
         "done",
         "set +f",
-        // Gremlins v0.6 writes no report when there are no statements.
         'set -- "$scratch"/*.json',
-        '[ -e "$1" ] || exit 0',
-        `printf '%s' ${shellQuote(gremlinsReport)} > "$scratch/main.go" || exit 1`,
+        `printf '%s' ${shellQuote(gremlinsReport.replace(/^\t+/gm, tabs => "  ".repeat(tabs.length)))} > "$scratch/main.go" || exit 1`,
         'go run "$scratch/main.go" "$@" || exit 1',
       );
     case "go-e2e": {

@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "go_module": "example.com/svc",
+  "files": [
+    {
+      "file_name": "calc.go",
+      "mutations": [
+        {
+          "id": "calc/calc.go:Max:CONDITIONALS_BOUNDARY#1",
+          "package": "example.com/svc/calc",
+          "function": "Max",
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "LIVED",
+          "original": "\tif a > b {",
+          "mutated": "\tif a >= b {",
+          "elapsed": 0.471195667,
+          "timeout_used": 50,
+          "line": 5,
+          "column": 7,
+          "end_line": 5,
+          "end_column": 8
+        },
+        {
+          "id": "calc/calc.go:Max:CONDITIONALS_NEGATION#1",
+          "package": "example.com/svc/calc",
+          "function": "Max",
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "original": "\tif a > b {",
+          "mutated": "\tif a <= b {",
+          "killed_by": [
+            "example.com/svc/calc.TestMax"
+          ],
+          "elapsed": 0.532518042,
+          "timeout_used": 50,
+          "line": 5,
+          "column": 7,
+          "end_line": 5,
+          "end_column": 8
+        },
+        {
+          "id": "calc/calc.go:Neg:INVERT_NEGATIVES#1",
+          "package": "example.com/svc/calc",
+          "function": "Neg",
+          "type": "INVERT_NEGATIVES",
+          "status": "NOT COVERED",
+          "line": 13,
+          "column": 9,
+          "end_line": 13,
+          "end_column": 10
+        }
+      ]
+    }
+  ],
+  "test_efficacy": 50,
+  "mutations_coverage": 66.66666666666666,
+  "mutants_total": 3
+}

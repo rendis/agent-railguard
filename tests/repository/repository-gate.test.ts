@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import { NodeRepositoryGate } from "../../src/adapters/platform/repository-gate/node-repository-gate.js";
+import { relativePosixPath } from "../../src/domain/shared/types.js";
 import { createTempRepository } from "../helpers/temp-repository.js";
 
 const execute = promisify(execFile);
@@ -53,21 +54,30 @@ describe("NodeRepositoryGate", () => {
     }
   });
 
-  it("blocks an uncertified tracked Git LFS policy", async () => {
-    const repository = await gitRepository({
-      ".gitattributes": "*.bin filter=lfs diff=lfs merge=lfs -text\n",
-    });
+  it("works beside submodules and LFS files and refuses only paths inside them", async () => {
+    const library = await gitRepository({ "lib.txt": "library\n" });
+    const repository = await gitRepository({ ".gitattributes": "*.bin filter=lfs diff=lfs merge=lfs -text\nlocked.md filter=lfs\n" });
+    const git = (root: string, ...args: string[]) => execute("git", [
+      "-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "protocol.file.allow=always", ...args,
+    ]);
     try {
-      await execute("git", ["-C", repository.root, "add", "."]);
+      await git(library.root, "add", ".");
+      await git(library.root, "commit", "--quiet", "-m", "library");
+      await git(repository.root, "submodule", "--quiet", "add", library.root, ".claude/skills");
+      await git(repository.root, "add", ".");
 
-      const result = await new NodeRepositoryGate().check(repository.root);
-
-      expect(result.kind).toBe("blocked");
-      expect(result.diagnostics.map((diagnostic) => diagnostic.code)).toContain(
-        "repository.gate.lfs-unsupported",
-      );
+      const gate = new NodeRepositoryGate();
+      const paths = (...values: string[]) => gate.checkPaths(repository.root, values.map((value) => relativePosixPath(value)));
+      expect(await gate.check(repository.root)).toMatchObject({ kind: "ready", diagnostics: [] });
+      expect(await paths("AGENTS.md", ".claude/settings.json", ".claude/skills-other/SKILL.md")).toEqual([]);
+      expect(await paths("AGENTS.md", ".claude/skills/testing/SKILL.md")).toEqual([expect.objectContaining({
+        code: "repository.gate.submodule-path", severity: "blocked", evidence: [".claude/skills/testing/SKILL.md"],
+      })]);
+      expect(await paths("AGENTS.md", "locked.md")).toEqual([expect.objectContaining({
+        code: "repository.gate.lfs-path", severity: "blocked", evidence: ["locked.md"],
+      })]);
     } finally {
-      await repository.cleanup();
+      await Promise.all([library.cleanup(), repository.cleanup()]);
     }
   });
 

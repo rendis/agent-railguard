@@ -167,7 +167,7 @@ export class NodeRepositoryInventory implements RepositoryInventory {
   readonly #loadIgnoreIndex: (root: string) => Promise<GitIgnoreIndex>;
 
   public constructor(options: RepositoryInventoryOptions = {}) {
-    this.#maxEntries = options.maxEntries ?? 50_000;
+    this.#maxEntries = options.maxEntries ?? Number.MAX_SAFE_INTEGER;
     this.#maxDepth = options.maxDepth ?? 64;
     this.#maxFileBytes = options.maxFileBytes ?? Number.MAX_SAFE_INTEGER;
     this.#maxTotalBytes = options.maxTotalBytes ?? Number.MAX_SAFE_INTEGER;
@@ -377,9 +377,8 @@ export class NodeRepositoryInventory implements RepositoryInventory {
         continue;
       }
 
-      if (!pathStat.isFile()) {
-        throw new Error(`Repository contains unsupported entry type: ${path}`);
-      }
+      // Git cannot track a socket, a pipe or a device, so a running service's are not content.
+      if (!pathStat.isFile()) continue;
       if (pathStat.size > this.#maxFileBytes) {
         throw new Error(`Repository file exceeds file byte limit: ${path}`);
       }

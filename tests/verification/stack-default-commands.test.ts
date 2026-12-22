@@ -366,3 +366,118 @@ esac
     expect(await calls(workspace, ".", "rust-quality", "script", {}, "cargo deny check")).toEqual(["deny check"]);
   });
 });
+
+describe.skipIf(process.platform === "win32")("default commands of the TypeScript profiles", () => {
+  const stand = (exit = 0) => `#!/bin/sh\nprintf '%s\\n' "\${0##*/} $*"\nexit ${exit}\n`;
+
+  async function run(files: Readonly<Record<string, string>>, unit: string, profile: string, input: string) {
+    const names = Object.keys(files).filter((path) => path.startsWith("node_modules/.bin/"));
+    const repo = await createTempRepository(files);
+    cleanup = repo.cleanup;
+    const root = await realpath(repo.root);
+    for (const name of names) await chmod(join(root, name), 0o755);
+    const { inputs: declared, checks } = await catalogProfile(profile);
+    const params = checks.find((check) => check.params.input === input)!.params;
+    const result = await runFullCheck(join(root, unit), new CommandCheckProvider(new NodeProcessRunner()), "command", {
+      params, inputs: { [input]: declared[input]!.default }, unitRoot: unit,
+    });
+    if ("skipped" in result) throw new Error(result.skipped);
+    return { ...result, output: result.output.replaceAll(root, "ROOT") };
+  }
+
+  it("lints with the tool the project configures", async () => {
+    const tools = { "node_modules/.bin/eslint": stand(), "node_modules/.bin/oxlint": stand(1) };
+    const lint = (files: Readonly<Record<string, string>>) => run({ ...tools, ...files }, ".", "typescript-quality", "lint_command");
+
+    expect(await lint({ "eslint.config.js": "" })).toMatchObject({ code: 0, output: expect.stringContaining("eslint .") });
+    expect(await lint({ ".oxlintrc.json": "{}" })).toMatchObject({ code: 1, output: expect.stringContaining("oxlint") });
+    // Projects that run both let ESLint decide, which loads eslint-plugin-oxlint.
+    expect(await lint({ ".oxlintrc.json": "{}", "eslint.config.ts": "" })).toMatchObject({ code: 0, output: expect.stringContaining("eslint .") });
+  });
+
+  it("judges unused code of a workspace package from the workspace root", async () => {
+    const scope = "--no-progress --include files,dependencies,exports";
+    const knip = { "node_modules/.bin/knip": stand() };
+    const unused = (files: Readonly<Record<string, string>>, unit: string) => run({ ...knip, ...files }, unit, "typescript-dead-code", "dead_code_command");
+
+    expect((await unused({ "package.json": "{}" }, ".")).output).toBe(`knip ${scope}\n`);
+    const workspace = { "package.json": '{ "workspaces": ["packages/*"] }', "packages/a/package.json": "{}" };
+    expect((await unused(workspace, ".")).output).toBe(`knip ${scope}\n`);
+    expect((await unused(workspace, "packages/a")).output).toBe(`knip ${scope} --directory ROOT --workspace packages/a\n`);
+    expect((await unused({ "pnpm-workspace.yaml": "", "apps/b/package.json": "{}" }, "apps/b")).output)
+      .toBe(`knip ${scope} --directory ROOT --workspace apps/b\n`);
+    expect(await unused({ "node_modules/.bin/knip": stand(1) }, ".")).toMatchObject({ code: 1 });
+  });
+});
+
+describe.skipIf(process.platform === "win32")("Java static analysis", () => {
+  it.each([[0, "passed"], [1, "failed"]] as const)("limits SpotBugs to likely bugs and accepts modules without classes (exit %i)", async (status, expected) => {
+    const repository = await createTempRepository({
+      "pom.xml": pom(),
+      "bin/mvn": `#!/bin/sh\nfor argument; do case "$argument" in *includeFilterFile=*) cat "\${argument#*=}";; esac; done\necho "$*"\nexit ${status}\n`,
+    });
+    cleanup = repository.cleanup;
+    const root = await realpath(repository.root);
+    await chmod(join(root, "bin/mvn"), 0o755);
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    const { inputs: declared, checks } = await catalogProfile("java-assurance");
+    const params = checks.find((check) => check.params.input === "analysis_command")!.params;
+    const environment = { PATH: `${join(root, "bin")}${delimiter}${process.env.PATH ?? ""}` };
+    const provider = new CommandCheckProvider(new NodeProcessRunner(() => ({ ...process.env, ...environment })));
+    const inputs = { analysis_command: declared.analysis_command!.default };
+
+    const result = await provider.run("command", {
+      repositoryRoot: root, unitRoot: ".", params, inputs,
+      changes: { base: null, baseRef: null, files: new Map([["src/main/java/A.java", "all" as const]]), deleted: [], staged: false },
+    });
+
+    expect(result.status).toBe(expected);
+    if (status === 0) return;
+    const output = result.details.join("\n");
+    expect(output).toContain('category="CORRECTNESS,MT_CORRECTNESS"');
+    expect(output).toContain("compile com.github.spotbugs:spotbugs-maven-plugin:check -Dspotbugs.threshold=High");
+    expect(output).toContain("-Dspotbugs.noClassOk=true");
+  });
+});
+
+describe.skipIf(process.platform === "win32")("vulnerable dependency checks", () => {
+  const lockfiles = { typescript: "package-lock.json", python: "uv.lock", rust: "Cargo.lock", java: "gradle.lockfile" };
+
+  async function audit(stack: keyof typeof lockfiles, files: Record<string, string>, unit: string, changed: string, status = 0) {
+    const repository = await createTempRepository({
+      "bin/osv-scanner": `#!/bin/sh\nfor last; do :; done\necho "scanned $last"\nexit ${status}\n`, ...files, [`${unit}/kept`]: "",
+    });
+    cleanup = repository.cleanup;
+    const root = await realpath(repository.root);
+    await chmod(join(root, "bin/osv-scanner"), 0o755);
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    const { inputs: declared, checks } = await catalogProfile(`${stack}-assurance`);
+    const params = checks.find((check) => check.params.input === "audit_command")!.params;
+    const environment = { ...process.env, PATH: `${join(root, "bin")}${delimiter}${process.env.PATH ?? ""}` };
+    return await new CommandCheckProvider(new NodeProcessRunner(() => environment)).run("command", {
+      repositoryRoot: root, unitRoot: unit, params, inputs: { audit_command: declared.audit_command!.default }, inheritedChange: true,
+      changes: { base: null, baseRef: null, files: new Map([[changed, "all" as const]]), deleted: [], staged: false },
+    });
+  }
+
+  it.each(Object.entries(lockfiles))("scans the %s lockfile kept above the unit and fails on a finding", async (stack, lockfile) => {
+    const result = await audit(stack as keyof typeof lockfiles, { [lockfile]: "" }, "packages/a", lockfile, 1);
+    expect(result.status).toBe("failed");
+    expect(result.details.join("\n")).toContain(`/${lockfile}`);
+    expect(result.details.join("\n")).not.toContain("packages/a");
+  });
+
+  it("passes on a clean lockfile and skips changes that touch none", async () => {
+    expect((await audit("typescript", { "package-lock.json": "" }, "a", "package-lock.json")).status).toBe("passed");
+    await cleanup?.();
+    expect(await audit("typescript", { "package-lock.json": "" }, "a", "a/index.ts", 1)).toMatchObject({
+      status: "skipped", summary: "No file it judges changed",
+    });
+  });
+
+  it("reports a scan that could not finish as a failure, not as a missing tool", async () => {
+    const result = await audit("rust", { "Cargo.lock": "" }, "a", "Cargo.lock", 127);
+    expect(result.status).toBe("failed");
+    expect(result.details.join("\n")).toContain("could not scan");
+  });
+});

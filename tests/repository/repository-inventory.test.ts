@@ -1,3 +1,4 @@
+import { createServer } from "node:net";
 import { execFile } from "node:child_process";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -93,6 +94,19 @@ describe("NodeRepositoryInventory", () => {
 
     expect(link).toMatchObject({ kind: "symlink", escapesRoot: true });
     expect(snapshot.entries.some((entry) => entry.path.endsWith("secret.txt"))).toBe(false);
+  });
+
+  it.skipIf(process.platform === "win32")("leaves out a socket that a running service keeps in the project", async () => {
+    const repository = await createTempRepository({ "main.go": "package main\n" });
+    const server = createServer();
+    try {
+      await new Promise<void>((ready) => server.listen(join(repository.root, "app.sock"), ready));
+      const snapshot = await new NodeRepositoryInventory().snapshot(repository.root);
+      expect(snapshot.entries.map((entry) => entry.path)).toEqual(["main.go"]);
+    } finally {
+      await new Promise((closed) => server.close(closed));
+      await repository.cleanup();
+    }
   });
 
   it("rejects a traversal that exceeds its resource budget", async () => {
@@ -204,7 +218,7 @@ describe("NodeRepositoryInventory", () => {
       ".claude/compare/flow/recording.webm": capture,
       ".codex/config.toml": "model = \"x\"\n",
       ".codex/sessions/transcript.jsonl": capture,
-      ".agents/skills/tdd/SKILL.md": "# TDD\n",
+      ".agents/skills/testing/SKILL.md": "# TDD\n",
       ".agents/cache/index.bin": capture,
     });
     cleanups.push(repository.cleanup);
@@ -216,7 +230,7 @@ describe("NodeRepositoryInventory", () => {
     expect(paths.filter((path) => /compare|sessions|cache/u.test(path))).toEqual([]);
     expect(paths).toEqual(expect.arrayContaining([
       ".claude/settings.json",
-      ".agents/skills/tdd/SKILL.md",
+      ".agents/skills/testing/SKILL.md",
     ].map((path) => relativePosixPath(path))));
   });
 

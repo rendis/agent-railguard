@@ -113,7 +113,7 @@ describe("production CLI contract: Git hooks", () => {
     const repository = await goRepository("hook-profiles");
     const bin = await mkdtemp(join(tmpdir(), "railguard-go-"));
     try {
-      await appendFile(join(repository.root, "go.mod"), "\nrequire github.com/go-gremlins/gremlins v0.6.0\n");
+      await appendFile(join(repository.root, "go.mod"), "\nrequire github.com/go-gremlins/gremlins v0.9.1\n");
       const init = await cli([
         "init", "--add", "verification-profile:go-mutation", "--add", "git-gate:pre-push-verify", "--harness", "codex", "--yes",
         "--set", "verification-profile:go-mutation.git_hooks=[\"pre-commit\"]", "--cwd", repository.root,
@@ -135,7 +135,8 @@ describe("production CLI contract: Git hooks", () => {
         "#!/bin/sh",
         'case "$*" in',
         "  \"tool -modfile=go.mod -n gremlins\") exit 0 ;;",
-        `  *" unleash "*) echo run >> ${JSON.stringify(runs)}; exit 0 ;;`,
+        `  *" unleash "*) echo run >> ${JSON.stringify(runs)}`,
+        `    while [ "$#" -gt 0 ]; do [ "$1" = "-o" ] && printf '{"files":[]}' > "$2"; shift; done; exit 0 ;;`,
         "esac",
         `exec ${JSON.stringify(realGo)} "$@"`,
         "",

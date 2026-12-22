@@ -1,62 +1,36 @@
-# Migrating an Existing Service to the Hexagonal Layout
+# Migrate an existing service to the hexagonal layout
 
-A migration moves a working service into the layout of [architecture-contract.md](architecture-contract.md), with paths from the stack reference, without changing what it does. It runs as numbered **milestones**: each one changes one kind of thing, keeps the same **safety net** green before and after, and closes with a handoff. Behavior changes only where H0 allowed it.
+Move a working service without changing what it does. Each milestone changes one kind of thing and closes only when:
 
-## Every milestone
+- the H0 characterization suite passes with its scenarios and assertions unchanged;
+- the project's checks pass without relaxing a threshold, an assertion or a rule;
+- an independent read-only review of the diff has no open finding;
+- everything left for later is in a debt ledger with the milestone that closes it;
+- it has its own commit and a handoff with results, open questions and the ledger changes.
 
-Each milestone closes only when all of these hold:
+## H0. Safety net and decisions
 
-1. **Same net.** The H0 characterization suite runs with no change to its scenarios or assertions (`git diff <H0 commit> -- <suite path>` is empty) and passes. A refactor manufactures no RED: the evidence is the net green before and after.
-2. **Gate.** The repository's gate passes, or each blocker is recorded with its cause. A threshold, assertion or check is never relaxed to pass.
-3. **Toolchain.** Every check runs with the toolchain H0 decided, including the image build when the repository builds one.
-4. **Review.** An independent read-only review of the fixed diff returns no unresolved finding; a fix starts a new review. Mutation experiments run in a disposable worktree, never in the shared checkout.
-5. **Debt ledger.** Every finding the milestone noted for later (dead code, misplaced rule, weak test, open question) is in the ledger with the milestone that will close it.
-6. **Commit and handoff.** One Conventional Commit per milestone, then a handoff package: task, changes, acceptance criteria with observed results (commands and outputs), out of scope, open questions, and the ledger delta. The next milestone starts from the handoff alone.
+Build the net with `build-e2e-test-suite` before moving code. Run the real artifact against official emulators or disposable real dependencies. Observe effects on the wire: each outbound call or its absence and, for a message consumer, the Ack or Nack the broker received. Record surprising behavior as it is. Repair broken tests without touching production.
 
-## H0 — Safety net and decisions
+Prove the net: three consecutive passes, and one deliberate mutant per observable outcome that turns it red.
 
-Build the net before moving any code, with `build-e2e-test-suite`:
+Then ask the user to decide:
 
-- **Characterization suite.** Run the real artifact against official emulators or disposable real dependencies, never in-process fakes of the service's own code. Each scenario observes the effect on the wire: every outbound call or its absence, and for a message consumer the Ack or Nack the broker actually received (a dead-letter design gives false passes). The suite describes the code as it is: when a scenario fails, record the observed behavior and leave production untouched.
-- **Repair the existing tests** that keep the test command from passing, without touching production code.
-- **Prove the net.** It passes three consecutive runs, and each mutant from a short list turns it red: one per observable outcome (skip an outbound call, swap a success outcome for a failure, break one mapping, and for a message consumer drop the Ack or turn it into a Nack). A surviving mutant is a gap to close before H1.
+- **Toolchain.** Whether to upgrade the runtime and dependencies. A yes happens in H5.
+- **Dead code.** Delete, keep with a reason, or open a ticket for each entry, no later than H4.
+- **Allowed behavior changes.** Any other change the net detects is a regression.
 
-Then ask the user and record each answer; these decisions are the user's:
+Run the boundary check in report-only mode. Its violations are the debt that H2 and H3 remove.
 
-- **Toolchain.** Does the migration include upgrading the language runtime and dependencies to their latest stable versions? With a yes, H5 carries it and every milestone after H5 runs on the new version. With a no, every milestone runs on the declared toolchain.
-- **Dead code inventory.** List what nothing reaches and every unused type or test double. Each entry gets a planned outcome (delete, keep with a reason, or a ticket) and a milestone no later than H4.
-- **Allowed behavior changes.** The explicit list of observable changes the migration may make (a log format, a fixed bug, a timeout). Anything else that the net detects is a regression.
-- **Architecture debt.** Point the boundary check at the modules that will form the core in report-only mode; its violations are the debt H2 and H3 remove. Restore blocking mode when H3 closes.
+## Milestones
 
-Complete when the net is proved and every decision is recorded.
+| Milestone | Change | Closes when |
+| --- | --- | --- |
+| H1. Move | Files to the layer where they mostly belong, with `git mv`. Only imports, module declarations, visibility and build paths change. | Each moved file's diff is empty without those lines. |
+| H2. Ports | Small consumer-owned ports, one use case per primary entry, explicit composition root. | Status codes and Ack or Nack decisions are the same. |
+| H3. Responsibilities | Rules to the domain or application, transport details and mappers to adapters, typed core errors, unit tests where code is now isolable. | The boundary check blocks again with no violation. |
+| H4. Infrastructure | Configuration loaded and validated once, shared clients with their current timeouts and settings made explicit. | No dead code entry remains open. |
+| H5. Version | Only if H0 decided it: runtime, dependencies, base and pipeline images. | The pipeline's exact build command passes and every reachable vulnerability is fixed or recorded. |
+| H6. Quality | The stack's quality checks and idioms. Changing a log format is observable, so ask first. | The checks pass and behavior is the same. |
 
-## H1 — Move
-
-Create the topology and move each file to the layer where it mostly belongs today. Only mechanical changes: module declarations, imports, visibility of identifiers that now cross modules, and build paths (container build, CI, entry points). Anything that still mixes layers goes to the ledger for H3.
-
-- Move with `git mv`, one file per target, so Git pairs each rename and diff-size checks count only the changed lines.
-- **Normalized diff.** For each moved file, the diff against its old path is empty once module-declaration and import lines are removed. Record the command and its empty output.
-
-## H2 — Ports
-
-Introduce the ports the core needs today, small and defined by their consumer; one use case per entry the primary adapter invokes; secondary adapters implement the ports; composition is explicit in the composition root (load, build, run, shut down). The primary adapter keeps the same decisions (status codes, Ack or Nack).
-
-## H3 — Responsibilities
-
-Move each rule to its layer: eligibility and aggregation rules into the domain or application service as pure policies, transport details and mappers into the adapter that owns them. Separate domain models from transport DTOs where their fields or rules differ, and name use cases and parameters in business language. Core errors become typed ([error-management.md](error-management.md)) without changing which outcome each one reaches. Add unit tests with `design-tests` where code is now isolable. The boundary check returns to blocking with no violation.
-
-## H4 — Infrastructure
-
-Load and validate configuration once at start-up ([runtime-configuration.md](runtime-configuration.md)), share clients with explicit timeouts that keep the effective values, and make broker and client settings explicit with today's defaults. Close every dead code entry of the ledger: deleted, or kept with a recorded reason. Run the final hardening signals the stack's testing skill selects.
-
-## H5 — Version
-
-Only when H0 decided to upgrade: move the runtime, direct dependencies, base and pipeline images to the latest stable versions; fix the deprecations; no reachable known vulnerability remains unrecorded. Build locally with the pipeline's exact command.
-
-## H6 — Quality and idiom
-
-Configure and pass the stack's quality gates (complexity, function length, unused code), then apply the stack's idiom and error guidance. The code gets simpler; what it does stays. A change of log format is observable: it goes to the user as its own decision, and the characterization adapts only after the user accepts it.
-
-## Close the migration
-
-Delivery closes when every milestone met *Every milestone*, the ledger holds no open dead code entry, the allowed behavior changes list matches what the net observed, and the final report names each milestone's commit, its handoff and the decisions still open.
+Finish by reporting each milestone's commit, the observed behavior changes and the decisions still open.

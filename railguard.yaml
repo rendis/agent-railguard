@@ -4,16 +4,16 @@ version: 0.1.0
 catalog:
   skills:
     build-e2e-test-suite:
-      version: 0.1.0
+      version: 0.2.0
       details: Use when a change needs executable proof across real system boundaries. Build end-to-end acceptance coverage for its public user journeys.
       source: skills/build-e2e-test-suite
       relations:
         - kind: requires
-          target: skill:design-tests
-          reason: Creating or changing an acceptance scenario requires an explicit behavioral proof contract.
+          target: skill:testing
+          reason: Creating or changing an acceptance scenario follows the shared testing workflow.
 
     configure-go-quality:
-      version: 0.1.0
+      version: 0.2.0
       details: Use when canonical Go quality configuration or commands are missing or invalid. Assess, create or repair the pins, native configs and scopes behind `railguard check` and `railguard verify`, and select strict assurance profiles with explicit repository scopes when required. Product and test findings belong to behavioral workflows; this skill remains read-only Assess during review.
       source: skills/configure-go-quality
       applies:
@@ -24,45 +24,34 @@ catalog:
           reason: Select the profile to run the Go checks this skill describes.
 
     define-acceptance-criteria:
-      version: 0.1.0
+      version: 0.2.0
       details: Use before implementation when a request's expected behavior is not yet written as testable criteria. Turn a feature, bug or change into numbered, observable acceptance criteria with open questions and assumptions, each traced to the unit, integration, end-to-end or manual proof that will verify it.
       source: skills/define-acceptance-criteria
       relations:
         - kind: recommends
-          target: skill:design-tests
-          reason: Each trace row becomes a behavioral proof whose test contract design-tests defines.
-        - kind: recommends
-          target: skill:tdd
-          reason: A criterion is implemented test-first from its traced proof.
+          target: skill:testing
+          reason: Each criterion is implemented test-first from its traced proof.
         - kind: recommends
           target: skill:build-e2e-test-suite
           reason: An end-to-end trace row becomes an acceptance scenario.
 
-    design-tests:
-      version: 0.1.0
-      details: Use when tests must be created or materially redesigned. Turn expected behavior and risks into observable test contracts before implementation.
-      source: skills/design-tests
-
     develop-hexagonal-service:
-      version: 0.1.0
-      details: Use when a change crosses production behavior or hexagonal (ports-and-adapters) boundaries in any language, or when complete delivery is requested. Coordinate discovery, contracts, TDD, acceptance, verification, review and hardening, with per-stack layout and boundary-enforcement references for TypeScript, Python, Java, Rust and Go. Standalone test-only, E2E-only, configuration-only, and read-only review work use their focused skills.
+      version: 0.2.0
+      details: Use when a change crosses production behavior or hexagonal (ports-and-adapters) boundaries in any language, or when complete delivery is requested. Set the pattern and the workflow from contract to review, with layout and boundary rules for TypeScript, Python, Java and Rust. Go has its own delivery skill. Standalone test-only, E2E-only, configuration-only, and read-only review work use their focused skills.
       source: skills/develop-hexagonal-service
       relations:
         - kind: requires
           target: skill:build-e2e-test-suite
           reason: The delivery workflow promises applicable public-journey acceptance.
         - kind: requires
-          target: skill:design-tests
-          reason: The delivery workflow can create or materially redesign behavioral proofs.
-        - kind: requires
-          target: skill:tdd
+          target: skill:testing
           reason: Features, fixes, and behavior-preserving refactors require the test-first workflow.
         - kind: recommends
           target: skill:define-acceptance-criteria
           reason: Discovery starts from testable acceptance criteria, and delivery reports each criterion's proof.
 
     develop-go-hexagonal-service:
-      version: 0.1.0
+      version: 0.2.0
       details: Use when a Go change crosses production behavior or architectural/runtime boundaries, or when complete delivery is requested. Coordinate design, implementation, tests, acceptance, quality configuration and review. Standalone test-only, E2E-only, configuration-only, and read-only review work use their focused skills.
       source: skills/develop-go-hexagonal-service
       applies:
@@ -82,7 +71,7 @@ catalog:
           reason: Test-only work and selected hardening require Go-specific test evidence.
 
     review-go-quality:
-      version: 0.1.0
+      version: 0.2.0
       details: Use after a Go change is implemented and its quality commands are known. Challenge correctness, architecture, verification evidence and operational risk without editing the candidate.
       source: skills/review-go-quality
       applies:
@@ -95,36 +84,34 @@ catalog:
           target: skill:test-go-service
           reason: Use the testing skill to investigate gaps in Go coverage.
 
-    tdd:
-      version: 0.1.0
-      details: Use for features, bug fixes and behavior-preserving refactors. Implement the change through a red, green and refactor cycle with observable evidence.
-      source: skills/tdd
-      relations:
-        - kind: requires
-          target: skill:design-tests
-          reason: Creating or materially redesigning a test requires an explicit behavioral proof contract.
-        - kind: recommends
-          target: skill:define-acceptance-criteria
-          reason: A behavior change without written, testable criteria starts from an explicit criteria set.
-
     test-go-service:
-      version: 0.1.0
-      details: Use for focused Go test or coverage-gap analysis that does not require the full service delivery workflow. Choose the correct boundary, doubles and deterministic evidence.
+      version: 0.2.0
+      details: Use for focused Go test or coverage-gap work that does not require the full service delivery workflow. Add the Go rules for tagged E2E suites, coverage thresholds and gaps, Gremlins mutation results and Godog on top of the testing skill.
       source: skills/test-go-service
       applies:
         languages: [go]
       relations:
         - kind: requires
-          target: skill:design-tests
-          reason: Creating or materially redesigning a Go test requires an explicit behavioral proof contract.
+          target: skill:testing
+          reason: The Go layer applies the shared testing workflow with Go specifics.
+
+    testing:
+      version: 0.1.0
+      details: Use when tests are written, changed or reviewed, and for features, bug fixes and behavior-preserving refactors in any language. Plan cases from the requirement, observe the failure before the change, reject wrong implementations and report the evidence honestly.
+      source: skills/testing
+      relations:
+        - kind: recommends
+          target: skill:define-acceptance-criteria
+          reason: A behavior change without written, testable criteria starts from an explicit criteria set.
 
   verification-profiles:
     go-quality:
-      version: 0.2.0
+      version: 0.3.0
       description: "Run `railguard check --changed` while developing and `railguard verify` before delivery for Go changes."
       details: "Check formatting of changed Go files and vet and test the packages that contain changes. Changes to module dependencies, go.work or go.work.sum and Go file deletions trigger checks of all packages in affected modules. Vet runs again with each of build_tags (`e2e` by default; `none` turns it off) on the changed packages Go selects for that build, so a suite behind a build tag that no longer compiles fails. Verify additionally runs those tests with the race detector and a shuffled order, and reports functions that no program reaches (golang.org/x/tools deadcode v0.53.0, fetched by `go run`, starting from the main packages of dead_code_roots; code only tests use is dead) in changed production files. A module without a main package skips dead code detection, and `disabled` turns it off. Full verification checks every detected Go module through .railguard/verify.sh, the script CI runs."
       applies:
         languages: [go]
+      recommended: true
       executables: [go, gofmt]
       inputs:
         test_packages:
@@ -239,9 +226,9 @@ catalog:
           stage: verify
 
     go-mutation:
-      version: 0.2.0
+      version: 0.3.0
       description: Require that tests kill every mutant on changed Go lines.
-      details: "Verify uses an isolated temporary Go build cache and runs the repository-pinned Gremlins configuration on changed packages inside the selected scope and fails when a mutant on a changed line survives or is not covered. A NOT COVERED mutant in a switch or select case header whose clause body the package's tests ran is reported as an engine limitation instead: Go's coverage profile gives a case header no block of its own, so Gremlins can never cover it. With a comparison base and Gremlins v0.9.1 or later pinned in the tool modfile, Gremlins mutates only the changed lines (--diff) with its thresholds off; a mutant it skips on a changed line fails, and earlier versions keep the whole-package run. Without --changed every selected package is mutated and any surviving mutant fails. git_hooks lists the Git hooks that run it (pre-commit, pre-push, or none); a hook it leaves out reports it as skipped, while `railguard verify --changed` without a hook, as CI or a merge script runs it, always runs it."
+      details: "Verify uses an isolated temporary Go build cache and runs the repository-pinned Gremlins configuration on changed packages inside the selected scope and fails when a mutant on a changed line survives or is not covered. It needs Gremlins v0.9.1 or later pinned in the tool modfile. With a comparison base, Gremlins mutates only the changed lines (--diff) with its thresholds off; a mutant it skips on a changed line fails. Without --changed every selected package is mutated and any surviving mutant fails. git_hooks lists the Git hooks that run it (pre-commit, pre-push, or none); a hook it leaves out reports it as skipped, while `railguard verify --changed` without a hook, as CI or a merge script runs it, always runs it."
       applies:
         languages: [go]
       executables: [go]
@@ -323,11 +310,12 @@ catalog:
           stage: check
 
     typescript-quality:
-      version: 0.1.0
+      version: 0.2.0
       description: "Run `railguard check --changed` while developing and `railguard verify` before delivery for TypeScript changes."
-      details: "Run the project's own formatter, linter, type checker and test runner, each judged by its exit status: Prettier (`prettier --check .`), ESLint (`eslint .`), the TypeScript compiler in build mode (`tsc -b --noEmit`, which also checks the projects a solution tsconfig references) and Vitest (`vitest run`, which fails when no test runs). Tools are found in node_modules/.bin of the unit or of any directory above it up to the repository root, so a workspace package uses the versions its lockfile pins and CI runs the same tools without Railguard. A tool that is not installed makes its check unavailable, never a pass. Each command can be replaced by the project's own (`--set 'verification-profile:typescript-quality.test_command=[\"jest --ci\"]'`) or set to disabled. With --changed a check runs when the change touches the unit or a workspace package it depends on (by name in its package.json); without it every TypeScript unit is checked through .railguard/verify.sh."
+      details: "Run the project's own formatter, linter, type checker and test runner, each judged by its exit status: Prettier (`prettier --check .`), ESLint (`eslint .`, or `oxlint` in a unit that has .oxlintrc.json and no eslint.config), the TypeScript compiler in build mode (`tsc -b --noEmit`, which also checks the projects a solution tsconfig references) and Vitest (`vitest run`, which fails when no test runs). Tools are found in node_modules/.bin of the unit or of any directory above it up to the repository root, so a workspace package uses the versions its lockfile pins and CI runs the same tools without Railguard. A tool that is not installed makes its check unavailable, never a pass. Each command can be replaced by the project's own (`--set 'verification-profile:typescript-quality.test_command=[\"jest --ci\"]'`) or set to disabled. With --changed a check runs when the change touches the unit or a workspace package it depends on (by name in its package.json); without it every TypeScript unit is checked through .railguard/verify.sh."
       applies:
         languages: [typescript]
+      recommended: true
       executables: [node]
       inputs:
         format_command:
@@ -337,7 +325,10 @@ catalog:
           item_pattern: '^(?=.*\S)[^\r\n]+$'
         lint_command:
           type: string-list
-          default: ["eslint ."]
+          default:
+            - >-
+              set -- eslint.config.*;
+              if [ -f .oxlintrc.json ] && [ ! -f "$1" ]; then oxlint; else eslint .; fi
           max_items: 1
           item_pattern: '^(?=.*\S)[^\r\n]+$'
         typecheck_command:
@@ -377,9 +368,9 @@ catalog:
             tool_dir: node_modules/.bin
 
     typescript-assurance:
-      version: 0.1.0
-      description: Hold changed TypeScript lines to coverage thresholds measured by the project's own test runner.
-      details: "Verify runs Vitest with V8 coverage (`vitest run --coverage.enabled …`, which needs @vitest/coverage-v8) and reads its LCOV report: changed source lines must be covered at core_min (100%) in core_paths and other_min (80%) elsewhere. A changed source file the report leaves out fails, since its lines could not be measured; set coverage.include in the Vitest configuration so files no test loads are reported. Tests, declaration files and tool configuration (`*.config.ts`) are not sources. The command can be replaced by the project's own if it writes LCOV to {reports}/lcov.info, or set to disabled. Full runs require every source in the report. List files or directories with no instrumentable code in coverage_exclude, relative to the unit. Optional branch_min judges eligible production branches across the unit in both scopes and requires branch data. Reading coverage reports requires Python 3."
+      version: 0.2.0
+      description: Hold changed TypeScript lines to coverage thresholds measured by the project's own test runner, and dependencies to known vulnerabilities.
+      details: "Verify runs Vitest with V8 coverage (`vitest run --coverage.enabled …`, which needs @vitest/coverage-v8) and reads its LCOV report: changed source lines must be covered at core_min (100%) in core_paths and other_min (80%) elsewhere. A changed source file the report leaves out fails, since its lines could not be measured; set coverage.include in the Vitest configuration so files no test loads are reported. Tests, declaration files and tool configuration (`*.config.ts`) are not sources. The command can be replaced by the project's own if it writes LCOV to {reports}/lcov.info, or set to disabled. Full runs require every source in the report. List files or directories with no instrumentable code in coverage_exclude, relative to the unit. Optional branch_min judges eligible production branches across the unit in both scopes and requires branch data. Reading coverage reports requires Python 3. When a lockfile changes, and in full runs, osv-scanner 2 fails on a known vulnerability in the nearest lockfile up to the repository root; accept one with a reason and an expiry date in the osv-scanner.toml beside it. It queries osv.dev, so it needs network access."
       applies:
         languages: [typescript]
       executables: [node, python3]
@@ -412,6 +403,11 @@ catalog:
           type: string-list
           default: ["none"]
           item_pattern: "^(?:none|[A-Za-z0-9_.@-][A-Za-z0-9_./@-]*)$"
+        audit_command:
+          type: string-list
+          default: ["{osv-lockfiles} package-lock.json npm-shrinkwrap.json pnpm-lock.yaml yarn.lock bun.lock"]
+          max_items: 1
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
       checks:
         - id: coverage
           kind: command-coverage
@@ -423,6 +419,12 @@ catalog:
             format: lcov
             report: "{reports}/lcov.info"
             sources: '^(?!(?:.*/)?(?:node_modules|dist|build|coverage|__tests__|__mocks__|tests?|e2e|playwright|fixtures)/)(?!(?:.*/)?[^/]*\.config\.[cm]?[jt]s$).*(?<!\.test)(?<!\.spec)(?<!\.d)\.[cm]?[jt]sx?$'
+        - id: vulnerabilities
+          kind: command
+          stage: verify
+          params:
+            input: audit_command
+            when: '(?:^|/)(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lock|osv-scanner\.toml)$'
 
     typescript-e2e:
       version: 0.1.0
@@ -475,6 +477,37 @@ catalog:
             sources: '^(?!(?:.*/)?(?:node_modules|dist|build|coverage|__tests__|__mocks__|tests?|e2e|playwright|fixtures)/)(?!(?:.*/)?[^/]*\.config\.[cm]?[jt]s$).*(?<!\.test)(?<!\.spec)(?<!\.d)\.[cm]?[jt]sx?$'
             exclusive: true
 
+    typescript-dead-code:
+      version: 0.1.0
+      description: Report TypeScript files, exports and dependencies that nothing uses.
+      details: "Verify runs the project's Knip (`knip --include files,dependencies,exports`), judged by its exit status. ESLint and the compiler read one file or one import at a time, so they pass a module nobody imports. A workspace package is judged from the workspace root (`--directory <root> --workspace <package>`), where Knip can see who uses it; the root itself covers the whole workspace. Install knip in the project and declare in knip.json the entry points it cannot infer, such as a script loaded from HTML. A tool only Railguard runs looks unused: add a package script for it (`\"format\": \"prettier --check .\"`) or list it in ignoreDependencies. The command can be replaced by the project's own or set to disabled."
+      applies:
+        languages: [typescript]
+      executables: [node]
+      inputs:
+        dead_code_command:
+          type: string-list
+          default:
+            - >-
+              up=.; top=;
+              while :; do
+              if [ -f "$up/pnpm-workspace.yaml" ] || grep -qs '"workspaces"' "$up/package.json"; then top=$(cd "$up" && pwd -P); break; fi;
+              [ "$(cd "$up" && pwd -P)" != / ] || break;
+              up=$up/..;
+              done;
+              here=$(pwd -P); set --;
+              if [ -n "$top" ] && [ "$here" != "$top" ]; then set -- --directory "$top" --workspace "${here#"$top"/}"; fi;
+              knip --no-progress --include files,dependencies,exports "$@"
+          max_items: 1
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
+      checks:
+        - id: dead-code
+          kind: command
+          stage: verify
+          params:
+            input: dead_code_command
+            tool_dir: node_modules/.bin
+
     typescript-css:
       version: 0.1.0
       description: "Lint the stylesheets of TypeScript and React projects with Stylelint."
@@ -497,11 +530,12 @@ catalog:
             tool_dir: "node_modules/.bin"
 
     python-quality:
-      version: 0.1.0
+      version: 0.2.0
       description: "Run `railguard check --changed` while developing and `railguard verify` before delivery for Python changes."
       details: "Run the project's own formatter, linter, type checker and test runner, each judged by its exit status: Ruff (`ruff format --check .` and `ruff check .`), mypy (`mypy .`) and pytest (`pytest`, which fails when it collects no test). Tools are found in the .venv/bin of the unit or of any directory above it, as uv and venv create it, so the versions the lockfile pins run here and in CI; a tool that is not installed makes its check unavailable, never a pass. Each command can be replaced by the project's own (`uv run pytest`, or basedpyright or pyright instead of mypy) or set to disabled. With --changed a check runs when the change touches the unit or a sibling project it requires (by normalized name in its pyproject.toml, or as an editable install in a requirements file)."
       applies:
         languages: [python]
+      recommended: true
       executables: [python3]
       inputs:
         format_command:
@@ -553,9 +587,9 @@ catalog:
             exclude_args: "--ignore=tests/e2e --deselect=tests/e2e/"
 
     python-assurance:
-      version: 0.1.0
-      description: "Hold changed Python lines to coverage thresholds measured by coverage.py."
-      details: "Verify runs pytest with pytest-cov (`pytest --cov --cov-report=xml:{reports}/coverage.xml`) and reads its Cobertura report: changed source lines must be covered at core_min (100%) in core_paths and other_min (80%) elsewhere. A changed source the report leaves out fails; set `[tool.coverage.run] source` so files no test imports are reported. Tests, conftest.py and virtual environments are not sources. The command can be replaced by the project's own if it writes Cobertura XML to {reports}/coverage.xml, or set to disabled. Full runs require every source in the report. List files or directories with no instrumentable code in coverage_exclude, relative to the unit. Optional branch_min judges eligible production branches across the unit in both scopes and requires branch data. Reading coverage reports requires Python 3."
+      version: 0.2.0
+      description: "Hold changed Python lines to coverage thresholds measured by coverage.py, and dependencies to known vulnerabilities."
+      details: "Verify runs pytest with pytest-cov (`pytest --cov --cov-report=xml:{reports}/coverage.xml`) and reads its Cobertura report: changed source lines must be covered at core_min (100%) in core_paths and other_min (80%) elsewhere. A changed source the report leaves out fails; set `[tool.coverage.run] source` so files no test imports are reported. Tests, conftest.py and virtual environments are not sources. The command can be replaced by the project's own if it writes Cobertura XML to {reports}/coverage.xml, or set to disabled. Full runs require every source in the report. List files or directories with no instrumentable code in coverage_exclude, relative to the unit. Optional branch_min judges eligible production branches across the unit in both scopes and requires branch data. Reading coverage reports requires Python 3. When a lockfile changes, and in full runs, osv-scanner 2 fails on a known vulnerability in the nearest lockfile up to the repository root; accept one with a reason and an expiry date in the osv-scanner.toml beside it. It queries osv.dev, so it needs network access."
       applies:
         languages: [python]
       executables: [python3]
@@ -588,6 +622,11 @@ catalog:
           type: string-list
           default: ["none"]
           item_pattern: "^(?:none|[A-Za-z0-9_.@-][A-Za-z0-9_./@-]*)$"
+        audit_command:
+          type: string-list
+          default: ["{osv-lockfiles} uv.lock poetry.lock pdm.lock Pipfile.lock requirements.txt"]
+          max_items: 1
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
       checks:
         - id: coverage
           kind: command-coverage
@@ -601,6 +640,12 @@ catalog:
             format: "cobertura"
             report: "{reports}/coverage.xml"
             sources: "^(?!(?:.*/)?(?:\\.venv|venv|build|dist|docs)/)(?!(?:.*/)?(?:tests?/|test_[^/]*\\.py$|[^/]*_test\\.py$|conftest\\.py$|setup\\.py$|noxfile\\.py$)).*\\.py$"
+        - id: vulnerabilities
+          kind: command
+          stage: verify
+          params:
+            input: audit_command
+            when: '(?:^|/)(?:uv\.lock|poetry\.lock|pdm\.lock|Pipfile\.lock|requirements\.txt|osv-scanner\.toml)$'
 
     python-e2e:
       version: 0.1.0
@@ -630,11 +675,12 @@ catalog:
             report: "{reports}/junit.xml"
 
     java-quality:
-      version: 0.1.0
+      version: 0.2.0
       description: "Run `railguard check --changed` while developing and `railguard verify` before delivery for Java changes."
       details: "Run the project's own build tool, judged by its exit status: Maven when the unit has a pom.xml, else Gradle. Each runs through the build's wrapper (`mvnw`, `gradlew`), found from the unit up to the repository root as Maven and Gradle recommend, or the installed `mvn` or `gradle` without one. Spotless checks the formatting (`mvn -q com.diffplug.spotless:spotless-maven-plugin:check` or `spotlessCheck`, which need the plugin configured in the build) and the build compiles and runs the unit tests of the module and, when judging a change, of the modules that depend on it when the change touches the module itself: a Maven module runs from its reactor's root (`mvn -q -pl <module> -am -amd test`, from the outermost pom.xml that lists it as a module, above it through any aggregators between them or as its `<relativePath>` parent in a sibling directory; a project no pom lists runs on its own), which also resolves its sibling modules, and Gradle runs the `test` of the projects its own `buildDependents` plan names. The verify script runs every unit, so there each module is tested once: a reactor's root runs its modules, and a module is left to it once Maven confirms (`validate`) that it sits in that reactor; when judging a change the root runs alone (`-N`). Gradle skips there, as up to date, the tests its build already ran; the coverage, end-to-end and mutation commands run a Maven module the same way with `-am`. Maven project discovery uses Python 3.8 or newer to read POM files. The tests run with the compiler checks the build configures (Error Prone with NullAway is the common choice). A build tool that is not installed makes its check unavailable, never a pass. Each command can be replaced or set to disabled."
       applies:
         languages: [java]
+      recommended: true
       executables: [java]
       inputs:
         format_command:
@@ -672,9 +718,9 @@ catalog:
             exclusive: true
 
     java-assurance:
-      version: 0.1.0
-      description: "Hold changed Java lines to coverage thresholds measured by JaCoCo."
-      details: "Verify runs the tests with the JaCoCo agent (`mvn -q org.jacoco:jacoco-maven-plugin:prepare-agent test org.jacoco:jacoco-maven-plugin:report`, a module from its reactor's root with `-pl <module> -am`), after removing any report and execution data an earlier build left, and reads target/site/jacoco/jacoco.xml: changed lines under src/main/java must be covered at core_min (100%) in core_paths and other_min (80%) elsewhere; a changed source the report leaves out fails. A unit without a pom.xml runs Gradle (`./gradlew test jacocoTestReport`, or `gradle` without a wrapper) and reads build/reports/jacoco/test/jacocoTestReport.xml, which needs the jacoco plugin and `reports { xml.required = true }` in the build, since Gradle writes only HTML by default. The command can be replaced by the project's own if it copies JaCoCo's XML to {reports}/jacoco.xml, or set to disabled. Full runs require every source in the report. List files or directories with no instrumentable code in coverage_exclude, relative to the unit. Optional branch_min judges eligible production branches across the unit in both scopes and requires branch data. Reading coverage reports requires Python 3."
+      version: 0.2.0
+      description: "Add SpotBugs, changed-line coverage measured by JaCoCo and known-vulnerability checks to Java verification."
+      details: "Verify runs the tests with the JaCoCo agent (`mvn -q org.jacoco:jacoco-maven-plugin:prepare-agent test org.jacoco:jacoco-maven-plugin:report`, a module from its reactor's root with `-pl <module> -am`), after removing any report and execution data an earlier build left, and reads target/site/jacoco/jacoco.xml: changed lines under src/main/java must be covered at core_min (100%) in core_paths and other_min (80%) elsewhere; a changed source the report leaves out fails. A unit without a pom.xml runs Gradle (`./gradlew test jacocoTestReport`, or `gradle` without a wrapper) and reads build/reports/jacoco/test/jacocoTestReport.xml, which needs the jacoco plugin and `reports { xml.required = true }` in the build, since Gradle writes only HTML by default. The command can be replaced by the project's own if it copies JaCoCo's XML to {reports}/jacoco.xml, or set to disabled. Full runs require every source in the report. List files or directories with no instrumentable code in coverage_exclude, relative to the unit. Optional branch_min judges eligible production branches across the unit in both scopes and requires branch data. Reading coverage reports requires Python 3. SpotBugs fails on high-confidence correctness and multithreading bugs, leaving style and API-design findings out: Maven runs the plugin without changing the pom, and a Gradle build applies the com.github.spotbugs plugin with `reportLevel = Confidence.HIGH` and an include filter for those categories. osv-scanner 2 fails on a known vulnerability in the dependencies Maven resolves, listed by the CycloneDX plugin, or in gradle.lockfile, when those files change and in full runs; a Gradle build without dependency locking is skipped. Accept a vulnerability with a reason and an expiry date in osv-scanner.toml. It queries osv.dev, so it needs network access."
       applies:
         languages: [java]
       executables: [java, python3]
@@ -718,6 +764,33 @@ catalog:
           type: string-list
           default: ["none"]
           item_pattern: "^(?:none|[A-Za-z0-9_.@-][A-Za-z0-9_./@-]*)$"
+        analysis_command:
+          type: string-list
+          default:
+            - >-
+              if [ -f pom.xml ]; then
+              if [ -n "$mod" ] && [ -z "$RAILGUARD_CHANGED" ] && "$mvn" -q -f "$top/pom.xml" -pl "$mod" validate >/dev/null 2>&1; then skip "The reactor at $top runs this module with the rest of its build"; fi;
+              echo '<FindBugsFilter><Match><Bug category="CORRECTNESS,MT_CORRECTNESS"/></Match></FindBugsFilter>' > {reports}/spotbugs.xml;
+              "$mvn" -q -f "$top/pom.xml" ${mod:+-pl "$mod" -am} $alone compile com.github.spotbugs:spotbugs-maven-plugin:check -Dspotbugs.threshold=High -Dspotbugs.includeFilterFile={reports}/spotbugs.xml -Dspotbugs.noClassOk=true;
+              else "$gradle" -q spotbugsMain;
+              fi
+          max_items: 1
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
+        audit_command:
+          type: string-list
+          default:
+            - >-
+              if [ -f pom.xml ]; then
+              [ -n "$mod" ] || alone=-N;
+              "$mvn" -q -f "$top/pom.xml" ${mod:+-pl "$mod" -am} $alone org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeBom -DoutputDirectory={reports} -DoutputFormat=json || exit 1;
+              set -- -L {reports}/bom.json;
+              for config in osv-scanner.toml "$top/osv-scanner.toml"; do [ ! -f "$config" ] || { set -- "$@" --config "$config"; break; }; done;
+              {osv-files} "$@";
+              else
+              {osv-lockfiles} gradle.lockfile;
+              fi
+          max_items: 1
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
       checks:
         - id: coverage
           kind: command-coverage
@@ -729,6 +802,21 @@ catalog:
             source_root: "src/main/java"
             report: "{reports}/jacoco.xml"
             sources: "(?:^|/)src/main/java/(?:.*/)?(?!(?:package|module)-info\\.java$)[^/]+\\.java$"
+            exclusive: true
+        - id: static-analysis
+          kind: command
+          stage: verify
+          params:
+            input: analysis_command
+            prelude: "{java-build}"
+            exclusive: true
+        - id: vulnerabilities
+          kind: command
+          stage: verify
+          params:
+            input: audit_command
+            when: '(?:^|/)(?:pom\.xml|gradle\.lockfile|osv-scanner\.toml)$'
+            prelude: "{java-build}"
             exclusive: true
 
     java-e2e:
@@ -802,11 +890,12 @@ catalog:
             exclusive: true
 
     rust-quality:
-      version: 0.1.0
+      version: 0.2.0
       description: "Run `railguard check --changed` while developing and `railguard verify` before delivery for Rust changes."
-      details: "Use Python 3 to read Cargo metadata. Run Cargo's own tools, each judged by its exit status: rustfmt (`cargo fmt --check`), Clippy with warnings as errors (`cargo clippy --all-targets -- -D warnings`) and the tests of the unit's own crate (`-p <crate>`, as Cargo names the package at the unit) and, when the change touches the crate itself, of the workspace crates that depend on it, as `cargo tree -i` lists them (`cargo test -p …`; a workspace root that holds no crate of its own skips, as its member crates are units; projects with cargo-nextest set `cargo nextest run`, which fails when no test runs). The toolchain the project pins in rust-toolchain.toml runs here and in CI. Each command can be replaced or set to disabled."
+      details: "Use Python 3 to read Cargo metadata. Run Cargo's own tools, each judged by its exit status: rustfmt (`cargo fmt --check`), Clippy with warnings as errors (`cargo clippy --all-targets -- -D warnings`), which from Cargo 1.100 also fails on an unused dependency, and the tests of the unit's own crate (`-p <crate>`, as Cargo names the package at the unit) and, when the change touches the crate itself, of the workspace crates that depend on it, as `cargo tree -i` lists them (`cargo test -p …`; a workspace root that holds no crate of its own skips, as its member crates are units; projects with cargo-nextest set `cargo nextest run`, which fails when no test runs). The toolchain the project pins in rust-toolchain.toml runs here and in CI. Each command can be replaced or set to disabled."
       applies:
         languages: [rust]
+      recommended: true
       executables: [cargo, python3]
       inputs:
         format_command:
@@ -822,7 +911,7 @@ catalog:
           default:
             - >-
               [ -z "$virtual" ] || skip "$virtual";
-              cargo clippy -p "$crate" --all-targets -- -D warnings
+              CARGO_BUILD_WARNINGS=deny cargo clippy -p "$crate" --all-targets -- -D warnings
           max_items: 1
           item_pattern: '^(?=.*\S)[^\r\n]+$'
         test_command:
@@ -861,9 +950,9 @@ catalog:
             prelude: "{cargo-package}"
 
     rust-assurance:
-      version: 0.1.0
-      description: "Hold changed Rust lines to coverage thresholds measured by cargo-llvm-cov."
-      details: "Verify runs the tests under cargo-llvm-cov (`cargo llvm-cov --lcov --output-path {reports}/lcov.info`) and reads its LCOV report: changed lines must be covered at core_min (100%) in core_paths and other_min (80%) elsewhere, and a changed source the report leaves out fails. Integration tests, benches, examples and target/ are not sources. The command can be replaced by the project's own (`cargo llvm-cov nextest \u2026`) if it writes LCOV to {reports}/lcov.info, or set to disabled. Full runs require every source in the report. List files or directories with no instrumentable code in coverage_exclude, relative to the unit. Optional branch_min judges eligible production branches across the unit in both scopes and requires branch data. Reading coverage reports requires Python 3."
+      version: 0.2.0
+      description: "Hold changed Rust lines to coverage thresholds measured by cargo-llvm-cov, and dependencies to known vulnerabilities."
+      details: "Verify runs the tests under cargo-llvm-cov (`cargo llvm-cov --lcov --output-path {reports}/lcov.info`) and reads its LCOV report: changed lines must be covered at core_min (100%) in core_paths and other_min (80%) elsewhere, and a changed source the report leaves out fails. Integration tests, benches, examples and target/ are not sources. The command can be replaced by the project's own (`cargo llvm-cov nextest \u2026`) if it writes LCOV to {reports}/lcov.info, or set to disabled. Full runs require every source in the report. List files or directories with no instrumentable code in coverage_exclude, relative to the unit. Optional branch_min judges eligible production branches across the unit in both scopes and requires branch data. Reading coverage reports requires Python 3. When a lockfile changes, and in full runs, osv-scanner 2 fails on a known vulnerability in the nearest lockfile up to the repository root; accept one with a reason and an expiry date in the osv-scanner.toml beside it. It queries osv.dev, so it needs network access."
       applies:
         languages: [rust]
       executables: [cargo, python3]
@@ -899,6 +988,11 @@ catalog:
           type: string-list
           default: ["none"]
           item_pattern: "^(?:none|[A-Za-z0-9_.@-][A-Za-z0-9_./@-]*)$"
+        audit_command:
+          type: string-list
+          default: ["{osv-lockfiles} Cargo.lock"]
+          max_items: 1
+          item_pattern: '^(?=.*\S)[^\r\n]+$'
       checks:
         - id: coverage
           kind: command-coverage
@@ -910,6 +1004,12 @@ catalog:
             format: "lcov"
             report: "{reports}/lcov.info"
             sources: "^(?!(?:.*/)?(?:target|tests|benches|examples)/)(?!(?:.*/)?build\\.rs$).*\\.rs$"
+        - id: vulnerabilities
+          kind: command
+          stage: verify
+          params:
+            input: audit_command
+            when: '(?:^|/)(?:Cargo\.lock|osv-scanner\.toml)$'
 
     rust-e2e:
       version: 0.1.0
@@ -1154,15 +1254,15 @@ catalog:
           reason: The foundation includes the complete Go delivery workflow.
 
     testing-foundation:
-      version: 0.1.0
-      description: Install the portable acceptance criteria, test design, TDD and end-to-end workflow skills.
-      details: Select a language-portable testing foundation that starts from testable acceptance criteria and combines behavioral test design, test-driven development and public-journey end-to-end coverage. It installs only project instructions and skills required by that workflow.
+      version: 0.2.0
+      description: Install the portable acceptance criteria, testing and end-to-end workflow skills.
+      details: Select a language-portable testing foundation that starts from testable acceptance criteria and combines test-first development and public-journey end-to-end coverage. It installs only project instructions and skills required by that workflow.
       relations:
         - kind: includes
           target: skill:build-e2e-test-suite
           reason: The foundation covers public-journey acceptance scenarios.
         - kind: includes
-          target: skill:tdd
+          target: skill:testing
           reason: The foundation covers behavior changes through a test-first workflow.
         - kind: includes
           target: skill:define-acceptance-criteria

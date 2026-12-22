@@ -12,6 +12,9 @@ export const verifyScriptPath = ".railguard/verify.sh";
 /** Exit status of the script and of each step. */
 export const scriptExit = Object.freeze({ passed: 0, failed: 1, usage: 2, unavailable: 4 });
 
+/** The last line of a step that found nothing of its own to check; the line before says why. */
+export const skippedStep = "-- skipped";
+
 /** The repository's generated verify script, which a full run executes step by step. */
 export interface VerifyScript {
   read(root: string): Promise<string | null>;

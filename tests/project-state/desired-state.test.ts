@@ -116,7 +116,7 @@ selections:
     for (const root of ["", "/", "/tmp", "C:/tmp", "a\\b", "a/../b", "./a", "a/.", "a/", "a//b", ".."]) {
       expect(evaluate(root).kind, root).toBe("invalid");
     }
-    expect(evaluate(".", "skill:tdd").kind).toBe("invalid");
+    expect(evaluate(".", "skill:testing").kind).toBe("invalid");
     expect(evaluate(".", "verification-profile:missing").kind).toBe("invalid");
     expect(evaluate(".", ref, ["./..."], true).kind).toBe("invalid");
     for (const values of [[], ["./...", "./..."], ["../outside/..."]]) {
@@ -216,7 +216,7 @@ selections: []
       input: {
         kind: "draft" as const,
         targets: [],
-        selections: [{ ref: "skill:tdd" }, { ref: "skill:tdd" }],
+        selections: [{ ref: "skill:testing" }, { ref: "skill:testing" }],
       },
       code: "project-state.selection-duplicate",
     },
