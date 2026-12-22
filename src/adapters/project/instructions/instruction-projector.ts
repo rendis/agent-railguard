@@ -32,17 +32,18 @@ export class InstructionProjector implements ProjectArtifactProjector {
     }
 
     const languages = [...new Set(assessment.projectUnits.flatMap((unit) => unit.languages))].sort(compareUtf8);
-    const lines = ["## Railguard", ""];
+    const lines = ["## Railguard", "", "Follow the project’s workflow first.", ""];
     if (languages.length > 0) lines.push(`- Stack: ${languages.join(", ")}.`);
     const root = skillInstallationRoots(targets)[0];
     if (root && sources.some((ref) => ref.startsWith("skill:"))) {
       lines.push(`- Read the relevant \`${root.path}/<skill>/SKILL.md\` before working.`);
     }
-    lines.push(
-      "- When supported, delegate independent tasks and reviews. Use a fast model with low effort for routine work and a stronger model with high effort for complex decisions. Verify the results.",
-    );
     if (sources.some((ref) => ref.startsWith("verification-profile:"))) {
-      lines.push("- Run `.railguard/bin/railguard check --changed` while developing and `.railguard/bin/railguard verify` before delivery. Fix failures at their source.");
+      lines.push(
+        "- Use the project’s verification steps. If none are defined, run `.railguard/bin/railguard check --changed` as you work and `.railguard/bin/railguard verify` before delivery.",
+        "- Reuse passes only for the same revision and scope with unchanged inputs.",
+        "- Fix failures at their source. Never bypass hooks or loosen checks.",
+      );
     }
 
     return {
