@@ -152,6 +152,18 @@ describe("VerificationService", () => {
     }
   });
 
+  it("reports a step that found nothing to check as skipped, with its reason", async () => {
+    const { service } = await serviceFor(recordingProvider(() => passed()), ["verification-profile:go-quality"], {}, ["."], undefined, {
+      stdout: "No lockfile\n-- skipped\n",
+    });
+
+    const report = await service.run({ root: "/repo", stage: "check", changed: false });
+
+    expect(report.verdict).toBe("passed");
+    expect(report.results.map((result) => result.outcome)).toContainEqual({ status: "skipped", summary: "No lockfile", details: [] });
+    expect(report.results.some((result) => result.outcome.status === "passed")).toBe(false);
+  });
+
   it("reports a check that does not judge a whole unit as skipped without a script", async () => {
     const provider: CheckProvider = {
       kinds: ["change-integrity", "change-size"],
@@ -465,6 +477,7 @@ function recordingProvider(
 interface ScriptFake {
   readonly content?: "current" | "stale" | "missing";
   readonly exit?: (id: string) => number;
+  readonly stdout?: string;
 }
 
 async function serviceFor(
@@ -530,7 +543,7 @@ async function serviceFor(
       },
       async step(_root, id) {
         steps.push(id);
-        return { exitCode: script.exit?.(id) ?? 0, stdout: `output of ${id}`, stderr: "", timedOut: false };
+        return { exitCode: script.exit?.(id) ?? 0, stdout: script.stdout ?? `output of ${id}`, stderr: "", timedOut: false };
       },
     },
   });
