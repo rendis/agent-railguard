@@ -21,7 +21,7 @@ describe("NodeProjectStateStore", () => {
       {
         kind: "draft",
         targets: ["codex"],
-        selections: [{ ref: "skill:tdd" }],
+        selections: [{ ref: "skill:testing" }],
       },
       loaded.catalog,
     );
@@ -124,9 +124,9 @@ describe("NodeProjectStateStore", () => {
 function minimalResolution(
   catalog: Extract<Awaited<ReturnType<FilesystemCatalog["load"]>>, { readonly kind: "ready" }>["catalog"],
 ): ReadyResolution {
-  const ref = componentRef("skill:tdd");
+  const ref = componentRef("skill:testing");
   const component = catalog.components.find((candidate) => candidate.ref === ref);
-  if (component === undefined) throw new Error("Expected skill:tdd");
+  if (component === undefined) throw new Error("Expected skill:testing");
   return Object.freeze({
     kind: "ready",
     catalogDigest: catalog.digest,

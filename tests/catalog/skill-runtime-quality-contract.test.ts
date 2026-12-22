@@ -35,10 +35,16 @@ describe("skill runtime quality contract", () => {
     }
   });
 
-  it("keeps tdd inventory, proof, and conventions as separate steps before RED", async () => {
-    const markdown = await readFile(join(skillsRoot, "tdd", "SKILL.md"), "utf8");
-    const names = numberedSteps(markdown).map((step) => step.name);
-    expect(names.slice(0, 4)).toEqual(["Inventory.", "Proof.", "Conventions.", "RED."]);
+  it("plans cases and observes RED before the production change", async () => {
+    const markdown = await readFile(join(skillsRoot, "testing", "SKILL.md"), "utf8");
+    expect(numberedSteps(markdown).map((step) => step.name)).toEqual(["Behavior.", "RED.", "GREEN.", "Verify.", "Report."]);
+  });
+
+  it("keeps the shared testing workflow free of language-specific rules", async () => {
+    const markdown = await readFile(join(skillsRoot, "testing", "SKILL.md"), "utf8");
+    expect(markdown).not.toMatch(/Godog|Gremlins|go:build|go test/);
+    const go = await readFile(join(skillsRoot, "test-go-service", "SKILL.md"), "utf8");
+    expect(go).toContain("Follow `testing` for the workflow");
   });
 
   it("loads go-design-practices by change class instead of before every Go edit", async () => {
@@ -104,10 +110,8 @@ describe("skill runtime quality contract", () => {
       expect(skill.description, skill.id).not.toContain("develop-go-hexagonal-service");
     }
 
-    expect(byId.get("tdd")).toMatch(/FAIL.?PASS|red-green|test-first/i);
-    expect(byId.get("tdd")).not.toMatch(/coverage-gap|mutation|public journey/i);
-    expect(byId.get("design-tests")).toMatch(/seam|oracle|proof/i);
-    expect(byId.get("design-tests")).not.toMatch(/FAIL.?PASS|red-green/i);
+    expect(byId.get("testing")).toMatch(/FAIL.?PASS|red-green|test-first/i);
+    expect(byId.get("testing")).not.toMatch(/\bGo\b|mutation|public journey/i);
     expect(byId.get("test-go-service")).toMatch(/Go-specific|coverage-gap|hardening/i);
     expect(byId.get("develop-go-hexagonal-service")).toMatch(/^Deliver /);
     expect(byId.get("configure-go-quality")).toMatch(/pins?|configs?|CI/i);
@@ -115,7 +119,7 @@ describe("skill runtime quality contract", () => {
     expect(byId.get("build-e2e-test-suite")).toMatch(/journey|end-to-end|acceptance/i);
     expect(byId.get("review-go-quality")).toMatch(/without editing|fixed snapshot|read-only/i);
     expect(
-      ["tdd", "develop-go-hexagonal-service"].filter((id) =>
+      ["testing", "develop-go-hexagonal-service"].filter((id) =>
         /Use for features/.test(byId.get(id) ?? ""),
       ).length,
     ).toBe(1);

@@ -1,53 +1,56 @@
 ---
 name: develop-hexagonal-service
-description: Deliver a change across hexagonal boundaries (core, ports, adapters, composition root) in any language, from discovery through TDD, acceptance, verification, and review. Use for production behavior, architecture, or runtime-boundary changes in a ports-and-adapters service.
+description: Deliver, review or advise on a change across hexagonal boundaries (core, ports, adapters, composition root) in any language. Use for production behavior, architecture, dependency placement, error translation or runtime boundaries in a ports-and-adapters service.
 ---
 
 # Develop Hexagonal Service
 
-## Close one verified delivery
+## Deliver one slice at a time
 
-1. **Route.** Read governing instructions and any active spec, then [change-routing.md](references/change-routing.md). Use this workflow for production behavior, an architecture or runtime boundary, or a full delivery; leave standalone test, E2E, configuration, or read-only review work to its own skill, and skip entirely for documentation- or explanation-only requests. Identify the stack and read its row of *Stack references*; when a stack-specific delivery skill is installed (for Go, `develop-go-hexagonal-service`), load it now: it adds its layer to every step below. Complete when the boundary, the stack reference, and the applicable focused skills are stated.
-2. **Discover.** Read [implementation-analysis.md](references/implementation-analysis.md) and the [design lens](references/design-lens.md). Search behavior (not just names): tests, consumers, dependencies, configured capabilities, library types, public contracts, persistence, and baseline failures. When the expected behavior is not yet written as testable acceptance criteria, load `define-acceptance-criteria` when installed, or write numbered criteria with their proofs here. Classify the request as verify, extend, reuse, extract, replace, or create, and record capability, ownership, deterministic-transformation/effect split, simplest end-to-end slice, compatibility evidence, debt class, and a falsifiable test strategy. Complete when these are recorded, and stop without editing if the request is already satisfied.
-3. **Contract.** Before coding a public behavior, define or update its executable Gherkin `.feature` scenario with `build-e2e-test-suite`, respecting an existing project format. Trace actor → entry → application → external capability → composition. Read all matching rows:
+1. **Route.** Follow the repository's declared architecture when it differs from this one. Find the current owner of the behavior, its consumers and its tests. Read the stack reference below, or load `develop-go-hexagonal-service` for Go when installed. Complete when the owner and the affected boundaries are named, or the request is already satisfied and you stop.
+2. **Contract.** Number the acceptance criteria, with `define-acceptance-criteria` when installed. Write a public behavior first as an executable Gherkin `.feature` scenario with `build-e2e-test-suite`, unless the project uses another format. Ask the user before changing a public contract, persisted data, security or cost. Complete when every criterion has a planned proof.
+3. **Develop.** Use `testing` for each slice, from the domain outwards. Run `railguard check` while working when configured. Replace obsolete internal paths in the same change, without aliases or fallbacks. Complete when the slice's tests went from FAIL to PASS, or stayed green through a refactor.
+4. **Accept.** Run the public journeys the change affects. A setup or dependency failure is `BLOCKED_SETUP`, neither a pass nor a product failure. Complete when each journey has a result or none applies.
+5. **Verify.** Run `railguard verify` once for the final candidate, or the project's own checks without Railguard. Confirm that the boundary check ran. Move a forbidden dependency instead of widening the rule. Complete when the checks pass or a blocker is recorded.
+6. **Review.** Review the fixed diff read-only, with the stack's review skill when installed: correctness, simplicity, dependency direction, leaked provider types and test sensitivity. A fix needs new checks and a new review. Complete when no finding remains open.
+7. **Deliver.** Reuse passing results only while the code, configuration and scope stay the same. Respect Git hooks. Complete when each criterion is reported with its proof or its blocker.
 
-   | Change class | Reference |
-   | --- | --- |
-   | Crossed hexagonal boundaries | [architecture-contract.md](references/architecture-contract.md) and the stack reference |
-   | New or changed runtime configuration | [runtime-configuration.md](references/runtime-configuration.md) |
-   | Changed error contracts | [error-management.md](references/error-management.md) |
-   | Existing service moving to the hexagonal layout | [migration-milestones.md](references/migration-milestones.md) |
+## The pattern
 
-   Present options when compatibility, data, architecture, migration, external consumers, or cost needs a user decision; otherwise pick the simplest durable solution, replace obsolete internal paths atomically, and add no fallback, alias, or speculative abstraction. Complete when the selected contracts are explicit and any obsolete-path replacement is decided.
-4. **Develop.** Load `tdd` for a feature, fix, or behavior-preserving refactor; load `design-tests` once only when a proof is created or materially redesigned. Start with a failing case for a feature or a focused regression reproducing the bug before its fix. Implement the smallest working slice. Use `railguard check` while iterating when configured. Refactors need a green safety net and must not manufacture RED. Complete when the slice's behavior contract closes through observed FAIL→PASS or an explicit green safety net.
-5. **Accept.** Load `build-e2e-test-suite` when a public journey or runtime boundary applies. Route a functional failure to its smallest behavioral owner and rerun the journey. Setup, dependency, readiness, or cleanup failure is `BLOCKED_SETUP` — preserve diagnostics; it is neither pass nor product failure. Complete when applicable journeys show `PASS`, `FAIL`, or `BLOCKED_SETUP`, or none applies.
-6. **Verify.** Read [verification.md](references/verification.md). Run `railguard verify` once for the final candidate, or the native gate without Railguard. Confirm the stack’s boundary check ran. Route failures to their owner, fix the cause and retest. Complete when the gate is green or a blocked prerequisite is recorded.
-7. **Challenge.** Review the fixed change read-only — with the stack's review skill when installed, otherwise against [verification.md](references/verification.md) and the design lens: alignment, correctness, simplicity, reuse, effect isolation, dependency direction, pattern need, compatibility, debt, naming, documentation, and test sensitivity. A fix creates a new change and needs a new review. Complete when the review returns findings or states none exist.
-8. **Harden.** Select signals beyond the gate from the risk table in [verification.md](references/verification.md) — integration, contract, fuzz, benchmark, flakiness — using the stack's testing skill when installed. A hardening edit starts a new verify-and-review cycle. Complete when every selected signal has a result or an honestly reported gap.
-9. **Deliver.** Inspect the diff and reuse passing results only for the same candidate, configuration, command and scope. Repeat verification and review after changes. Respect Git hooks and CI independently. Report each criterion’s proof or blocker, the commands and any unobserved risks. Complete when [verification.md](references/verification.md) is satisfied.
+Dependencies point to the core. An import rule in the project's checks enforces it.
 
-## Stack references
+| Role | Owns | Never contains |
+| --- | --- | --- |
+| Domain | Invariants, policies, business errors | Frameworks, SDKs, protocol status, configuration |
+| Application | Use cases, orchestration, output ports | Wiring, environment variables, concrete clients |
+| Primary adapter | Decoding, mapping, invoking one use case | Business rules, direct persistence |
+| Secondary adapter | One technology behind a port, its mapping and error translation | Business decisions |
+| Composition root | Loading configuration, explicit wiring, start and drained shutdown | Application logic |
 
-Read the one row matching the service's language for its layout, boundary enforcement, test layers, and config and error idioms.
+- **Ports** belong to the core, named by capability and never by technology. Create one only for a current external need. Swapping a technology touches its adapter and the composition root. If the port must change, it was leaking the old technology.
+- **Contract tests.** Each port has one shared suite that every implementation runs, in-memory ones included. Adapters also run against the real dependency or its official emulator.
+- **Models.** Keep a separate DTO when the boundary's fields or rules differ. Its mapper lives in the adapter.
+- **Errors.** Each category lives beside the contract that returns it. Adapters translate provider errors, keep cancellation and deadlines recognizable, and never classify by message text. Expected business outcomes are results, not technical errors. Log once, where the final outcome is known.
+- **Retries** have one owner and need a transient category, an idempotent operation, a deadline budget and backoff. Never retry every 5xx.
+- **Configuration.** One infrastructure owner loads it once: process environment over a versioned file over typed defaults. Validate everything before building the graph and fail startup with one actionable message that shows no secret. Pass plain values to the core.
 
-| Stack | Reference |
+## References
+
+| Situation | Reference |
 | --- | --- |
 | TypeScript / Node.js | [stacks/typescript.md](references/stacks/typescript.md) |
 | Python | [stacks/python.md](references/stacks/python.md) |
 | Java | [stacks/java.md](references/stacks/java.md) |
 | Rust | [stacks/rust.md](references/stacks/rust.md) |
-| Go | [stacks/go.md](references/stacks/go.md) |
+| Existing service moving to this layout | [migration-milestones.md](references/migration-milestones.md) |
 
-Another stack applies the same roles: find its standard layout and an import-rule tool from official documentation, and record the choice.
+For another stack, use its standard layout and an import-rule tool from its official documentation.
 
 ## Composition contract
 
 | Situation | Load or owner |
 | --- | --- |
-| Production behavior, architectural or runtime boundary, or complete delivery | This workflow |
-| Stack-specific delivery layer installed (for Go, `develop-go-hexagonal-service`) | That skill, on top of this workflow |
-| Standalone test-only work | The stack's testing skill, or `tdd` |
+| Production behavior, architectural or runtime boundary, or complete delivery | This workflow, plus `develop-go-hexagonal-service` for Go |
+| Feature, fix, or behavior-preserving refactor | `testing` |
 | E2E-only work | `build-e2e-test-suite` |
-| Configuration-only or read-only review work | The stack's configuration or review skill |
-| Creating or redesigning a proof | `design-tests` once |
-| Feature, fix, or behavior-preserving refactor | `tdd` |
+| Test-only, configuration-only or read-only review work | The stack's own skill, or `testing` for tests |

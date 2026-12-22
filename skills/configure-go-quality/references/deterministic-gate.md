@@ -6,7 +6,7 @@ Classify every adopted requirement:
 
 - **Mechanical:** a stable command over an explicit scope that fails non-zero with a useful diagnostic.
 - **Contextual:** evidence and a decision question for a reviewer — never a numeric proxy standing in for judgment.
-- **Exploratory:** a probe (fuzzing, mutation-sensitivity) whose useful failures get promoted into a deterministic regression.
+- **Exploratory:** a probe (fuzzing, a hand-made mutant) whose useful failures get promoted into a deterministic regression.
 
 Keep CI runnable from a clean clone using only repository pins, configs and native commands. Set scope in the selected profile inputs. Never depend on installed skills, developer paths or agent-only helpers.
 
@@ -14,7 +14,7 @@ Keep CI runnable from a clean clone using only repository pins, configs and nati
 
 Use the native verdict and exact counts. Verify core and changed scope separately. The whole-product percentage is a mechanical regression floor. It does not classify uncovered behavior or prove that assertions are independent.
 
-Keep the mutation engine's report and exit code intact. For an exact mutant the engine cannot schedule, `test-go-service` may supply optional sensitivity evidence in a disposable checkout. Report `SATISFIED_WITH_PROVED_TOOL_LIMITATION` separately only if every unresolved native mutant has a successful proof and no other failure exists. Otherwise report `FAILED` or `BLOCKED_SETUP`. Never count a supplemental proof as a native kill, waive a failed gate or rewrite source merely to hide a mutant.
+Keep the mutation engine's report and exit code intact. Report an unresolved mutant as `FAILED` or `BLOCKED_SETUP` with its reason. Never waive a failed gate or rewrite source merely to hide a mutant.
 
 ## Preserve replicability, not byte identity
 

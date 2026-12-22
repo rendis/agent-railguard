@@ -1,6 +1,6 @@
 # Go design practices
 
-Use the generic design lens for architecture and tradeoffs. Apply these Go details to the changed API.
+Apply these Go details to the changed API.
 
 ## Packages and interfaces
 

@@ -39,7 +39,7 @@ describe("SharedSkillProjector", () => {
       const paths = projection.units.map((unit) =>
         unit.kind === "artifact" && unit.intent.kind === "file" ? unit.intent.path : null,
       );
-      expect(paths).toContain(".agents/skills/tdd/SKILL.md");
+      expect(paths).toContain(".agents/skills/testing/SKILL.md");
       expect(paths.every((path) => path?.startsWith(".agents/skills/") === true)).toBe(true);
       expect(new Set(paths).size).toBe(paths.length);
       expect(projection.identity.capabilities).toEqual(["project.skills"]);
@@ -74,8 +74,8 @@ describe("SharedSkillProjector", () => {
       expect(filePaths.some((path) => path.startsWith(".agents/skills/"))).toBe(true);
       expect(filePaths.some((path) => path.startsWith(".claude/skills/"))).toBe(false);
       expect(links).toContainEqual({
-        path: ".claude/skills/tdd",
-        target: "../../.agents/skills/tdd",
+        path: ".claude/skills/testing",
+        target: "../../.agents/skills/testing",
       });
       expect(links.every(({ path, target }) =>
         target === `../../.agents/skills/${path.slice(".claude/skills/".length)}`,
@@ -143,7 +143,7 @@ describe("SharedSkillProjector", () => {
 function resolveSkill(catalog: CatalogSnapshot, targets: readonly string[]) {
   const result = new DefaultResolver().resolve({
     catalog,
-    directSelections: [componentRef("skill:tdd")],
+    directSelections: [componentRef("skill:testing")],
     projectUnits: [
       {
         id: projectUnitId("unit:."),

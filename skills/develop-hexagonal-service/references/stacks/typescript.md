@@ -37,21 +37,10 @@ forbidden: [
 
 Verify that relative and aliased type imports from an adapter fail in application code and an aliased domain import passes.
 
-A repository already linting with ESLint may instead use `eslint-plugin-boundaries`: declare roles in `boundaries/elements` and allow-list imports with the `boundaries/dependencies` rule at `default: "disallow"`. Run the check in the gate, not only in the editor.
-
-## Test layers
-
-- Domain and application: unit tests with in-memory port implementations, using the repository's runner.
-- Secondary adapters: integration tests against the real dependency or its official emulator.
-- One shared contract suite per port, run against every implementation, so an adapter swap is proved by the same assertions.
-- Primary adapters and journeys: through `build-e2e-test-suite`.
-
 ## Configuration
 
-Parse `process.env` once in `src/infrastructure/` against a schema and pass typed sections on. With zod: `z.object({...})` with `z.coerce.number()` for numeric strings, `safeParse` returning `{ success, data | error }`, and `z.infer<typeof Schema>` for the type; exit before listening when `success` is false.
+Parse `process.env` once in `src/infrastructure/` against a schema, with zod when the project has none. Exit before listening when it is invalid.
 
 ## Errors
 
-Give each stable category its own `Error` subclass with typed fields and match it with `instanceof`; wrap a lower-level failure with `new Error(message, { cause })` so the original stays inspectable without leaking into the message. Return expected business outcomes as a discriminated union, not a throw.
-
-Sources: dependency-cruiser [CLI](https://github.com/sverweij/dependency-cruiser/blob/main/doc/cli.md) and [rules reference](https://github.com/sverweij/dependency-cruiser/blob/main/doc/rules-reference.md); [eslint-plugin-boundaries](https://github.com/javierbrea/eslint-plugin-boundaries); [zod basics](https://zod.dev/basics); [MDN `Error.cause`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Error/cause).
+Give each category its own `Error` subclass, matched with `instanceof` and wrapping the original with `{ cause }`. Return expected business outcomes as a discriminated union.

@@ -32,8 +32,8 @@ Pin the validated tool set atomically through repository `tool` directives:
 
 ```sh
 go get -tool \
-  github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2 \
-  golang.org/x/vuln/cmd/govulncheck@v1.6.0
+  github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 \
+  golang.org/x/vuln/cmd/govulncheck@v1.11.0
 
 # Only when mutation testing is selected
 go get -tool github.com/go-gremlins/gremlins/cmd/gremlins@v0.9.1

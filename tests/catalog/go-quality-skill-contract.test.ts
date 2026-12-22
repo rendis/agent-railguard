@@ -121,8 +121,7 @@ describe("configure-go-quality contract", () => {
           };
           dupl: { threshold: number };
           godox: { keywords: string[] };
-          maintidx: { under: number };
-          nestif: { "min-complexity": number };
+          govet: { enable: string[] };
           revive: { rules: Array<{ name: string; arguments?: number[] }> };
           nolintlint: {
             "allow-unused": boolean;
@@ -170,6 +169,7 @@ describe("configure-go-quality contract", () => {
       "secret-guard",
       "typescript-assurance",
       "typescript-css",
+      "typescript-dead-code",
       "typescript-e2e",
       "typescript-mutation",
       "typescript-quality",
@@ -204,21 +204,21 @@ describe("configure-go-quality contract", () => {
       "govet",
       "ineffassign",
       "loggercheck",
-      "maintidx",
+      "modernize",
       "musttag",
-      "nestif",
       "nilerr",
       "nilnil",
       "noctx",
       "nolintlint",
       "revive",
+      "rowserrcheck",
       "sloglint",
+      "sqlclosecheck",
       "staticcheck",
       "testifylint",
       "thelper",
       "unused",
       "usetesting",
-      "wastedassign",
     ]);
     expect(lint.linters.settings.cyclop).toEqual({
       "max-complexity": 5,
@@ -238,8 +238,7 @@ describe("configure-go-quality contract", () => {
     });
     expect(lint.linters.settings.dupl.threshold).toBe(100);
     expect(lint.linters.settings.godox.keywords).toEqual(expect.arrayContaining(["FIXME", "TODO"]));
-    expect(lint.linters.settings.maintidx.under).toBe(20);
-    expect(lint.linters.settings.nestif["min-complexity"]).toBe(4);
+    expect(lint.linters.settings.govet.enable).toEqual(["nilness"]);
     expect(lint.linters.settings.revive.rules.map((rule) => rule.name)).toEqual(
       expect.arrayContaining([
         "argument-limit",
@@ -253,7 +252,7 @@ describe("configure-go-quality contract", () => {
       .toEqual({ name: "argument-limit", arguments: [7] });
     expect(lint.linters.exclusions.rules).toContainEqual({
       path: "_test\\.go",
-      linters: ["cyclop", "funlen", "gocognit", "godoclint", "maintidx", "nestif", "nilnil"],
+      linters: ["cyclop", "funlen", "gocognit", "godoclint", "nilnil"],
     });
     expect(lint.linters.settings.nolintlint).toEqual({
       "allow-unused": false,

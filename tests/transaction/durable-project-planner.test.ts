@@ -37,7 +37,7 @@ describe("DurableProjectPlanner", () => {
       const snapshot = await new NodeRepositoryInventory().snapshot(repository.root);
       const resolution = new DefaultResolver().resolve({
         catalog,
-        directSelections: [componentRef("skill:tdd")],
+        directSelections: [componentRef("skill:testing")],
         projectUnits: [],
         targets: [
           {
@@ -63,7 +63,7 @@ describe("DurableProjectPlanner", () => {
         {
           kind: "draft",
           targets: ["codex"],
-          selections: [{ ref: "skill:tdd" }],
+          selections: [{ ref: "skill:testing" }],
         },
         catalog,
       );
@@ -117,7 +117,7 @@ describe("DurableProjectPlanner", () => {
       const snapshot = await new NodeRepositoryInventory().snapshot(repository.root);
       const resolution = new DefaultResolver().resolve({
         catalog,
-        directSelections: [componentRef("skill:tdd")],
+        directSelections: [componentRef("skill:testing")],
         projectUnits: [],
         targets: [
           {
@@ -131,7 +131,7 @@ describe("DurableProjectPlanner", () => {
       });
       if (resolution.kind !== "ready") throw new Error("Expected ready resolution");
       const desired = new DesiredStateModule().evaluate(
-        { kind: "draft", targets: ["codex"], selections: [{ ref: "skill:tdd" }] },
+        { kind: "draft", targets: ["codex"], selections: [{ ref: "skill:testing" }] },
         catalog,
       );
       if (desired.kind !== "ready") throw new Error("Expected ready desired state");
@@ -173,13 +173,13 @@ describe("DurableProjectPlanner", () => {
       const snapshot = await new NodeRepositoryInventory().snapshot(repository.root);
       const resolution = new DefaultResolver().resolve({
         catalog,
-        directSelections: [componentRef("skill:tdd")],
+        directSelections: [componentRef("skill:testing")],
         projectUnits: [],
         targets: [{ target: harnessTargetId("codex"), capabilities: [capabilityId("project.skills")] }],
       });
       if (resolution.kind !== "ready") throw new Error("Expected ready resolution");
       const desired = new DesiredStateModule().evaluate(
-        { kind: "draft", targets: ["codex"], selections: [{ ref: "skill:tdd" }] },
+        { kind: "draft", targets: ["codex"], selections: [{ ref: "skill:testing" }] },
         catalog,
       );
       if (desired.kind !== "ready") throw new Error("Expected ready desired state");

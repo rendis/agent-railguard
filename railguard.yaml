@@ -4,16 +4,16 @@ version: 0.1.0
 catalog:
   skills:
     build-e2e-test-suite:
-      version: 0.1.0
+      version: 0.2.0
       details: Use when a change needs executable proof across real system boundaries. Build end-to-end acceptance coverage for its public user journeys.
       source: skills/build-e2e-test-suite
       relations:
         - kind: requires
-          target: skill:design-tests
-          reason: Creating or changing an acceptance scenario requires an explicit behavioral proof contract.
+          target: skill:testing
+          reason: Creating or changing an acceptance scenario follows the shared testing workflow.
 
     configure-go-quality:
-      version: 0.1.0
+      version: 0.2.0
       details: Use when canonical Go quality configuration or commands are missing or invalid. Assess, create or repair the pins, native configs and scopes behind `railguard check` and `railguard verify`, and select strict assurance profiles with explicit repository scopes when required. Product and test findings belong to behavioral workflows; this skill remains read-only Assess during review.
       source: skills/configure-go-quality
       applies:
@@ -24,45 +24,34 @@ catalog:
           reason: Select the profile to run the Go checks this skill describes.
 
     define-acceptance-criteria:
-      version: 0.1.0
+      version: 0.2.0
       details: Use before implementation when a request's expected behavior is not yet written as testable criteria. Turn a feature, bug or change into numbered, observable acceptance criteria with open questions and assumptions, each traced to the unit, integration, end-to-end or manual proof that will verify it.
       source: skills/define-acceptance-criteria
       relations:
         - kind: recommends
-          target: skill:design-tests
-          reason: Each trace row becomes a behavioral proof whose test contract design-tests defines.
-        - kind: recommends
-          target: skill:tdd
-          reason: A criterion is implemented test-first from its traced proof.
+          target: skill:testing
+          reason: Each criterion is implemented test-first from its traced proof.
         - kind: recommends
           target: skill:build-e2e-test-suite
           reason: An end-to-end trace row becomes an acceptance scenario.
 
-    design-tests:
-      version: 0.1.0
-      details: Use when tests must be created or materially redesigned. Turn expected behavior and risks into observable test contracts before implementation.
-      source: skills/design-tests
-
     develop-hexagonal-service:
-      version: 0.1.0
-      details: Use when a change crosses production behavior or hexagonal (ports-and-adapters) boundaries in any language, or when complete delivery is requested. Coordinate discovery, contracts, TDD, acceptance, verification, review and hardening, with per-stack layout and boundary-enforcement references for TypeScript, Python, Java, Rust and Go. Standalone test-only, E2E-only, configuration-only, and read-only review work use their focused skills.
+      version: 0.2.0
+      details: Use when a change crosses production behavior or hexagonal (ports-and-adapters) boundaries in any language, or when complete delivery is requested. Set the pattern and the workflow from contract to review, with layout and boundary rules for TypeScript, Python, Java and Rust. Go has its own delivery skill. Standalone test-only, E2E-only, configuration-only, and read-only review work use their focused skills.
       source: skills/develop-hexagonal-service
       relations:
         - kind: requires
           target: skill:build-e2e-test-suite
           reason: The delivery workflow promises applicable public-journey acceptance.
         - kind: requires
-          target: skill:design-tests
-          reason: The delivery workflow can create or materially redesign behavioral proofs.
-        - kind: requires
-          target: skill:tdd
+          target: skill:testing
           reason: Features, fixes, and behavior-preserving refactors require the test-first workflow.
         - kind: recommends
           target: skill:define-acceptance-criteria
           reason: Discovery starts from testable acceptance criteria, and delivery reports each criterion's proof.
 
     develop-go-hexagonal-service:
-      version: 0.1.0
+      version: 0.2.0
       details: Use when a Go change crosses production behavior or architectural/runtime boundaries, or when complete delivery is requested. Coordinate design, implementation, tests, acceptance, quality configuration and review. Standalone test-only, E2E-only, configuration-only, and read-only review work use their focused skills.
       source: skills/develop-go-hexagonal-service
       applies:
@@ -82,7 +71,7 @@ catalog:
           reason: Test-only work and selected hardening require Go-specific test evidence.
 
     review-go-quality:
-      version: 0.1.0
+      version: 0.2.0
       details: Use after a Go change is implemented and its quality commands are known. Challenge correctness, architecture, verification evidence and operational risk without editing the candidate.
       source: skills/review-go-quality
       applies:
@@ -95,36 +84,34 @@ catalog:
           target: skill:test-go-service
           reason: Use the testing skill to investigate gaps in Go coverage.
 
-    tdd:
-      version: 0.1.0
-      details: Use for features, bug fixes and behavior-preserving refactors. Implement the change through a red, green and refactor cycle with observable evidence.
-      source: skills/tdd
-      relations:
-        - kind: requires
-          target: skill:design-tests
-          reason: Creating or materially redesigning a test requires an explicit behavioral proof contract.
-        - kind: recommends
-          target: skill:define-acceptance-criteria
-          reason: A behavior change without written, testable criteria starts from an explicit criteria set.
-
     test-go-service:
-      version: 0.1.0
-      details: Use for focused Go test or coverage-gap analysis that does not require the full service delivery workflow. Choose the correct boundary, doubles and deterministic evidence.
+      version: 0.2.0
+      details: Use for focused Go test or coverage-gap work that does not require the full service delivery workflow. Add the Go rules for tagged E2E suites, coverage thresholds and gaps, Gremlins mutation results and Godog on top of the testing skill.
       source: skills/test-go-service
       applies:
         languages: [go]
       relations:
         - kind: requires
-          target: skill:design-tests
-          reason: Creating or materially redesigning a Go test requires an explicit behavioral proof contract.
+          target: skill:testing
+          reason: The Go layer applies the shared testing workflow with Go specifics.
+
+    testing:
+      version: 0.1.0
+      details: Use when tests are written, changed or reviewed, and for features, bug fixes and behavior-preserving refactors in any language. Plan cases from the requirement, observe the failure before the change, reject wrong implementations and report the evidence honestly.
+      source: skills/testing
+      relations:
+        - kind: recommends
+          target: skill:define-acceptance-criteria
+          reason: A behavior change without written, testable criteria starts from an explicit criteria set.
 
   verification-profiles:
     go-quality:
-      version: 0.2.0
+      version: 0.3.0
       description: "Run `railguard check --changed` while developing and `railguard verify` before delivery for Go changes."
       details: "Check formatting of changed Go files and vet and test the packages that contain changes. Changes to module dependencies, go.work or go.work.sum and Go file deletions trigger checks of all packages in affected modules. Vet runs again with each of build_tags (`e2e` by default; `none` turns it off) on the changed packages Go selects for that build, so a suite behind a build tag that no longer compiles fails. Verify additionally runs those tests with the race detector and a shuffled order, and reports functions that no program reaches (golang.org/x/tools deadcode v0.53.0, fetched by `go run`, starting from the main packages of dead_code_roots; code only tests use is dead) in changed production files. A module without a main package skips dead code detection, and `disabled` turns it off. Full verification checks every detected Go module through .railguard/verify.sh, the script CI runs."
       applies:
         languages: [go]
+      recommended: true
       executables: [go, gofmt]
       inputs:
         test_packages:
@@ -1154,15 +1141,15 @@ catalog:
           reason: The foundation includes the complete Go delivery workflow.
 
     testing-foundation:
-      version: 0.1.0
-      description: Install the portable acceptance criteria, test design, TDD and end-to-end workflow skills.
-      details: Select a language-portable testing foundation that starts from testable acceptance criteria and combines behavioral test design, test-driven development and public-journey end-to-end coverage. It installs only project instructions and skills required by that workflow.
+      version: 0.2.0
+      description: Install the portable acceptance criteria, testing and end-to-end workflow skills.
+      details: Select a language-portable testing foundation that starts from testable acceptance criteria and combines test-first development and public-journey end-to-end coverage. It installs only project instructions and skills required by that workflow.
       relations:
         - kind: includes
           target: skill:build-e2e-test-suite
           reason: The foundation covers public-journey acceptance scenarios.
         - kind: includes
-          target: skill:tdd
+          target: skill:testing
           reason: The foundation covers behavior changes through a test-first workflow.
         - kind: includes
           target: skill:define-acceptance-criteria

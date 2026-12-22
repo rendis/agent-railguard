@@ -1,6 +1,6 @@
 ---
 name: develop-go-hexagonal-service
-description: Deliver a Go change spanning hexagonal boundaries, from discovery through TDD, acceptance, verification, and review. Use for production behavior, architecture, or runtime-boundary changes needing coordinated implementation.
+description: Deliver or advise on a Go service change across hexagonal boundaries, from discovery to delivery. Use for production behavior, package layout, configuration loading, error translation, runtime boundaries, or deciding what remains before delivery.
 ---
 
 # Develop Go Hexagonal Service
@@ -30,5 +30,4 @@ description: Deliver a Go change spanning hexagonal boundaries, from discovery t
 | E2E-only work | `build-e2e-test-suite` |
 | Configuration-only work | `configure-go-quality` |
 | Read-only review | `review-go-quality` |
-| Creating or redesigning a proof | `design-tests` once |
-| Feature, fix, or behavior-preserving refactor | `tdd` |
+| Feature, fix, or behavior-preserving refactor | `testing` |
