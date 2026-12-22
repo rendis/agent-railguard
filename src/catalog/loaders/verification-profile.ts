@@ -13,6 +13,7 @@ export interface VerificationProfileDefinition {
   readonly description: string;
   readonly details: string;
   readonly applies?: AppliesDefinition;
+  readonly recommended?: true;
   readonly executables: readonly string[];
   readonly inputs: Readonly<
     Record<
@@ -42,6 +43,7 @@ export function loadVerificationProfile(
   const version = semVer(definition.version);
   const relations = normalizeRelations(definition.relations ?? []);
   const applies = definition.applies === undefined ? null : normalizeApplies(definition.applies);
+  const recommended = definition.recommended === true;
   const inputs = Object.freeze(
     Object.entries(definition.inputs ?? {})
       .sort(([left], [right]) => compareUtf8(left, right))
@@ -76,6 +78,7 @@ export function loadVerificationProfile(
       description: definition.description,
       details: definition.details,
       applies,
+      recommended,
       executables: [...definition.executables].sort(compareUtf8),
       inputs,
       relations,
@@ -94,6 +97,7 @@ export function loadVerificationProfile(
     applies,
     relations,
     payload: null,
+    recommended,
     executables: Object.freeze([...definition.executables].sort(compareUtf8)),
     inputs,
     checks,

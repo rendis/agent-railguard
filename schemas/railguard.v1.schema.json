@@ -149,6 +149,10 @@
         },
         "details": { "$ref": "#/$defs/details" },
         "applies": { "$ref": "#/$defs/optionalApplies" },
+        "recommended": {
+          "description": "Recommend this profile when a project uses one of its languages.",
+          "const": true
+        },
         "executables": {
           "type": "array",
           "minItems": 1,

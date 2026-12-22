@@ -59,6 +59,8 @@ export interface CatalogVerificationProfileComponent extends CatalogComponentBas
   readonly kind: "verification-profile";
   readonly trust: "project-write";
   readonly payload: null;
+  /** Recommended when a project uses one of its languages; the other profiles are opt-in. */
+  readonly recommended: boolean;
   readonly executables: readonly string[];
   readonly inputs: readonly CatalogInputDefinition[];
   readonly checks: readonly CatalogCheck[];

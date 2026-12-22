@@ -255,7 +255,10 @@ async function pickComponents(
   snapshot: InteractionSnapshot,
   mode: "family" | "search",
 ): Promise<ComponentRef[] | null> {
-  const selected = snapshot.draft?.directSelections ?? snapshot.repository?.installedDirectSelections ?? [];
+  const initial = snapshot.repository?.management === "uninitialized"
+    ? snapshot.recommendations.map(({ ref }) => ref)
+    : snapshot.repository?.installedDirectSelections ?? [];
+  const selected = snapshot.draft?.directSelections ?? initial;
   const catalog = snapshot.catalog;
   const choice = (item: CatalogItemView): Choice<ComponentRef> => ({
     value: item.ref,

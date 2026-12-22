@@ -24,9 +24,9 @@ export function recommend(request: RecommendationRequest): RecommendationSet {
   const diagnostics: Diagnostic[] = [];
 
   for (const component of request.catalog.components) {
-    if (component.kind !== "skill") {
-      continue;
-    }
+    const recommendable =
+      component.kind === "skill" || (component.kind === "verification-profile" && component.recommended);
+    if (!recommendable) continue;
     for (const language of component.applies?.languages ?? []) {
       const matchingUnits = sortedUnique<ProjectUnitId>(
         request.projectUnits

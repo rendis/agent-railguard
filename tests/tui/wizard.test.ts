@@ -80,9 +80,9 @@ describe("interactive wizard", () => {
     const runtime = await createInteractionRuntime({ executableProbe: probe });
     const script = scriptedUi([
       { select: "configure" },
-      { pick: ["skill:tdd"] },
+      { pick: ["skill:build-e2e-test-suite"] },
       { select: "info" },
-      { select: "skill:design-tests" },
+      { select: "skill:testing" },
       { select: "targets" },
       { pick: ["codex"] },
       { select: "apply" },
@@ -95,13 +95,46 @@ describe("interactive wizard", () => {
 
       const text = script.shown.join("\n");
       expect(text).toContain("GROUPS 📦 Packs,🧠 Skills,🧪 Quality,🌿 Git hooks");
-      expect(text).toContain("+ skill:design-tests");
+      expect(text).toContain("+ skill:testing");
       expect(text).toMatch(/File changes \(\d+\)/);
       expect(text).toContain("Result   succeeded");
       expect(text).toContain("Removal plan");
       expect(script.shown.at(-1)).toMatch(/succeeded: [1-9]\d* path\(s\) changed/);
       expect(final.repository?.management).toBe("uninitialized");
-      await expect(stat(join(repository.root, ".agents/skills/tdd/SKILL.md"))).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(stat(join(repository.root, ".agents/skills/testing/SKILL.md"))).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      await Promise.all([runtime.dispose(), repository.cleanup()]);
+    }
+  }, 60_000);
+
+  it("starts the first setup from what each detected language recommends and keeps later choices", async () => {
+    const repository = await createTempRepository({
+      "api/Cargo.toml": '[package]\nname = "api"\nversion = "0.1.0"\nedition = "2024"\n',
+      "web/package.json": '{ "name": "web" }\n',
+      "web/tsconfig.json": "{}\n",
+    });
+    await execute("git", ["init", "--quiet", repository.root]);
+    const runtime = await createInteractionRuntime({ executableProbe: probe });
+    const script = scriptedUi([
+      { select: "configure" },
+      { pick: ["verification-profile:rust-quality"] },
+      { select: "family" },
+      "cancel",
+      { select: "back" },
+      { select: "quit" },
+    ]);
+    const offered: (readonly unknown[])[] = [];
+    const group = script.ui.groupMultiselect;
+    script.ui.groupMultiselect = (message, groups, initial) => {
+      offered.push(initial);
+      return group(message, groups, initial);
+    };
+    try {
+      await runWizard(runtime.session, repository.root, script.ui, "test");
+      expect(offered).toEqual([
+        ["verification-profile:rust-quality", "verification-profile:typescript-quality"],
+        ["verification-profile:rust-quality"],
+      ]);
     } finally {
       await Promise.all([runtime.dispose(), repository.cleanup()]);
     }
@@ -111,14 +144,14 @@ describe("interactive wizard", () => {
     const repository = await goRepository();
     const runtime = await createInteractionRuntime({ executableProbe: probe });
     const pack = componentRef("pack:testing-foundation");
-    const tdd = componentRef("skill:tdd");
+    const testing = componentRef("skill:testing");
     const e2e = componentRef("skill:build-e2e-test-suite");
     const session = runtime.session;
     try {
       await session.dispatch({ type: "scan", root: repository.root });
       await session.dispatch({
         type: "replace-draft",
-        selections: [{ ref: pack }, { ref: tdd, disabled: true }, { ref: e2e, disabled: true }],
+        selections: [{ ref: pack }, { ref: testing, disabled: true }, { ref: e2e, disabled: true }],
         targets: [harnessTargetId("codex")],
       });
       const planned = await session.dispatch({ type: "request-plan", mode: "reconcile" });
@@ -128,7 +161,7 @@ describe("interactive wizard", () => {
         { select: "configure" },
         { pick: [pack, e2e] },
         { select: "search" },
-        { pick: [pack, tdd] },
+        { pick: [pack, testing] },
         { select: "targets" },
         { pick: ["codex"] },
         { select: "apply" },
@@ -146,8 +179,8 @@ describe("interactive wizard", () => {
         return targets(message, options, initial);
       };
       const final = await runWizard(session, repository.root, script.ui, "test");
-      expect(final.repository?.installedDirectSelections).toEqual([pack, tdd]);
-      expect(final.repository?.installedComponents).toContain(tdd);
+      expect(final.repository?.installedDirectSelections).toEqual([pack, testing]);
+      expect(final.repository?.installedComponents).toContain(testing);
       expect(final.repository?.installedComponents).not.toContain(e2e);
       const application = runtime.applicationRuntime.application;
       const installed = await application.scan(repository.root);
@@ -157,7 +190,7 @@ describe("interactive wizard", () => {
       const removal = await runProductCommand(runtime, {
         command: "remove", root: repository.root, all: true, components: [], approve: true,
       });
-      expect(removal.result.verdict).toBe("SUCCEEDED");
+      expect(removal.verdict).toBe("SUCCEEDED");
       await expect(stat(join(repository.root, ".railguard/project.yaml"))).rejects.toMatchObject({ code: "ENOENT" });
     } finally {
       await Promise.all([runtime.dispose(), repository.cleanup()]);
@@ -170,7 +203,7 @@ describe("interactive wizard", () => {
     const runtime = await createInteractionRuntime({ executableProbe: probe });
     const script = scriptedUi([
       { select: "configure" },
-      { pick: ["skill:tdd"] },
+      { pick: ["skill:testing"] },
       { select: "targets" },
       { pick: ["codex"] },
       { select: "cancel" },
@@ -209,7 +242,7 @@ describe("interactive wizard", () => {
       });
       const script = scriptedUi([
         { select: "configure" },
-        { pick: cliRun.result.direct_selections },
+        { pick: cliRun.direct_selections },
         { select: "targets" },
         { pick: ["codex"] },
         { select: "apply" },
@@ -224,8 +257,8 @@ describe("interactive wizard", () => {
       };
       await runWizard(session, wizardRepository.root, script.ui, "test");
 
-      expect(cliRun.result.direct_selections.length).toBeGreaterThan(0);
-      expect(approved).toEqual([cliRun.result.plan?.plan_id]);
+      expect(cliRun.direct_selections.length).toBeGreaterThan(0);
+      expect(approved).toEqual([cliRun.plan?.plan_id]);
       expect(script.shown.join("\n")).toContain("Result   succeeded");
     } finally {
       await Promise.all([
@@ -306,7 +339,7 @@ describe("interactive wizard", () => {
     let offered: readonly unknown[] = [];
     const script = scriptedUi([
       { select: "configure" },
-      { pick: ["skill:tdd"] },
+      { pick: ["skill:testing"] },
       { select: "targets" },
       "cancel",
       { select: "back" },

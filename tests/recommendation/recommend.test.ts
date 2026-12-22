@@ -12,7 +12,7 @@ import {
 import { registeredLanguages } from "../helpers/languages.js";
 
 describe("recommend", () => {
-  it("recommends each applicable Go skill once and retains matching units", async () => {
+  it("recommends each applicable Go component once and retains matching units", async () => {
     const catalog = await loadCatalog();
     const result = recommend({
       catalog,
@@ -32,6 +32,7 @@ describe("recommend", () => {
       "skill:develop-go-hexagonal-service",
       "skill:review-go-quality",
       "skill:test-go-service",
+      "verification-profile:go-quality",
     ]);
     expect(
       result.candidates.find(
@@ -46,6 +47,22 @@ describe("recommend", () => {
     ]);
   });
 
+  it.each(["go", "java", "python", "rust", "typescript"])(
+    "recommends only the quality profile of a %s project, not the opt-in ones",
+    async (language) => {
+      const result = recommend({
+        catalog: await loadCatalog(),
+        activeComponents: [],
+        projectUnits: [
+          { id: projectUnitId("unit:app"), root: relativePosixPath("app"), languages: [languageId(language)] },
+        ],
+      });
+
+      expect(result.candidates.map(({ ref }) => ref).filter((ref) => ref.startsWith("verification-profile:")))
+        .toEqual([`verification-profile:${language}-quality`]);
+    },
+  );
+
   it("does not turn portable components into automatic recommendations", async () => {
     const result = recommend({
       catalog: await loadCatalog(),
@@ -58,7 +75,7 @@ describe("recommend", () => {
 
   it("combines declarative and language reasons independent of input order", async () => {
     const original = await loadCatalog();
-    const sourceRef = componentRef("skill:design-tests");
+    const sourceRef = componentRef("skill:testing");
     const targetRef = componentRef("skill:test-go-service");
     const catalog: CatalogSnapshot = Object.freeze({
       ...original,
