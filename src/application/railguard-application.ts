@@ -123,16 +123,27 @@ export class RailguardApplication implements RailguardCases {
     const [snapshot, source] = await Promise.all([this.#inventory.stackSnapshot(root, staged), this.#catalog.load()]);
     if (source.kind === "invalid") return { kind: "blocked", diagnostics: source.diagnostics };
     const { catalog } = source;
-    const [assessment, state] = await Promise.all([
+    const [assessment, own] = await Promise.all([
       this.#assessment.detect(snapshot),
       this.#projectState.loadDesired(snapshot.realRoot, catalog),
     ]);
-    if (state.kind === "invalid") return { kind: "blocked", diagnostics: state.diagnostics };
+    const shared = own.kind === "absent" ? await this.#projectState.loadShared(snapshot.realRoot, catalog) : null;
+    const state = shared?.desired ?? own;
+    if (state.kind === "invalid") {
+      return {
+        kind: "blocked",
+        diagnostics: shared === null ? state.diagnostics
+          : state.diagnostics.map(d => ({ ...d, location: null, action: `Correct ${shared.file}.` })),
+      };
+    }
     const desired = state.kind === "ready" ? state : null;
     const resolution = desired === null ? null
       : this.#resolve(catalog, assessment, [], selectionRefs(desired.state.selections), []);
     const diagnostics = [...source.diagnostics, ...assessment.diagnostics, ...(resolution?.diagnostics ?? [])].sort(compareDiagnostics);
-    return { kind: "ready", snapshot, catalog, assessment, desired, resolution, diagnostics };
+    return {
+      kind: "ready", snapshot, catalog, assessment, desired, resolution, diagnostics,
+      ...(shared === null ? {} : { shared: { file: shared.file, directory: shared.directory } }),
+    };
   }
 
   public async scan(root: string): Promise<ScanResult> {

@@ -38,10 +38,14 @@ export function goFullCheck(kind: string, request: FullCheckRequest): FullCheck 
   const input = (id: string, fallback: readonly string[]) => request.inputs[id] ?? fallback;
   const words = (values: readonly string[]) => values.map(shellQuote).join(" ");
   const modfile = input("tool_modfile", ["go.mod"])[0] ?? "go.mod";
+  // A shared policy pins the tools of the repositories that pin none.
+  const shared = request.sharedConfiguration === undefined ? null : sharedToolModfile(request.sharedConfiguration);
+  const selected = shared === null ? shellQuote(modfile) : '"$modfile"';
   const tool = (name: string) =>
-    `go tool -modfile=${shellQuote(modfile)} -n ${name} >/dev/null 2>&1 ||\n` +
+    (shared === null ? "" : `modfile=${shellQuote(modfile)}\ngo tool -modfile="$modfile" -n ${name} >/dev/null 2>&1 || modfile=${shellQuote(shared)}\n`) +
+    `go tool -modfile=${selected} -n ${name} >/dev/null 2>&1 ||\n` +
     `  unavailable ${shellQuote(`${name} is not a tool of ${modfile}; pin it with: go get -tool -modfile=${modfile} <module>@<version>`)}`;
-  const run = (name: string) => `go tool -modfile=${shellQuote(modfile)} ${name}`;
+  const run = (name: string) => `go tool -modfile=${selected} ${name}`;
   const testPackages = words(input("test_packages", ["./..."]));
   switch (kind) {
     case "go-format":
@@ -69,7 +73,7 @@ export function goFullCheck(kind: string, request: FullCheckRequest): FullCheck 
     case "golangci-lint":
       return script(
         "config=",
-        "for candidate in .golangci.yml .golangci.yaml .golangci.toml .golangci.json; do",
+        `for candidate in ${golangciCandidates(request.sharedConfiguration)}; do`,
         '  if [ -f "$candidate" ]; then config=$candidate; break; fi',
         "done",
         '[ -n "$config" ] || unavailable "No golangci-lint configuration in the module root; create .golangci.yml (the configure-go-quality skill provides the default)."',
@@ -96,7 +100,7 @@ export function goFullCheck(kind: string, request: FullCheckRequest): FullCheck 
         'scratch=$(mktemp -d) || exit 4',
         'trap \'rm -rf "$scratch"\' EXIT',
         moduleIdentity,
-        `version=$(GOWORK=off go ${words(gremlinsVersion(modfile))}) || exit 1`,
+        `version=$(GOWORK=off go ${gremlinsVersion(modfile).map(word => word.startsWith("-modfile=") ? `-modfile=${selected}` : shellQuote(word)).join(" ")}) || exit 1`,
         `case "$version" in v0.[0-8].*|v0.9.0|v0.9.0-*) unavailable ${shellQuote(gremlinsTooOld)} ;; esac`,
         `packages=$(go list -f '{{.ImportPath}}' ${words(input("packages", ["./..."]))}) || exit 1`,
         '[ -n "$packages" ] || { echo "No package in the mutation scope"; exit 0; }',
@@ -275,4 +279,15 @@ function script(...lines: string[]): FullCheck {
 
 function skipped(reason: string): FullCheck {
   return { kind: "skipped", reason };
+}
+
+/** The module that pins the tools of the repositories that pin none, next to a shared policy. */
+export function sharedToolModfile(directory: string): string {
+  return `${directory}/go.mod`;
+}
+
+/** The module's own configuration first, then the one a shared policy keeps for its repositories. */
+function golangciCandidates(shared: string | undefined): string {
+  const names = [".golangci.yml", ".golangci.yaml", ".golangci.toml", ".golangci.json"];
+  return [...names, ...(shared === undefined ? [] : names.map(name => shellQuote(`${shared}/${name}`)))].join(" ");
 }

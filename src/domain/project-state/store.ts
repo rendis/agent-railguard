@@ -13,7 +13,18 @@ export type StoredDesiredResult =
   | { readonly kind: "absent" }
   | DesiredStateResult;
 
+/** The policy a directory above a repository keeps for the repositories checked out under it. */
+export interface SharedPolicy {
+  /** Absolute path of the policy file that applies. */
+  readonly file: string;
+  /** Absolute path of `.railguard/repositories`, which also holds shared tool configuration. */
+  readonly directory: string;
+  readonly desired: DesiredStateResult;
+}
+
 export interface ProjectStateReader {
+  /** The nearest shared policy above a repository that has none of its own. */
+  loadShared(root: string, catalog: CatalogSnapshot): Promise<SharedPolicy | null>;
   loadDesired(root: string, catalog: CatalogSnapshot): Promise<StoredDesiredResult>;
   loadLock(root: string, context: LockDecodeContext): Promise<StoredLockResult>;
 }

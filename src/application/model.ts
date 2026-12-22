@@ -2,6 +2,7 @@ import type { CatalogLoadResult, CatalogSnapshot } from "../domain/catalog/model
 import type { HarnessInspection } from "../domain/harness/model.js";
 import type { ObservedProjectState } from "../domain/observation/model.js";
 import type { RecommendationSet } from "../domain/recommendation/model.js";
+import type { SharedPolicy } from "../domain/project-state/store.js";
 import type { ReconciliationResult } from "../domain/reconciliation/reconciler.js";
 import type {
   RepositoryAssessmentResult,
@@ -68,6 +69,8 @@ export type VerificationScan =
   | (Pick<ReadyScanResult, "kind" | "catalog" | "desired" | "resolution" | "diagnostics"> & {
       readonly snapshot: Pick<RepositorySnapshot, "realRoot">;
       readonly assessment: StackDiscovery;
+      /** Set when the policy comes from a directory above the repository, which has none of its own. */
+      readonly shared?: Pick<SharedPolicy, "file" | "directory">;
     })
   | { readonly kind: "blocked"; readonly diagnostics: readonly Diagnostic[] };
 

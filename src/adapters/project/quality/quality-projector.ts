@@ -320,9 +320,13 @@ function hookBody(
     "# Managed by Railguard.",
     "set -u",
     'root=$(git rev-parse --show-toplevel) || exit 1',
+    // Another repository can declare this file as its hook. Without a policy of its own it runs
+    // this installation, which finds the policy shared from .railguard/repositories.
+    'home=$root',
+    '[ -f "$root/.railguard/project.yaml" ] || home=$(cd "${0%/*}/../.." && pwd) || exit 1',
     'cd "$root" || exit 1',
     ...(event === "pre-push" ? pushScope : []),
-    `exec ${launcherPath} ${operation} ${args}`,
+    `exec "$home"/${launcherPath} ${operation} ${args}`,
     "",
   ].join("\n");
 }

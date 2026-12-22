@@ -56,6 +56,42 @@ After editing settings or adding a root, review `railguard sync --plan-only`,
 apply with `railguard sync --yes` and run `railguard verify`. Install the project's
 pinned tools and dependencies wherever the checks run.
 
+## Share one policy across repositories
+
+A directory that holds checkouts of several repositories can check them all with one
+installation. Install Railguard in that directory, itself a Git repository that
+ignores the checkouts, and write `.railguard/repositories/default.yaml`:
+
+```yaml
+schema: railguard/project/v1
+targets: []
+selections:
+  - ref: verification-profile:go-quality
+  - ref: verification-profile:typescript-quality
+```
+
+- `railguard check` and `railguard verify` use it in any repository below that has no
+  `.railguard/project.yaml`. A repository's own policy always wins.
+- Each repository runs only the profiles it has code for. The report names the policy
+  file and the profiles with nothing to check.
+- `<directory name of the repository>.yaml` next to it replaces the default for that
+  repository. Use it when commands or thresholds differ.
+- For Go modules that have none, `.golangci.yml` and a `go.mod` that pins the tools can
+  live in the same directory. Create the second there with `go mod init tools` and
+  `go get -tool <module>@<version>`.
+- Nothing is written to the repositories, so there is no `.railguard/verify.sh` for CI.
+
+To run the checks on commit, point the repository at the installed hook. With Git 2.54
+or later this runs besides the hooks it already has:
+
+```bash
+git config hook.railguard.event pre-commit
+git config hook.railguard.command "'/path/to/directory/.railguard/hooks/pre-commit'"
+```
+
+In a linked worktree, enable `extensions.worktreeConfig` and add `--worktree` to limit
+the hook to that checkout.
+
 ## Choose the scope
 
 | Command | What runs |

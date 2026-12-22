@@ -1,7 +1,8 @@
+import { basename, join } from "node:path";
 import type { CatalogSnapshot, CatalogVerificationProfileComponent } from "../domain/catalog/model.js";
 import { changeScope } from "../domain/verification/change-scope.js";
 import { changedSources } from "../domain/verification/coverage.js";
-import { checksForStage, planVerification, type CheckIdentity, type PlannedCheck } from "../domain/verification/plan.js";
+import { checksForStage, matchingRoots, planVerification, type CheckIdentity, type PlannedCheck } from "../domain/verification/plan.js";
 import { DefaultResolver } from "../domain/resolution/resolver.js";
 import { componentRef, relativePosixPath, type ComponentRef, type Diagnostic } from "../domain/shared/types.js";
 import { DesiredStateModule, selectionRefs, type DesiredSelection } from "../domain/project-state/desired-state.js";
@@ -143,21 +144,40 @@ export class VerificationService {
       return blocked(request.stage, mode, [changeSetDiagnostic(error)]);
     }
 
-    const profiles = scan.catalog.components.filter(
+    const { shared } = scan;
+    const judged = scan.catalog.components.filter(
       (c): c is CatalogVerificationProfileComponent => c.kind === "verification-profile" && active.has(c.ref),
     );
+    // One shared policy serves repositories of several stacks. Each runs the profiles it has code for.
+    const profiles = shared === undefined ? judged : judged.filter(profile => matchingRoots(profile, units).length > 0);
     const plan = planVerification(profiles, units, selected, projects);
-    if (plan.diagnostics.length) return blocked(request.stage, mode, plan.diagnostics);
+    if (plan.diagnostics.length) {
+      return blocked(request.stage, mode, shared === undefined ? plan.diagnostics
+        : plan.diagnostics.map(d => ({ ...d, action: `Set it in ${shared.file}, or for this repository alone in ${
+          join(shared.directory, `${basename(root)}.yaml`)}.` })));
+    }
+    const notes = shared === undefined ? [] : [sharedPolicyDiagnostic(shared.file, judged.filter(profile => !profiles.includes(profile)))];
+    if (shared !== undefined && judged.length > 0 && profiles.length === 0) {
+      return {
+        stage: request.stage, mode, base: changes.base, baseRef: changes.baseRef, verdict: "passed", diagnostics: notes,
+        results: judged.map(({ ref: profile }) => ({
+          profile, check: "scope", kind: "scope", unit: ".",
+          outcome: { status: "skipped", summary: "No matching project in this repository", details: [] },
+        })),
+      };
+    }
     if (!profiles.length) return blocked(request.stage, mode, [{
       code: "readiness.scope", severity: "blocked", phase: "verification", subjects: [], location: null,
       message: "No verification profile is selected.", evidence: [], impact: "No check can run.",
       action: "Run railguard status and use railguard init to select a verification profile.",
     }]);
 
+    let body: string | undefined;
     let candidates: readonly (PlannedCheck & { full?: FullCheck })[] = plan.checks;
     if (!request.changed) {
-      const steps = fullSteps(plan, this.#dependencies.providers);
-      const expected = renderVerifyScript(steps, plan.diagnostics, scan.desired.bytes);
+      const steps = fullSteps(plan, this.#dependencies.providers, shared?.directory);
+      if (shared !== undefined) body = renderVerifyScript(steps, plan.diagnostics, undefined, true) ?? undefined;
+      const expected = shared !== undefined ? null : renderVerifyScript(steps, plan.diagnostics, scan.desired.bytes);
       if (expected !== null) {
         const actual = await this.#dependencies.script.read(root);
         if (actual !== expected) return blocked(request.stage, mode, [staleScriptDiagnostic(actual === null)]);
@@ -203,12 +223,13 @@ export class VerificationService {
         run: async directory => {
           if (skip) return { status: "skipped", summary: skip, details: [] };
           if (full?.kind === "script") {
-            return stepOutcome(check, await this.#dependencies.script.step(root, check.id, request.signal));
+            return stepOutcome(check, await this.#dependencies.script.step(root, check.id, request.signal, body));
           }
           const impact = scope(check);
           return this.#run(kind, {
             repositoryRoot: directory, unitRoot: unit, nestedUnits: check.nestedUnits, inputs, params, changes: impact.changes,
             ...(impact.inherited ? { inheritedChange: true } : {}),
+            ...(shared === undefined ? {} : { sharedConfiguration: shared.directory }),
             ...(request.signal === undefined ? {} : { signal: request.signal }),
           });
         },
@@ -236,7 +257,7 @@ export class VerificationService {
     } catch (error) {
       return blocked(request.stage, mode, [changeSetDiagnostic(error)]);
     }
-    return { stage: request.stage, mode, base: changes.base, baseRef: changes.baseRef, verdict: verdict(results), results, diagnostics: [] };
+    return { stage: request.stage, mode, base: changes.base, baseRef: changes.baseRef, verdict: verdict(results), results, diagnostics: notes };
   }
 
   async #baseSelections(
@@ -324,6 +345,21 @@ function notInitializedDiagnostic(): Diagnostic {
     evidence: Object.freeze([".railguard/project.yaml"]),
     impact: "No check can run.",
     action: "Run railguard init with a verification profile, for example pack:go-service-foundation.",
+  });
+}
+
+function sharedPolicyDiagnostic(file: string, inapplicable: readonly CatalogVerificationProfileComponent[]): Diagnostic {
+  const names = inapplicable.map(profile => profile.ref.slice("verification-profile:".length)).join(", ");
+  return Object.freeze({
+    code: "verification.policy.shared",
+    severity: "info",
+    phase: "verification",
+    subjects: Object.freeze([]),
+    location: null,
+    message: `Judged by ${file}.${names === "" ? "" : ` Nothing to check here for ${names}.`}`,
+    evidence: Object.freeze([file]),
+    impact: "This repository has no policy of its own.",
+    action: null,
   });
 }
 

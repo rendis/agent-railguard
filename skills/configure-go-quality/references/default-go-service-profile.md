@@ -28,6 +28,8 @@ Strict assurance also requires repository-owned supporting inputs:
 - [gremlins.yaml](../assets/gremlins.yaml) as `.gremlins.yaml` for mutation configuration;
 - exact Go tool pins in the `tool_modfile`.
 
+A repository judged by a shared policy can take the lint configuration and pins from `.railguard/repositories/` (`.golangci.yml`, `go.mod`) above it.
+
 Pin the validated tool set atomically through repository `tool` directives:
 
 ```sh

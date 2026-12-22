@@ -7,6 +7,11 @@ with your permissions. The local launcher, hooks, generated script, profile
 commands and dependencies all affect what runs. Review skill scripts and any
 checkout you supply with `--source` as well.
 
+A repository without its own policy runs the commands of the nearest
+[shared policy](guardrails.md#share-one-policy-across-repositories) in a directory
+above it. Railguard accepts one only if the directory belongs to the current user
+(not checked on Windows) and is not a symbolic link. The report names the file it used.
+
 Project setup targets the Git root selected by `--cwd`. Railguard checks the
 worktree, permissions and Git locks. It never writes inside a submodule or to a
 file that Git LFS stores. Inventory

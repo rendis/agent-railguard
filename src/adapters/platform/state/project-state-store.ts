@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
   LockStateModule,
   type LockDecodeContext,
@@ -13,6 +13,7 @@ import {
 import type { CatalogSnapshot } from "../../../domain/catalog/model.js";
 import type {
   ProjectStateReader,
+  SharedPolicy,
   StoredDesiredResult,
   StoredLockResult,
 } from "../../../domain/project-state/store.js";
@@ -39,7 +40,7 @@ export class NodeProjectStateStore implements ProjectStateReader {
     root: string,
     catalog: CatalogSnapshot,
   ): Promise<StoredDesiredResult> {
-    const stored = await readStateFile(root, "project.yaml");
+    const stored = await readProjectFile(root, "project.yaml");
     if (stored.kind === "absent") return stored;
     if (stored.kind === "unsafe") return unsafeDesired(stored.evidence);
     const desired = this.#desired.evaluate({ kind: "yaml", source: stored.source }, catalog);
@@ -48,8 +49,33 @@ export class NodeProjectStateStore implements ProjectStateReader {
     return Object.freeze({ ...desired, bytes: new ReadonlyBytes(Buffer.from(stored.source)) });
   }
 
+  /**
+   * Repositories checked out under a directory with `.railguard/repositories` share its policy:
+   * `<repository directory name>.yaml` when it exists, `default.yaml` otherwise.
+   */
+  public async loadShared(root: string, catalog: CatalogSnapshot): Promise<SharedPolicy | null> {
+    const repository = await realpath(root);
+    for (let above = dirname(repository); ; above = dirname(above)) {
+      const directory = join(above, ".railguard", "repositories");
+      const names = [`${basename(repository)}.yaml`, "default.yaml"];
+      for (const name of names) {
+        // A policy names commands to run, and a directory above the repository may be someone else's.
+        const stored = await readStateFile(directory, name, process.getuid?.());
+        if (stored.kind === "absent") continue;
+        return Object.freeze({
+          directory,
+          file: join(directory, name),
+          desired: stored.kind === "unsafe"
+            ? unsafeDesired(stored.evidence)
+            : this.#desired.evaluate({ kind: "yaml", source: stored.source }, catalog),
+        });
+      }
+      if (above === dirname(above)) return null;
+    }
+  }
+
   public async loadLock(root: string, context: LockDecodeContext): Promise<StoredLockResult> {
-    const stored = await readStateFile(root, "lock.json");
+    const stored = await readProjectFile(root, "lock.json");
     if (stored.kind === "absent") return stored;
     if (stored.kind === "unsafe") return unsafeLock(stored.evidence);
     return this.#locks.decode(stored.source, context);
@@ -61,14 +87,15 @@ type StoredSource =
   | { readonly kind: "unsafe"; readonly evidence: string }
   | { readonly kind: "ready"; readonly source: string };
 
-async function readStateFile(root: string, fileName: "project.yaml" | "lock.json"): Promise<StoredSource> {
-  let rootRealPath: string;
+async function readProjectFile(root: string, fileName: "project.yaml" | "lock.json"): Promise<StoredSource> {
   try {
-    rootRealPath = await realpath(root);
+    return await readStateFile(join(await realpath(root), ".railguard"), fileName);
   } catch (error) {
     return { kind: "unsafe", evidence: errorMessage(error) };
   }
-  const stateDirectory = join(rootRealPath, ".railguard");
+}
+
+async function readStateFile(stateDirectory: string, fileName: string, owner?: number): Promise<StoredSource> {
   let directoryStat;
   try {
     directoryStat = await lstat(stateDirectory);
@@ -79,7 +106,10 @@ async function readStateFile(root: string, fileName: "project.yaml" | "lock.json
   }
   try {
     if (!directoryStat.isDirectory() || (await realpath(stateDirectory)) !== stateDirectory) {
-      return { kind: "unsafe", evidence: ".railguard must be a real repository directory" };
+      return { kind: "unsafe", evidence: `${basename(stateDirectory)} must be a real directory` };
+    }
+    if (owner !== undefined && directoryStat.uid !== owner) {
+      return { kind: "unsafe", evidence: `${basename(stateDirectory)} must belong to the current user` };
     }
   } catch (error) {
     return { kind: "unsafe", evidence: errorMessage(error) };
