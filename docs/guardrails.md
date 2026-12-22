@@ -64,7 +64,7 @@ pinned tools and dependencies wherever the checks run.
 | `railguard check --staged` | Fast checks using the index. Add `--base HEAD` for the next commit only. |
 | `railguard verify --changed` | Both stages on the change. |
 | `railguard verify` | Whole-repository checks, applicable change checks and configured local ecosystem tests. |
-| `.railguard/verify.sh verify` | Whole-repository service checks for CI. |
+| `.railguard/verify.sh verify` | Whole-repository service checks without Railguard, for example in CI. |
 
 Use `--base <ref>` to choose a comparison. Fetch missing history if Git cannot
 find the merge-base. A change can trigger a whole package or its dependents.
@@ -118,9 +118,9 @@ Select profiles independently. These are the default tools for each stack.
 | Stack | Quality | Assurance coverage | Service E2E |
 | --- | --- | --- | --- |
 | Go | gofmt, vet, tests, race detector, deadcode | Go coverage | Tagged Go tests |
-| TypeScript | Prettier, ESLint, TypeScript, Vitest | Vitest V8, LCOV | Playwright |
+| TypeScript | Prettier, ESLint or Oxlint, TypeScript, Vitest | Vitest V8, LCOV | Playwright |
 | Python | Ruff, mypy, pytest | pytest-cov, Cobertura | pytest on `tests/e2e` |
-| Java | Spotless, Maven or Gradle tests | JaCoCo XML | Failsafe or Gradle `integrationTest` |
+| Java | Spotless, Maven or Gradle tests | JaCoCo XML, SpotBugs | Failsafe or Gradle `integrationTest` |
 | Rust | rustfmt, Clippy, Cargo tests | cargo-llvm-cov, LCOV | Project command |
 
 TypeScript and Python tools can come from `node_modules/.bin` and `.venv/bin`
@@ -129,6 +129,49 @@ Python 3 reads Cargo metadata. Maven project discovery and JUnit reports need
 Python 3.8 or newer. These readers use only the standard library.
 Configure plugins and suites in the build. React and accessibility rules depend
 on the project's lint and browser tests. `typescript-css` adds Stylelint.
+`typescript-dead-code` adds Knip, which finds files, exports and dependencies that
+nothing uses. Select it once `knip.json` declares the entry points Knip cannot infer.
+
+The assurance profiles also check dependencies for known vulnerabilities, on a
+change to a lockfile, `go.mod` or `pom.xml` and in full runs. Go uses govulncheck and
+the other stacks use osv-scanner 2, which needs network access. It reads the nearest
+lockfile, so a workspace member also fails for a dependency of its siblings. Accept a
+finding in an `osv-scanner.toml` beside the lockfile or `pom.xml`:
+
+```toml
+[[IgnoredVulns]]
+id = "GHSA-xxxx-xxxx-xxxx"
+effectiveUntil = 2027-06-30
+reason = "The vulnerable function is never called"
+```
+
+`java-assurance` runs SpotBugs and fails on high-confidence bugs in its correctness and
+multithreading categories. Style and API-design findings stay out. Maven needs no change
+to the pom and uses the plugin version it declares, or the latest one. In Gradle, apply
+`com.github.spotbugs` and turn on dependency locking, since without `gradle.lockfile`
+there is nothing to scan for vulnerabilities:
+
+```kotlin
+import com.github.spotbugs.snom.Confidence
+
+spotbugs {
+    reportLevel = Confidence.HIGH
+    includeFilter = file("config/spotbugs.xml")
+}
+dependencyLocking { lockAllConfigurations() }
+```
+
+```xml
+<!-- config/spotbugs.xml -->
+<FindBugsFilter>
+  <Match><Bug category="CORRECTNESS,MT_CORRECTNESS"/></Match>
+</FindBugsFilter>
+```
+
+Default rules vary with each tool. For Python, use Ruff 0.16 or later and add the
+families that catch unsafe calls and lost tasks, with `S101` ignored in tests:
+`extend-select = ["B", "S", "ASYNC", "RUF006"]`. For Rust, Cargo 1.100 or later
+also fails on a dependency the crate never uses.
 
 When `python-e2e` uses its default command, the default pytest and pytest-cov
 commands in that project exclude `tests/e2e`. This keeps the service suite out
@@ -194,7 +237,9 @@ the counters against the entire file.
 Optional mutation profiles check whether tests catch edits on changed lines.
 Go uses Gremlins, TypeScript uses StrykerJS, Java uses PIT and Rust uses
 cargo-mutants. Go also supports whole-package mutation in full verification.
-Go resolves the pinned Gremlins version. Each mutation run uses a temporary
+Python has no mutation profile: the maintained tools either pass with surviving
+mutants or edit the project's files in place.
+Go needs Gremlins v0.9.1 or later pinned as a tool, which requires Go 1.27. Each mutation run uses a temporary
 Go build cache, so the first build can take longer. A dry run or pending
 mutants cannot establish that the tests killed them.
 
@@ -237,6 +282,17 @@ verification. Initial adoption can add a new project file, generated script and
 two managed hooks when the base has no project configuration. Existing protected
 files remain protected.
 
+Change Guard compares paths and line counts. It does not detect a skipped test or a
+lint suppression inside a file. For Go, `go-assurance` covers both with native tools:
+changed-line coverage fails when no other test runs the new code, and golangci-lint
+can require a specific linter and a reason through `nolintlint`, as the
+[bundled configuration](../skills/configure-go-quality/assets/golangci.yml) does.
+A weakened assertion still needs review or mutation testing.
+
+The guard's policy comes from the base of each comparison. Once a commit that relaxes
+it becomes the base, later commits follow the relaxed policy. Teams can also
+[review policy files](security.md#executing-project-commands) on their Git host.
+
 `verification-profile:secret-guard` scans new and modified lines and commits since
 the base. Removing a secret in a later commit leaves the earlier exposure.
 History scanning needs Git with `--attr-source` and combined merge diffs.
@@ -245,8 +301,8 @@ Incomplete history or truncated output blocks the scan. See [Security](security.
 ## Whole-repository verification
 
 Commit `.railguard/verify.sh` alongside `.railguard/project.yaml` when profiles
-generate whole-repository steps. CI runs the script with the project's tools
-without installing Railguard. Change and secret guards stay local.
+generate whole-repository steps. If you use CI, it can run the script with the
+project's tools without installing Railguard. Change and secret guards stay local.
 
 ```bash
 .railguard/verify.sh check

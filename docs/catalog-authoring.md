@@ -8,7 +8,7 @@ Try a local catalog and its skills against a disposable Git project before rebui
 
 ```bash
 railguard --source /path/to/checkout catalog list --format json
-railguard --source /path/to/checkout status --cwd /path/to/project --format ndjson
+railguard --source /path/to/checkout status --cwd /path/to/project --format json
 ```
 
 ## Component description
@@ -28,7 +28,7 @@ its checks and default Git hooks.
 ```yaml
 relations:
   - kind: requires
-    target: skill:tdd
+    target: skill:testing
     reason: The behavior requires a test-first cycle.
 ```
 
@@ -53,6 +53,9 @@ See the [catalog schema](../schemas/railguard.v1.schema.json).
 
 ## Quality and Git gates
 
+Set `recommended: true` on the one profile a project in its languages should start
+with. The other profiles stay opt-in.
+
 For each check, declare an `id`, provider `kind`, `stage` and any `params`.
 Put fast checks in `check` and additional delivery checks in `verify`. A stack
 profile runs for matching project roots. Changed mode selects affected projects.
@@ -74,6 +77,7 @@ decision, implement a `CheckProvider` and test its supported kinds.
   the project root. `params.tool_dir` adds tool directories such as
   `node_modules/.bin` from there up to the Git root, nearest first.
 - `params.requires` probes a tool such as `cargo mutants --version`.
+- `params.when` runs a check on a change only if a changed path matches the expression.
   `params.prelude` runs shell code in the same shell before the command.
   Built-ins `{java-build}` and `{cargo-package}` resolve the Java build and
   Cargo package. Use `skip <reason>` when a root has no work of its own.
@@ -121,6 +125,6 @@ pnpm exec vitest run tests/catalog tests/resolution tests/project
 pnpm run check
 ```
 
-The full check includes skill script tests and evaluation structure checks.
+The full check includes evaluation structure checks.
 Running the model evaluations separately incurs model usage. Add an adapter and
 an independent contract test for each new stack or harness.

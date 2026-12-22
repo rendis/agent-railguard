@@ -8,7 +8,8 @@ commands and dependencies all affect what runs. Review skill scripts and any
 checkout you supply with `--source` as well.
 
 Project setup targets the Git root selected by `--cwd`. Railguard checks the
-worktree, permissions, Git locks, submodules and tracked LFS attributes. Inventory
+worktree, permissions and Git locks. It never writes inside a submodule or to a
+file that Git LFS stores. Inventory
 can read regular files to compute fingerprints, including sensitive files such
 as `.env` or `.npmrc`. It does not load them as environment variables.
 
@@ -30,9 +31,11 @@ put your own guidance outside the `railguard:managed:start` and
 
 ## Executing project commands
 
-Local hooks can be bypassed. Keep independent [service checks](guardrails.md#whole-repository-verification)
-in CI and protect changes to the workflow, `.railguard/project.yaml` and
-`.railguard/verify.sh`. The script's checksum catches stale settings. Anyone who
+Railguard gives early feedback. It is not an enforcement boundary, and anyone
+can bypass a local hook. A team that wants another layer can run the same
+[service checks](guardrails.md#whole-repository-verification) in CI, or require
+review of `.railguard/project.yaml`, `.railguard/verify.sh` and the lint and
+coverage configuration on its Git host. Change Guard runs only locally. The script's checksum catches stale settings. Anyone who
 can edit both files can also replace the checksum or change what runs.
 
 The default hooks require the pinned engine. For pushes containing only new refs,
@@ -46,6 +49,10 @@ checks the executable on every use. Scanning runs locally with live validation
 disabled. Reports hide secret values but can identify files and commits.
 Only the base supplies ignore rules. Treat a committed credential as exposed
 even if a later commit removes it.
+
+The TypeScript, Python, Java and Rust assurance profiles run the project's
+osv-scanner, which sends dependency names and versions to osv.dev and can query
+deps.dev. Set `audit_command` to `disabled` if private package names must stay local.
 
 ## Launcher and updates
 

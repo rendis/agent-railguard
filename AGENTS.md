@@ -1,18 +1,18 @@
 # Agent Railguard
 
-Railguard (`railguard`) configures a Git repository so coding agents work with specialized skills and inside deterministic quality guardrails. This repository holds the engine, the catalog it ships and the contracts that make it reproducible. Everything is provisional until a release contract declares it stable.
+Railguard (`railguard`) configures a Git repository so coding agents work with specialized skills and inside deterministic quality guardrails. This repository holds the engine, the catalog it ships and the contracts that make it reproducible. The [acceptance contract](docs/decisions.md#acceptance-contract) defines what each release guarantees.
 
 ## This repository
 
 - `src/`: TypeScript engine in layers, from the inside out: `shared`, `domain`, `adapters` and `catalog`, `application`, `interaction`, then the `cli` and `tui` front ends; `.dependency-cruiser.cjs` lets each layer import only the layers inside it.
 - `railguard.yaml` and `skills/`: the catalog and skill payloads, embedded in the binary. `railguard --source <checkout>` tries them without rebuilding.
-- `evals/`: at least three `claude plugin eval` cases per catalog skill (`evals/<skill>/<case>/`), shape-checked by `pnpm run check`; running them costs model calls (`claude plugin eval . --case '<skill>/*'`).
-- `schemas/`: the public contracts (catalog, project state, plan, event, result).
+- `evals/`: at least three `claude plugin eval` cases per catalog skill (`evals/<skill>/<case>/`), shape-checked by `pnpm run check`; running them costs model calls. `.claude-plugin/plugin.json` lets the runner load the skills and compare against a run without them (`claude plugin eval . --eval-dir evals/<skill> --judge-model sonnet --no-publish --max-cost-usd <usd>`).
+- `schemas/`: the public contracts (catalog, project state, plan, result).
 - `tests/`: behavior tests on temporary repositories, never on a real checkout.
 - `docs/`: user documentation, [decisions](docs/decisions.md) and the static GitHub Pages site (`docs/guide/`). Open `docs/guide/index.html` to preview the site locally.
 - Everything in the repository is in English: code, CLI output, identifiers, documentation and commits. The website also carries a Spanish translation.
 
-Before delivering, run `pnpm run check` (typecheck, tests with coverage thresholds, skill script tests, import boundaries, bundle smoke test). It needs Node 24, pnpm 11 and Go 1.26. `bash install.sh --local` builds and installs the binary of this machine with Bun. A release is the `package.json` version reaching `main`: the `Release` workflow tags it `vX.Y.Z` and publishes it.
+Before delivering, run `pnpm run check` (typecheck, tests with coverage thresholds, eval structure, import boundaries, bundle smoke test). It needs Node 24, pnpm 11 and Go 1.26. `bash install.sh --local` builds and installs the binary of this machine with Bun. A release is the `package.json` version reaching `main`: the `Release` workflow tags it `vX.Y.Z` and publishes it.
 
 ## Rules
 
@@ -26,7 +26,7 @@ Before delivering, run `pnpm run check` (typecheck, tests with coverage threshol
 
 ## Deterministic core
 
-Keep each promised check deterministic. Define its scope, reproducible inputs, actionable diagnostics and non-zero failure result. Delegate to native tools first. Add custom logic only for a demonstrated gap in a guarantee or a measurable simplification. Keep generated reports, caches and temporary installations out of versioned source.
+Keep each promised check deterministic. Define its scope, reproducible inputs, actionable diagnostics and non-zero failure result. Delegate to native tools first. Add custom logic only for a demonstrated gap in a guarantee or a measurable simplification. Before adding a check, ask whether it would still be useful in six months without rework. If it depends on how today's agents misbehave or has to follow many forms of the same problem, leave it to instructions, skills and review. Keep generated reports, caches and temporary installations out of versioned source.
 
 ## Review and closure
 

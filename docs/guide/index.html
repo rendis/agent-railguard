@@ -219,7 +219,7 @@ ok go-quality/test  Tests passed for ./internal/core/orders</span>
           <div>
             <h3 data-es="Verifica antes del push">Verify before pushing</h3>
             <p data-es="Pre-push revisa los commits salientes. La verificación local puede incluir pruebas del ecosistema.">The pre-push hook checks outgoing commits and runs full verification. Locally you can include ecosystem tests too.</p>
-            <p data-es="CI repite los controles del servicio sin instalar Railguard.">In CI, the repository script reruns the service checks without installing Railguard.</p>
+            <p data-es="Si usas CI, puede repetir los controles del servicio sin instalar Railguard.">If you use CI, it can repeat the service checks without installing Railguard.</p>
             <a class="clip" href="#quickstart" data-es="Probar en mi proyecto →">Try it in my project →</a>
           </div>
           <div class="terminal"><div class="bar"><i></i>orders / delivery</div>
@@ -229,7 +229,7 @@ ok go-quality/test  Tests passed for ./internal/core/orders</span>
 
 <b>$</b> git push origin feat/refunds
 
-<em># Service CI</em>
+<em># Optional: CI</em>
 <b>$</b> sh .railguard/verify.sh verify
 <span class="success">All checks passed.</span></code></pre>
           </div>

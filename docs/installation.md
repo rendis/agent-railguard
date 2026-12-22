@@ -61,9 +61,9 @@ Inside a configured repository the global command honors the pin, except for
 
 ## Railguard and CI
 
-Prepare the service's native tools and dependencies in CI. If your profiles
-generate `.railguard/verify.sh`, commit it and run it from the Git root for
-whole-repository checks.
+CI is an optional extra layer. To use it, prepare the service's native tools and
+dependencies there. If your profiles generate `.railguard/verify.sh`, commit it
+and run it from the Git root for whole-repository checks.
 
 ```bash
 .railguard/verify.sh verify

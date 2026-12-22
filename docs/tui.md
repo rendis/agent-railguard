@@ -6,7 +6,7 @@ and shows detected languages, agent tools and current selections.
 ## Flow
 
 1. Choose **Configure this repository** or **Change components or harnesses**.
-2. Pick components by family. Packs group related skills and checks. Review
+2. Pick components by family. The first setup starts with the recommended ones checked. Packs group related skills and checks. Review
    the selection, search for more components or inspect their details.
    Excluded components stay disabled until you select them again.
 3. Choose the harnesses your team uses. Check the selection even if Railguard
