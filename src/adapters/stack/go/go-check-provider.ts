@@ -26,10 +26,9 @@ import {
   lineRanges,
 } from "../../../domain/verification/coverage.js";
 import { runShell } from "../../platform/process/posix-shell.js";
-import caseHeadersSource from "./case-headers.go";
 import coverageFiles from "./coverage-files.sh";
 import { coverProfileLines, isGeneratedGoSource, parseCoverProfile } from "./go-coverage.js";
-import { cleanGoPattern, deadcodeModule, goE2eRunner, goFullCheck, goImportsCheck, gremlinsOverrides, gremlinsVersion, noGoBranches, noProgram } from "./go-full-checks.js";
+import { cleanGoPattern, deadcodeModule, goE2eRunner, goFullCheck, goImportsCheck, gremlinsTooOld, gremlinsVersion, oldGremlins, noGoBranches, noProgram } from "./go-full-checks.js";
 
 const minute = 60_000;
 const golangciConfigs = [".golangci.yml", ".golangci.yaml", ".golangci.toml", ".golangci.json"];
@@ -413,15 +412,13 @@ class GoUnit {
     const selected = await this.#run("go", gremlinsVersion(modfile), minute, { GOWORK: "off" });
     if (selected.exitCode !== 0) return unavailable("Could not resolve the pinned Gremlins version", processDetails(selected));
     const version = completeStdout(selected, "The Gremlins version").trim();
-    // v0.9.1 fixed --diff below the repository root.
-    const modern = /^v(?:[1-9]\d*\.|0\.(?:[1-9]\d+\.|9\.[1-9]))/u.test(version);
+    if (oldGremlins.test(version)) return unavailable(gremlinsTooOld);
     // Project thresholds judge whole packages. Only Railguard judges changed lines.
     const base = this.#request.changes.base;
-    const diff = modern && base !== null ? ["--diff", base, "--threshold-efficacy", "0", "--threshold-mcover", "0"] : [];
+    const diff = base === null ? [] : ["--diff", base, "--threshold-efficacy", "0", "--threshold-mcover", "0"];
     const scratch = await mkdtemp(join(tmpdir(), "railguard-mutation-"));
     const cache = { GOCACHE: join(scratch, "go-build") };
     const survivors: string[] = [];
-    const limitations: string[] = [];
     const skippedOnChange: string[] = [];
     let killed = 0;
     try {
@@ -429,7 +426,7 @@ class GoUnit {
         const report = join(scratch, `report-${index}.json`);
         const result = await this.#run(
           "go",
-          [...tool.prefix, "gremlins", ...config, "unleash", ...gremlinsOverrides, ...diff, "--silent", "-o", report, packagePattern(dir)],
+          [...tool.prefix, "gremlins", ...config, "unleash", ...diff, "--silent", "-o", report, packagePattern(dir)],
           60 * minute,
           cache,
         );
@@ -438,13 +435,10 @@ class GoUnit {
         let parsed: GremlinsReport;
         try {
           parsed = JSON.parse(await readFile(report, "utf8")) as GremlinsReport;
-        } catch (error) {
-          // Gremlins v0.6 writes no report for a package without statements.
-          if ((error as NodeJS.ErrnoException).code === "ENOENT" && version === "v0.6.0") continue;
+        } catch {
           return invalid();
         }
         if (!Array.isArray(parsed?.files)) return invalid();
-        const unjudged: MutantAt[] = [];
         for (const file of parsed.files) {
           if (typeof file?.file_name !== "string" || !file.file_name || !Array.isArray(file.mutations)) return invalid();
           const path = mutationFile(file.file_name, dir, modulePath, this.#dir);
@@ -457,17 +451,10 @@ class GoUnit {
               return failed("Gremlins did not reach a stable verdict", [`${path}:${mutation.line} ${mutation.status}`]);
             }
             if (mutation.status === "KILLED") killed += 1;
-            if (mutation.status === "SKIPPED") {
-              skippedOnChange.push(`${posix.join(this.#request.unitRoot, path)}:${mutation.line}:${mutation.column} ${mutation.type} SKIPPED`);
-            }
-            if (mutation.status === "LIVED" || mutation.status === "NOT COVERED") unjudged.push({ path, ...mutation });
+            const label = `${posix.join(this.#request.unitRoot, path)}:${mutation.line}:${mutation.column} ${mutation.type} ${mutation.status}`;
+            if (mutation.status === "SKIPPED") skippedOnChange.push(label);
+            if (mutation.status === "LIVED" || mutation.status === "NOT COVERED") survivors.push(label);
           }
-        }
-        const caseHeaders = await this.#caseHeaderMutants(dir, unjudged.filter((mutant) => mutant.status === "NOT COVERED"), modulePath, scratch, index);
-        for (const mutant of unjudged) {
-          const label = `${posix.join(this.#request.unitRoot, mutant.path)}:${mutant.line}:${mutant.column} ${mutant.type} ${mutant.status}`;
-          if (caseHeaders.has(mutant)) limitations.push(`${label}: engine limitation, a case header has no coverage block; its clause ran`);
-          else survivors.push(label);
         }
       }
     } finally {
@@ -476,65 +463,9 @@ class GoUnit {
     if (skippedOnChange.length > 0) {
       return failed(`Gremlins skipped ${skippedOnChange.length} mutant(s) on changed lines; its --diff missed them`, skippedOnChange);
     }
-    const unjudgedNote = limitations.length === 0 ? "" : `; ${limitations.length} on case headers left to the engine's limitation`;
     return survivors.length === 0
-      ? passed(`${killed} mutant(s) killed on changed lines${unjudgedNote}`, limitations)
-      : failed(`${survivors.length} mutant(s) survived on changed lines${unjudgedNote}`, [...survivors, ...limitations]);
-  }
-
-  /**
-   * NOT COVERED mutants that Gremlins can never cover: Go's coverage profile gives a switch or
-   * select case header no block, so its mutants read as NOT COVERED whatever the tests do. Such a
-   * mutant is an engine limitation when the go/ast parser places it in a case header and the
-   * clause's body ran in the package's tests: a block that starts between the header's colon and
-   * the clause's end has a count. Go up to 1.26 starts that block right after the colon; Go 1.27
-   * starts it at the first statement. Anything else stays NOT COVERED.
-   */
-  async #caseHeaderMutants(
-    dir: string,
-    candidates: readonly MutantAt[],
-    modulePath: string | null,
-    scratch: string,
-    index: number,
-  ): Promise<ReadonlySet<MutantAt>> {
-    const found = new Set<MutantAt>();
-    if (candidates.length === 0 || modulePath === null) return found;
-    const profilePath = join(scratch, `cover-${index}.out`);
-    const test = await this.#run("go", ["test", "-count=1", "-covermode=set", `-coverprofile=${profilePath}`, packagePattern(dir)], 30 * minute);
-    if (test.exitCode !== 0) return found;
-    let profile: string;
-    try {
-      profile = await readFile(profilePath, "utf8");
-    } catch {
-      return found;
-    }
-    const ran = parseCoverProfile(profile, modulePath).filter((block) => block.count > 0);
-    const helper = join(scratch, "case-headers", process.platform === "win32" ? "case-headers.exe" : "case-headers");
-    if (!existsSync(helper)) {
-      await mkdir(dirname(helper), { recursive: true });
-      await writeFile(join(dirname(helper), "main.go"), caseHeadersSource);
-      const built = await this.#process.run("go", ["build", "-o", helper, "main.go"], { cwd: dirname(helper), timeoutMs: 5 * minute });
-      if (built.exitCode !== 0) return found;
-    }
-    for (const [path, mutants] of Map.groupBy(candidates, (mutant) => mutant.path)) {
-      const positions = [...new Set(mutants.map((mutant) => `${mutant.line}:${mutant.column}`))];
-      const result = await this.#process.run(helper, [join(this.#dir, path), ...positions], { cwd: this.#dir, timeoutMs: minute });
-      if (result.exitCode !== 0) continue;
-      const spans = new Map(lines(completeStdout(result, "The Go source spans")).map((line) => {
-        const [position = "", colon = "-", end = "-"] = line.split(" ");
-        return [position, colon === "-" ? null : { colon: linePosition(colon), end: linePosition(end) }] as const;
-      }));
-      for (const mutant of mutants) {
-        const span = spans.get(`${mutant.line}:${mutant.column}`);
-        if (span === undefined || span === null) continue;
-        const inBody = (block: (typeof ran)[number]) =>
-          block.file === path &&
-          comparePositions({ line: block.startLine, column: block.startColumn }, span.colon) >= 0 &&
-          comparePositions({ line: block.startLine, column: block.startColumn }, span.end) <= 0;
-        if (ran.some(inBody)) found.add(mutant);
-      }
-    }
-    return found;
+      ? passed(`${killed} mutant(s) killed on changed lines`)
+      : failed(`${survivors.length} mutant(s) survived on changed lines`, survivors);
   }
 
   public async e2e(): Promise<CheckOutcome> {
@@ -689,22 +620,7 @@ class GoUnit {
   }
 }
 
-interface LinePosition {
-  readonly line: number;
-  readonly column: number;
-}
-
-function linePosition(value: string): LinePosition {
-  const [line = 0, column = 0] = value.split(":").map(Number);
-  return { line, column };
-}
-
-function comparePositions(left: LinePosition, right: LinePosition): number {
-  return left.line === right.line ? left.column - right.column : left.line - right.line;
-}
-
-interface MutantAt {
-  readonly path: string;
+interface Mutant {
   readonly line: number;
   readonly column: number;
   readonly type: string;
@@ -718,7 +634,7 @@ const gremlinsStatuses = new Set([
 interface GremlinsReport {
   readonly files: readonly {
     readonly file_name: string;
-    readonly mutations: readonly Omit<MutantAt, "path">[];
+    readonly mutations: readonly Mutant[];
   }[];
 }
 
