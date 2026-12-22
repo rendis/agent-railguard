@@ -204,6 +204,33 @@ describe("VerificationService", () => {
     expect(provider.requests[0]?.inputs.protected_paths).toContain(".railguard/project.yaml");
   });
 
+  it("applies the base guard when the base names components or inputs this version no longer defines", async () => {
+    const provider = recordingProvider(() => passed());
+    const guard = "verification-profile:change-guard";
+    const changes: ChangeSet = { base: "a".repeat(40), baseRef: "main", files: new Map([["main.go", "all"]]), deleted: [], staged: true };
+    const base = [
+      "schema: railguard/project/v1",
+      "targets: [codex]",
+      "selections:",
+      "  - ref: skill:retired",
+      "  - ref: retired-kind:helper",
+      "  - ref: verification-profile:change-guard",
+      "    inputs:",
+      '      retired_input: ["someone"]',
+      '      protected_paths: [".railguard/project.yaml"]',
+      '      max_changed_lines: ["120"]',
+    ].join("\n");
+    const { service } = await serviceFor(provider, [guard], {
+      [guard]: { protected_paths: ["other.yml"], max_changed_lines: ["999"] },
+    }, ["."], changes, {}, base);
+
+    const report = await service.run({ root: "/repo", stage: "verify", changed: true, staged: true });
+
+    expect(report.diagnostics).toEqual([]);
+    expect(provider.requests.map((request) => request.inputs.max_changed_lines)).toEqual([["120"], ["120"]]);
+    expect(provider.requests[0]?.inputs.protected_paths).toContain(".railguard/project.yaml");
+  });
+
   it.each([[], ["verification-profile:typescript-quality"]].map(profiles => ({ profiles })))(
     "rejects a false green without any matching project ($profiles)", async ({ profiles }) => {
       const changes: ChangeSet = {base: null, baseRef: null, files: new Map(), deleted: [], staged: false};

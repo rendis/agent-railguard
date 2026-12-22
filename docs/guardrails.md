@@ -277,8 +277,9 @@ If Git omits the patch for a modified text file because of
 text diff of that file against the same base. Only added lines count toward
 the limit. New text files count in full. Binary files add no lines.
 
-When the base selects the guard, its rules apply. An unreadable base policy blocks
-verification. Initial adoption can add a new project file, generated script and
+When the base selects the guard, its rules apply. Components and inputs that the base
+names and the current version no longer defines are ignored, so an upgrade can rename
+them. An unreadable base policy blocks verification. Initial adoption can add a new project file, generated script and
 two managed hooks when the base has no project configuration. Existing protected
 files remain protected.
 

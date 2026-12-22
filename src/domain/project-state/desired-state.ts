@@ -35,6 +35,7 @@ export type ProjectOverrides = Readonly<Record<string, {
 
 export type DesiredStateInput =
   | { readonly kind: "yaml"; readonly source: string }
+  /** A committed policy, valid for the version that wrote it: whatever this version no longer defines is ignored. */
   | { readonly kind: "base"; readonly source: string; readonly guards: readonly ComponentRef[] }
   | {
       readonly kind: "draft";
@@ -115,6 +116,7 @@ export class DesiredStateModule {
       try {
         ref = componentRef(candidate.ref);
       } catch {
+        if (input.kind === "base") continue;
         diagnostics.push(projectDiagnostic("project-state.ref-invalid", `Invalid component reference: ${candidate.ref}`, [candidate.ref]));
         continue;
       }
@@ -125,6 +127,7 @@ export class DesiredStateModule {
       seenRefs.add(ref);
       const component = components.get(ref);
       if (component === undefined) {
+        if (input.kind === "base") continue;
         diagnostics.push(projectDiagnostic("project-state.component-unknown", `Component ${ref} is not present in this catalog.`, [ref], [ref]));
         continue;
       }
@@ -138,8 +141,10 @@ export class DesiredStateModule {
       }
       const definitions = component.kind === "verification-profile" ? component.inputs : [];
       // Recover the prior guards even when the proposed change fixes another profile's inputs.
-      const inputs = input.kind === "base" && !input.guards.includes(ref) ? {} : candidate.inputs;
-      const normalizedInputs = normalizeInputs(ref, inputs ?? {}, definitions, diagnostics);
+      const inputs = input.kind !== "base" ? candidate.inputs ?? {}
+        : Object.fromEntries(Object.entries(candidate.inputs ?? {}).filter(([id]) =>
+          input.guards.includes(ref) && definitions.some((definition) => definition.id === id)));
+      const normalizedInputs = normalizeInputs(ref, inputs, definitions, diagnostics);
       selections.push(Object.freeze({ ref, inputs: normalizedInputs }));
     }
 
