@@ -544,6 +544,19 @@ export class RailguardApplication implements RailguardCases {
       desiredAfter,
       diagnostics: [...initialDiagnostics, ...projectionDiagnostics],
     });
+    const unwritable = plan.kind !== "ready" ? [] : await this.#repositoryGate.checkPaths(
+      ready.snapshot.realRoot,
+      plan.operations.flatMap((operation) => operation.kind === "configure-git" ? [] : [operation.path]),
+    );
+    if (unwritable.length > 0) {
+      this.#emit("plan", mode, "failed", "Project plan blocked");
+      return Object.freeze({
+        desired,
+        resolution,
+        plan: null,
+        diagnostics: Object.freeze([...resolution.diagnostics, ...unwritable].sort(compareDiagnostics)),
+      });
+    }
     this.#emit(
       "plan",
       mode,

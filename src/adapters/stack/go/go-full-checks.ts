@@ -52,7 +52,10 @@ export function goFullCheck(kind: string, request: FullCheckRequest): FullCheck 
         'listed=$(gofmt -l .) || { echo "gofmt could not read the sources" >&2; exit 1; }',
         // The Go tool ignores vendor, testdata and directories that start with . or _; gofmt on
         // Windows separates paths with a backslash.
-        `unformatted=$(printf '%s\\n' "$listed" | tr '\\\\' / | awk -F/ 'NF { for (i = 1; i < NF; i++) if ($i == "vendor" || $i == "testdata" || $i ~ /^[._]/) next; print }') ||`,
+        // A directory with its own go.mod is checked as its own unit, and one with its own .git is
+        // another repository, such as a submodule.
+        "nested=$(find . \\( -name go.mod -o -name .git \\) | sed 's|^\\./||; s|[^/]*$||') || exit 1",
+        `unformatted=$(printf '%s\\n' "$listed" | tr '\\\\' / | nested="$nested" awk -F/ 'BEGIN { n = split(ENVIRON["nested"], other, "\\n") } NF { for (i = 1; i < NF; i++) if ($i == "vendor" || $i == "testdata" || $i ~ /^[._]/) next; for (i = 1; i <= n; i++) if (other[i] != "" && index($0, other[i]) == 1) next; print }') ||`,
         '  { echo "gofmt output could not be filtered" >&2; exit 1; }',
         '[ -z "$unformatted" ] || { echo "Go files need gofmt -w:" >&2; echo "$unformatted" >&2; exit 1; }',
       );
