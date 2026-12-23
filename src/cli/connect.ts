@@ -1,7 +1,10 @@
-import { join } from "node:path";
+import { realpath, stat } from "node:fs/promises";
+import { join, relative } from "node:path";
+import { findRepositoriesBelow } from "../adapters/platform/git/repositories-below.js";
 import { NodeProcessRunner, withoutGitRepository } from "../adapters/platform/process/node-process-runner.js";
 import { HookConnections, NotACheckoutError, type HookConnection } from "../adapters/platform/git/hook-connection.js";
 import { createDefaultApplication } from "../application/composition-root.js";
+import { errorMessage } from "../shared/error-message.js";
 import { CommandInputError } from "./command-runner.js";
 import { usedLanguages } from "./surroundings.js";
 
@@ -18,27 +21,79 @@ export async function runConnect(path: string, off: boolean): Promise<number> {
     throw error;
   }
   process.stdout.write(`${path}: ${described(connection)}\n`);
-  if (connection.kind === "connected") for (const gap of await gaps(path, connection.directory)) process.stdout.write(`  ${gap}\n`);
+  if (connection.kind === "connected") {
+    const { blocked, unchecked } = await gaps(path, connection.directory);
+    for (const gap of [...blocked, ...unchecked]) process.stdout.write(`  ${gap}\n`);
+  }
   return connection.kind === "unavailable" ? 4 : 0;
 }
 
+export interface ConnectionsBelow {
+  /** One line for each repository, then what stops all of them. */
+  readonly lines: readonly string[];
+  readonly complete: boolean;
+}
+
+/**
+ * Makes every repository checked out below a folder follow what the folder configures now: connected
+ * while it governs them, disconnected when `off` or when it no longer does. One with its own Railguard
+ * keeps it.
+ */
+export async function connectBelow(folder: string, off = false): Promise<ConnectionsBelow> {
+  const runner = new NodeProcessRunner(() => withoutGitRepository(process.env));
+  const connections = new HookConnections(runner);
+  const lines: string[] = [];
+  const stopped = new Set<string>();
+  let complete = true;
+  for (const path of (await findRepositoriesBelow(runner, folder)).paths) {
+    const root = join(folder, path);
+    if (off && await stat(join(root, ".railguard", "project.yaml")).then(() => true, () => false)) continue;
+    try {
+      const connection = await (off ? connections.disconnect(root) : connections.connect(root));
+      if (connection.kind === "unavailable") complete = false;
+      if (connection.kind !== "connected") {
+        lines.push(`${path}: ${described(connection)}`);
+        continue;
+      }
+      const here = relative(await realpath(folder), connection.directory) === "";
+      lines.push(`${path}: checked on ${connection.events.join(" and ")}${here ? "" : ` by the Railguard of ${connection.directory}`}.`);
+      const { blocked, unchecked } = await gaps(root, connection.directory);
+      lines.push(...unchecked.map((gap) => `  ${gap}`));
+      for (const reason of blocked) stopped.add(reason);
+    } catch (error) {
+      // One that cannot be connected must not leave the others unchecked.
+      complete = false;
+      lines.push(`${path}: NOT connected, ${errorMessage(error)}`);
+    }
+  }
+  return { lines: [...lines, ...stopped], complete };
+}
+
+/** `railguard connect` without a checkout. */
+export async function runConnectBelow(folder: string, off: boolean): Promise<number> {
+  const { lines, complete } = await connectBelow(folder, off);
+  process.stdout.write(`${lines.length === 0 ? `No repository is checked out below ${folder}` : lines.join("\n")}\n`);
+  return complete ? 0 : 4;
+}
+
 /** What the first commit would otherwise reveal, or worse, not reveal: code that no selected check reads. */
-async function gaps(path: string, directory: string): Promise<string[]> {
+async function gaps(path: string, directory: string): Promise<{ readonly blocked: readonly string[]; readonly unchecked: readonly string[] }> {
   const runtime = await createDefaultApplication();
   try {
     const now = await runtime.application.verificationScan(path, false);
     const blocked = now.kind === "ready" ? []
       : now.diagnostics.map(({ message, action }) => `Its commits are blocked for now. ${message} ${action ?? ""}`.trimEnd());
     const scan = now.kind === "ready" ? now : await runtime.application.verificationScan(path, false, true);
-    if (scan.kind === "blocked") return blocked;
+    if (scan.kind === "blocked") return { blocked, unchecked: [] };
     const { components = [] } = scan.resolution ?? {};
-    const checked = new Set(components.filter(({ ref }) => ref.startsWith("verification-profile:"))
+    // Turning a profile off is a decision, so its language is not a gap to report.
+    const off = scan.desired?.state.selections.filter(({ disabled }) => disabled) ?? [];
+    const checked = new Set([...components, ...off].filter(({ ref }) => ref.startsWith("verification-profile:"))
       .flatMap(({ ref }) => scan.catalog.components.find((component) => component.ref === ref)?.applies?.languages ?? []));
     const unchecked = usedLanguages(scan.assessment.projectUnits).filter((language) => !checked.has(language));
-    if (unchecked.length === 0 || scan.shared === undefined) return blocked;
-    return [...blocked, `WARNING: nothing checks its ${unchecked.join(" and ")} code. ${scan.shared.file === join(directory, ".railguard", "project.yaml")
-      ? `To add those checks, run in ${directory}: railguard init --repositories ${unchecked.join(" ")} --yes`
-      : `To add those checks, edit ${scan.shared.file}`}`];
+    if (unchecked.length === 0 || scan.shared === undefined) return { blocked, unchecked: [] };
+    return { blocked, unchecked: [`WARNING: nothing checks its ${unchecked.join(" and ")} code. `
+      + `To add those checks, run in ${directory}: railguard init --repositories ${unchecked.join(" ")} --yes`] };
   } finally {
     await runtime.dispose();
   }

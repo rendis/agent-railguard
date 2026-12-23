@@ -124,7 +124,7 @@ function defaultGates(
   const defaults = new Map<ComponentRef, InclusionCause[]>();
   if (profiles.length === 0) return defaults;
   // The repositories below were not adopted one by one: a push judges its change, not failures they already had.
-  const push = componentRef(repositories ? "git-gate:pre-push-check" : "git-gate:pre-push-verify");
+  const push = componentRef(repositories ? "git-gate:pre-push-verify-changed" : "git-gate:pre-push-verify");
   for (const ref of [componentRef("git-gate:pre-commit-check"), push]) {
     const gate = byRef.get(ref);
     if (gate?.kind !== "git-gate" || disabled.has(ref)) continue;

@@ -35,7 +35,7 @@ import {
   type DesiredSelectionDraft,
   type ProjectOverrides,
 } from "../domain/project-state/desired-state.js";
-import type { PolicyReview, ProjectStateReader } from "../domain/project-state/store.js";
+import type { PolicyReview, ProjectStateReader, SharedPolicy } from "../domain/project-state/store.js";
 import type {
   RailguardCases,
   ApplicationEvent,
@@ -142,7 +142,7 @@ export class RailguardApplication implements RailguardCases {
       return {
         kind: "blocked",
         diagnostics: shared === null ? state.diagnostics
-          : state.diagnostics.map(d => ({ ...d, location: null, action: `Correct ${shared.file}.` })),
+          : state.diagnostics.map(d => ({ ...d, location: null, action: `Correct ${shared.exception ?? shared.file}.` })),
       };
     }
     const unreviewed = shared === null || draft ? null : await this.#policyReview.unreviewed(dirname(dirname(shared.directory)));
@@ -152,14 +152,17 @@ export class RailguardApplication implements RailguardCases {
     const desired = state.kind === "ready" ? state : null;
     // Its own changes are judged like those of a repository below it.
     const above = join(snapshot.realRoot, ".railguard");
-    const policy = shared ?? (desired?.state.scope === undefined ? null
+    const policy: Omit<SharedPolicy, "desired"> | null = shared ?? (desired?.state.scope === undefined ? null
       : { file: join(above, "project.yaml"), directory: join(above, "repositories") });
     const resolution = desired === null ? null
       : this.#resolve(catalog, assessment, [], selectionRefs(desired.state.selections), []);
     const diagnostics = [...source.diagnostics, ...assessment.diagnostics, ...(resolution?.diagnostics ?? [])].sort(compareDiagnostics);
     return {
       kind: "ready", snapshot, catalog, assessment, desired, resolution, diagnostics,
-      ...(policy === null ? {} : { shared: { file: policy.file, directory: policy.directory } }),
+      ...(policy === null ? {} : { shared: {
+        file: policy.file, directory: policy.directory,
+        ...(policy.exception === undefined ? {} : { exception: policy.exception }),
+      } }),
     };
   }
 

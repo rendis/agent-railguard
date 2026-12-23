@@ -108,7 +108,8 @@ script runs all configured roots. Use these substitutions in the catalog.
 ### Git hooks
 
 A gate requires a verification profile. Profiles enable `git-gate:pre-commit-check`
-and `git-gate:pre-push-verify` by default. Users can disable a default or select
+and `git-gate:pre-push-verify` by default. For the repositories below a folder, the push
+gate is `git-gate:pre-push-verify-changed`. Users can disable a default or select
 another gate for that event. Leave default gates out of a pack's `includes` so
 the user retains that choice. Review the plan for changes to `core.hooksPath`
 and `.railguard/hooks/`.

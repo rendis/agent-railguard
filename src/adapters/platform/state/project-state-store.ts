@@ -52,23 +52,26 @@ export class NodeProjectStateStore implements ProjectStateReader {
   }
 
   /**
-   * Repositories below a directory whose policy has `scope: repositories` share it, or
-   * `.railguard/repositories/<repository directory name>.yaml` there when it exists.
+   * Repositories below a directory whose policy has `scope: repositories` share it. There,
+   * `.railguard/repositories/<repository directory name>.yaml` holds what changes for one of them.
    */
   public async loadShared(root: string, catalog: CatalogSnapshot): Promise<SharedPolicy | null> {
     const sharing = await sharingDirectory(root);
     if (sharing === null) return null;
     const directory = join(sharing.path, ".railguard", "repositories");
+    const file = join(sharing.path, ".railguard", projectFile);
+    if (sharing.policy.kind === "unsafe") return { directory, file, desired: unsafeDesired(sharing.policy.evidence) };
+    const { source } = sharing.policy;
+    const desired = this.#desired.evaluate({ kind: "yaml", source }, catalog);
     const name = `${basename(await realpath(root))}.yaml`;
-    const named = await readStateFile(directory, name, process.getuid?.());
-    const stored = named.kind === "absent" ? sharing.policy : named;
-    return Object.freeze({
-      directory,
-      file: named.kind === "absent" ? join(sharing.path, ".railguard", projectFile) : join(directory, name),
-      desired: stored.kind === "unsafe"
-        ? unsafeDesired(stored.evidence)
-        : this.#desired.evaluate({ kind: "yaml", source: stored.source }, catalog),
-    });
+    const own = await readStateFile(directory, name, process.getuid?.());
+    // An error in the folder's policy is not the exception's.
+    if (own.kind === "absent" || desired.kind === "invalid") return { directory, file, desired };
+    return {
+      directory, file, exception: join(directory, name),
+      desired: own.kind === "unsafe" ? unsafeDesired(own.evidence)
+        : this.#desired.evaluate({ kind: "yaml", source, exception: own.source }, catalog),
+    };
   }
 
   public async loadLock(root: string, context: LockDecodeContext): Promise<StoredLockResult> {

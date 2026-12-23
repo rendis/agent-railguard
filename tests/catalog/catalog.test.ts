@@ -110,6 +110,7 @@ describe("FilesystemCatalog", () => {
       "git-gate:pre-commit-verify",
       "git-gate:pre-push-check",
       "git-gate:pre-push-verify",
+      "git-gate:pre-push-verify-changed",
     ]);
     expect(
       result.catalog.components

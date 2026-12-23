@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { CommanderError } from "commander";
 import { engineVersion } from "./application/engine-release.js";
+import { connectBelow } from "./cli/connect.js";
 import { engineVersions } from "./cli/engine-versions.js";
 import { sourceFrom } from "./cli/options.js";
 import { createProgram } from "./cli/program.js";
@@ -29,6 +30,7 @@ async function openWizard(repositories: boolean): Promise<void> {
   try {
     await runWizard(runtime.session, root, clackUi(), engineVersion, {
       engines: engineVersions(root), surroundings: () => surroundingsOf(root), repositories,
+      connect: async () => (await connectBelow(root)).lines,
     });
   } finally {
     await runtime.dispose();

@@ -227,7 +227,11 @@ describe("interactive wizard", () => {
       languages.push(initial, options.filter(({ hint }) => hint?.startsWith("found in")).map(({ hint }) => hint));
       return await multiselect(message, options, initial);
     };
-    const options = { surroundings: () => surroundingsOf(root) };
+    let connections = 0;
+    const options = { surroundings: () => surroundingsOf(root), connect: async () => {
+      connections += 1;
+      return Promise.resolve(["web: checked on pre-commit."]);
+    } };
     try {
       await runWizard(runtime.session, root, script.ui, "test", options);
       expect(offered[0]).toEqual(["configure-below", "details", "rescan", "quit"]);
@@ -257,7 +261,9 @@ describe("interactive wizard", () => {
       expect(offered[4]).toEqual(["configure", "remove-all", "details", "rescan", "quit"]);
       const steps = correction.shown.find((text) => text.startsWith("Next steps")) ?? "";
       expect(steps).toContain("Add to .gitignore, so that this folder does not commit them: /web/\n");
-      expect(steps).toContain("railguard connect web\n  railguard connect work/case/payments");
+      expect(steps).toContain("After checking out another repository below, run here: railguard connect");
+      expect(correction.shown).toContain("Repositories below\nweb: checked on pre-commit.");
+      expect(connections).toBe(1);
     } finally {
       await Promise.all([runtime.dispose(), repository.cleanup()]);
     }

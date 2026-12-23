@@ -156,7 +156,7 @@ export class VerificationService {
         : plan.diagnostics.map(d => ({ ...d, action: `Set it in ${shared.file}, or for this repository alone in ${
           join(shared.directory, `${basename(root)}.yaml`)}.` })));
     }
-    const notes = shared === undefined ? [] : [sharedPolicyDiagnostic(shared.file, judged.filter(profile => !profiles.includes(profile)))];
+    const notes = shared === undefined ? [] : [sharedPolicyDiagnostic(shared, judged.filter(profile => !profiles.includes(profile)))];
     if (shared !== undefined && judged.length > 0 && profiles.length === 0) {
       return {
         stage: request.stage, mode, base: changes.base, baseRef: changes.baseRef, verdict: "passed", diagnostics: notes,
@@ -348,7 +348,10 @@ function notInitializedDiagnostic(): Diagnostic {
   });
 }
 
-function sharedPolicyDiagnostic(file: string, inapplicable: readonly CatalogVerificationProfileComponent[]): Diagnostic {
+function sharedPolicyDiagnostic(
+  { file, exception }: { readonly file: string; readonly exception?: string },
+  inapplicable: readonly CatalogVerificationProfileComponent[],
+): Diagnostic {
   const names = inapplicable.map(profile => profile.ref.slice("verification-profile:".length)).join(", ");
   return Object.freeze({
     code: "verification.policy.shared",
@@ -356,8 +359,8 @@ function sharedPolicyDiagnostic(file: string, inapplicable: readonly CatalogVeri
     phase: "verification",
     subjects: Object.freeze([]),
     location: null,
-    message: `Judged by ${file}.${names === "" ? "" : ` Nothing to check here for ${names}.`}`,
-    evidence: Object.freeze([file]),
+    message: `Judged by ${file}${exception === undefined ? "" : `, with the exceptions of ${exception}`}.${names === "" ? "" : ` Nothing to check here for ${names}.`}`,
+    evidence: Object.freeze(exception === undefined ? [file] : [file, exception]),
     impact: "One policy serves several repositories.",
     action: null,
   });

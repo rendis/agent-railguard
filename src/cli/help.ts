@@ -58,18 +58,19 @@ Examples:
   railguard init --repositories go typescript --harness codex claude-code --yes
 
 --repositories configures the repositories checked out below this one, each checked with
-the profiles it has code for. Run railguard connect in each to check its commits. Alone in
-a terminal, railguard init --repositories asks for everything else.
+the profiles it has code for, and connects them. Run railguard connect after checking out
+another one. Alone in a terminal, railguard init --repositories asks for everything else.
 
 Effect: adds selections and harnesses, keeping existing settings unless changed by --set.
 No prompt is opened; use --plan-only for Review or --yes for the exact approved plan.`));
   command(root, "connect").addHelpText("after", `
 Examples:
+  railguard connect
   railguard connect .work/case/payments
   railguard connect --off .work/case/payments
 
-Effect: the commits and pushes of that checkout alone run the Railguard of the nearest directory
-above it configured with init --repositories. Its clone, other worktrees and other hooks keep
+Effect: the commits and pushes of that checkout alone, or of every one below this folder, run the
+Railguard of the nearest directory above configured with init --repositories. Its clone, other worktrees and other hooks keep
 working as before. A repository with its own Railguard runs that one instead. Needs Git 2.54.
 Exit codes: 0 connected, disconnected or already checked by its own; 2 not a checkout; 4 nothing will
 check its commits.

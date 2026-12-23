@@ -51,8 +51,19 @@ export interface ReviewModel {
   readonly applyExecutes: readonly string[];
 }
 
+/** The arguments of one hook. A commit is always judged by its change; `check` never judges more than that. */
+export function gitHookArguments(
+  event: CatalogGitGateComponent["event"],
+  operations: readonly CatalogGitGateComponent["operation"][],
+): string {
+  const whole = operations.includes("verify");
+  const stage = whole || operations.includes("verify-changed") ? "verify" : "check";
+  const scope = event === "pre-commit" ? " --changed --staged" : stage === "verify" && !whole ? " --changed" : "";
+  return `${stage}${scope} --git-hook ${event}`;
+}
+
 export function gitHookCommand({ event, operation }: CatalogGitGateComponent): string {
-  return `railguard ${operation}${event === "pre-commit" ? " --changed --staged" : ""} --git-hook ${event}`;
+  return `railguard ${gitHookArguments(event, [operation])}`;
 }
 
 export function buildReviewModel(input: {

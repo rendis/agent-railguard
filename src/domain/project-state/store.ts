@@ -15,9 +15,11 @@ export type StoredDesiredResult =
 
 /** The policy a directory above a repository keeps for the repositories checked out under it. */
 export interface SharedPolicy {
-  /** Absolute path of the policy file that applies. */
+  /** Absolute path of the folder's policy. */
   readonly file: string;
-  /** Absolute path of `.railguard/repositories`, for the policies of single repositories and shared tool configuration. */
+  /** Absolute path of the file with what changes for this repository alone, when it has one. */
+  readonly exception?: string;
+  /** Absolute path of `.railguard/repositories`, for the exceptions of single repositories and shared tool configuration. */
   readonly directory: string;
   readonly desired: DesiredStateResult;
 }

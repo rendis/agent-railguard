@@ -206,8 +206,6 @@ export function nextSteps(around: Surroundings | null): string {
   return [
     ...(loose.length === 0 ? [] : [`Add to .gitignore, so that this folder does not commit them: ${loose.join(" ")}`]),
     "Commit .railguard and the other new files. With a remote, they must reach its default branch.",
-    ...(below.length === 0
-      ? ["Run railguard connect <checkout> here for each repository you check out below."]
-      : ["Run here, to check the commits of each repository:", ...below.map(({ path }) => `  railguard connect ${/^[\w./-]+$/u.test(path) ? path : JSON.stringify(path)}`)]),
+    `After checking out ${below.length === 0 ? "a repository" : "another repository"} below, run here: railguard connect`,
   ].join("\n");
 }

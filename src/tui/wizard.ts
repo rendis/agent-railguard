@@ -93,6 +93,8 @@ export interface WizardOptions {
   readonly surroundings?: () => Promise<Surroundings>;
   /** Goes straight to configuring the repositories below the folder, and ends when that is done. */
   readonly repositories?: boolean;
+  /** Makes the repositories below follow what was applied, and says what checks each. */
+  readonly connect?: () => Promise<readonly string[]>;
 }
 
 /**
@@ -125,6 +127,10 @@ export async function runWizard(
   };
   let snapshot = await look();
   let lastReceipt: InteractionSnapshot["receipt"] = null;
+  const connect = async () => {
+    const lines = await options.connect?.() ?? [];
+    if (lines.length > 0) ui.note(lines.join("\n"), "Repositories below");
+  };
   for (;;) {
     const obstacle = snapshot.phase === "blocked" ? "The repository cannot be configured yet." : around?.obstacle ?? null;
     // Asked for the repositories below, nothing else is offered until they are configured.
@@ -147,10 +153,13 @@ export async function runWizard(
       const removed = await removeEverything(session, ui, snapshot);
       if (removed?.receipt) {
         lastReceipt = removed.receipt;
+        const governed = snapshot.repository?.scope === "repositories";
         snapshot = await look();
+        if (governed && removed.receipt.result === "succeeded") await connect();
       }
     } else {
       const switched = action !== "configure";
+      const governed = snapshot.repository?.scope === "repositories";
       if (action === "configure-below") {
         const languages = await pickLanguages(ui, snapshot, around);
         if (languages === null) {
@@ -164,10 +173,12 @@ export async function runWizard(
       if (snapshot.phase === "blocked") continue;
       const applied = await configure(session, ui, snapshot, switched);
       if (applied?.receipt) lastReceipt = applied.receipt;
-      const ready = applied?.receipt?.result === "succeeded" && snapshot.repository?.scope === "repositories";
+      const succeeded = applied?.receipt?.result === "succeeded";
+      const ready = succeeded && snapshot.repository?.scope === "repositories";
       const done = guided && applied?.receipt != null;
       // A choice that was not applied leaves the configuration, and what the menu offers, as it was.
       if (!done && (switched || applied?.receipt)) snapshot = await look();
+      if (succeeded && (governed || ready)) await connect();
       if (ready) ui.note(nextSteps(around), "Next steps");
       if (done) break;
     }

@@ -38,7 +38,8 @@ keep existing targets and can add more. To drop one, delete it from `targets` in
 `.railguard/project.yaml` and sync.
 
 To configure a folder for the repositories checked out below it, use
-`init --repositories` with their languages, and `railguard connect <checkout>` in each. See
+`init --repositories` with their languages. It connects the ones already there, and
+`railguard connect` the ones checked out later. See
 [Share one policy across repositories](guardrails.md#share-one-policy-across-repositories).
 
 ### Configure inputs

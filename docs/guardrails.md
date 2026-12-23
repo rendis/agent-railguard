@@ -90,27 +90,47 @@ selections:
   - ref: verification-profile:typescript-quality
 ```
 
-Commit it, and connect each checkout to run the checks at its commits and pushes:
+Applying it connects the repositories already checked out below, so that their commits and
+pushes run the checks. Commit the configuration: until then those commits are blocked.
+After checking out another one, connect it:
 
 ```bash
-railguard connect work/payments
+railguard connect                        # every repository below this folder
+railguard connect work/payments          # only this one
 railguard connect --off work/payments    # before removing the worktree
 ```
 
 `connect` warns about languages of the repository that no selected check covers. It
 needs Git 2.54 or later. It affects only that clone or linked worktree and
 runs besides the hooks it already has. If the folder's hook is later missing, Git stops
-the commit, so disconnect the checkouts before `railguard remove --all`.
+the commit. `railguard remove --all` disconnects the repositories below.
 
 - `railguard check` and `railguard verify` use this policy in any repository below that
   has no `.railguard/project.yaml`. A repository's own policy always wins, and `connect`
   activates its own hooks in that checkout.
 - Each repository runs only the profiles it has code for. The report names the policy
   file and the profiles with nothing to check. The folder's own commits follow the same rule.
-- By default a push checks only its change, because the repositories below may already
-  have failures. Select `git-gate:pre-push-verify` to check them whole.
-- `.railguard/repositories/<directory name of the repository>.yaml` replaces the policy
-  for that repository. Use it when commands or thresholds differ.
+- A commit runs the fast checks on its change. A push runs both stages on its change, with the
+  coverage of the changed lines if you selected it, because the repositories below may already
+  have failures elsewhere. Select `git-gate:pre-push-check` for only the fast checks, or
+  `git-gate:pre-push-verify` to check them whole.
+- When one repository needs another value, name only that in
+  `.railguard/repositories/<directory name of the repository>.yaml`. It inherits the rest,
+  also what you add to the folder later:
+
+  ```yaml
+  schema: railguard/project/v1
+  selections:
+    - ref: verification-profile:go-assurance
+      inputs:
+        other_min: ["50"]
+    - ref: verification-profile:change-guard
+      disabled: true
+  ```
+
+  `projects` does the same for one root of a monorepo. Agents, skills and hooks belong to
+  the whole folder, so an exception cannot name them. If the value must also hold outside
+  this folder, configure Railguard in the repository instead.
 - For Go modules that have none, `.golangci.yml` and a `go.mod` that pins the tools can
   live in `.railguard/repositories`. Create the second there with `go mod init tools` and
   `go get -tool <module>@<version>`.

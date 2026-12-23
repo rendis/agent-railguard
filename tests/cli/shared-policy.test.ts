@@ -39,7 +39,7 @@ describe("production CLI contract: shared policy", () => {
     ? write(join(hub, ".railguard/project.yaml"),
       ["schema: railguard/project/v1", "scope: repositories", "targets: [codex]", "selections:", ...lines, ""].join("\n"))
     : write(join(hub, ".railguard/repositories", `${name}.yaml`),
-      ["schema: railguard/project/v1", "targets: []", "selections:", ...lines, ""].join("\n"));
+      ["schema: railguard/project/v1", "selections:", ...lines, ""].join("\n"));
   const policy = async (name: string, ...lines: string[]) => {
     await draft(name, ...lines);
     await git(hub, "add", ".");
@@ -118,20 +118,84 @@ describe("production CLI contract: shared policy", () => {
     expect((await git(root, "status", "--porcelain")).output.trim()).toBe("M fee.go");
   }, 180_000);
 
-  it("prefers the policy named after the repository and reports a wrong one by its path", async () => {
+  it("changes for one repository only what its exception names", async () => {
+    const hubPolicy = join(hub, ".railguard/project.yaml");
+    const before = await readFile(hubPolicy, "utf8");
+    const covered = (name: string) => ({
+      "go.mod": `module example.com/${name}\n\ngo 1.24\n`,
+      "internal/fee.go": "package internal\n\nfunc Fee(amount int) int { return amount / 10 }\n",
+      "internal/fee_test.go": goModule["fee_test.go"].replace("package payments", "package internal"),
+    });
+    // Two of the three new lines are tested: 66.7% of the change.
+    const grow = async (root: string) => {
+      await write(join(root, "internal/fee.go"), `${covered("x")["internal/fee.go"]}\nfunc Two(a int) int { return a + 2 }\n\nfunc Three(a int) int { return a + 3 }\n\nfunc Four(a int) int { return a + 4 }\n`);
+      await write(join(root, "internal/fee_test.go"), `${covered("x")["internal/fee_test.go"]}\nfunc TestMore(t *testing.T) {\n\tif Two(1) != 3 || Three(1) != 4 {\n\t\tt.Fatal("more")\n\t}\n}\n`);
+    };
+    const coverage = async (root: string) => (await report("verify", "--changed", "--cwd", root)).results
+      .filter(({ check }) => check === "coverage").map(({ status }) => status);
+    try {
+      // The lint of go-assurance needs a configuration; the folder can hold it for every repository.
+      await write(join(hub, ".railguard/repositories/.golangci.yml"), "version: \"2\"\n");
+      const strict = await repository("strict", covered("strict"));
+      const legacy = await repository("legacy", covered("legacy"));
+      await grow(strict);
+      await grow(legacy);
+      await write(hubPolicy, before.replace("selections:\n", "selections:\n  - ref: verification-profile:go-assurance\n    inputs:\n      core_packages: [./internal/core/...]\n"));
+      await policy("legacy", "  - ref: verification-profile:go-assurance", "    inputs:", "      other_min: [\"50\"]");
+      expect(await coverage(strict)).toEqual(["failed"]);
+      expect(await coverage(legacy)).toEqual(["passed"]);
+
+      // Everything else still comes from the folder, also what it adds later.
+      const judged = await report("check", "--cwd", legacy);
+      expect(judged.results.map(({ profile }) => profile)).toEqual(expect.arrayContaining([
+        "verification-profile:go-quality", "verification-profile:change-guard"]));
+      expect(judged.diagnostics[0]!.message).toContain(`Judged by ${hubPolicy}, with the exceptions of ${join(hub, ".railguard/repositories/legacy.yaml")}.`);
+
+      await policy("legacy", "  - ref: verification-profile:go-assurance", "    disabled: true");
+      expect(await coverage(legacy)).toEqual([]);
+      expect(await coverage(strict)).toEqual(["failed"]);
+
+      // The push of a repository below runs both stages on its change.
+      await policy("legacy", "  - ref: verification-profile:change-guard");
+      const remote = join(tools, "legacy.git");
+      await git(hub, "init", "-q", "--bare", "-b", "main", remote);
+      await git(legacy, "remote", "add", "origin", remote);
+      expect((await git(legacy, "push", "-q", "--no-verify", "origin", "main")).code).toBe(0);
+      await git(legacy, "add", ".");
+      await git(legacy, "commit", "-qm", "grow", "--no-verify");
+      const pushed = await git(legacy, "push", "origin", "feature");
+      expect(pushed.code, pushed.output).not.toBe(0);
+      expect(pushed.output).toContain("66.7% (2/3) is below the required 80%");
+    } finally {
+      await write(hubPolicy, before);
+      await rm(join(hub, ".railguard/repositories"), { recursive: true });
+      await git(hub, "add", "-A");
+      await git(hub, "commit", "-qm", "policy", "--no-verify");
+    }
+  }, 300_000);
+
+  it("reports a wrong exception by its path instead of ignoring it", async () => {
     const root = await repository("ledger", { "notes.txt": "one\n" });
     await write(join(root, "notes.txt"), "two\n");
-    expect((await report("check", "--cwd", root)).results.map(result => result.profile)).toEqual(
-      expect.arrayContaining(["verification-profile:change-guard"]));
-    await policy("ledger", "  - ref: verification-profile:python-quality");
-    // Nothing applies: the report says so instead of an unexplained pass.
-    expect(await report("check", "--cwd", root)).toMatchObject({
-      verdict: "passed", results: [{ profile: "verification-profile:python-quality", check: "scope", status: "skipped" }],
-    });
-    await policy("ledger", "  - ref: verification-profile:unknown");
-    const wrong = await report("check", "--cwd", root);
-    expect(wrong.verdict).toBe("blocked");
-    expect(wrong.diagnostics[0]!.action).toContain(join(hub, ".railguard/repositories/ledger.yaml"));
+    const file = join(hub, ".railguard/repositories/ledger.yaml");
+    for (const [content, reason] of [
+      ["selections:\n  - ref: verification-profile:unknown\n", "is not present in this catalog"],
+      ["selections:\n  - ref: git-gate:pre-push-verify\n", "belongs to the folder"],
+      ["scope: repositories\nselections: []\n", "scope"],
+      ["targets: [codex]\nselections: []\n", "targets"],
+      ["selections: 3\n", "does not match railguard/project/v1"],
+    ] as const) {
+      await write(file, `schema: railguard/project/v1\n${content}`);
+      await git(hub, "add", ".");
+      expect((await git(hub, "commit", "-qm", "policy", "--no-verify")).code).toBe(0);
+      const wrong = await report("check", "--cwd", root);
+      expect(wrong.verdict, content).toBe("blocked");
+      expect(wrong.diagnostics[0]!.message, content).toContain(reason);
+      expect(wrong.diagnostics[0]!.action).toContain(file);
+    }
+    await rm(file);
+    await git(hub, "add", "-A");
+    await git(hub, "commit", "-qm", "policy", "--no-verify");
   }, 60_000);
 
   it("blocks while the shared policy is not the reviewed one", async () => {
@@ -224,7 +288,7 @@ describe("production CLI contract: shared policy", () => {
     // An agent working from the folder checks the repository it changed, with the folder's launcher.
     expect(await readFile(join(hub, "AGENTS.md"), "utf8")).toContain("railguard --cwd <repository> check --changed");
     // A push judges its change: the repositories below may already fail in full.
-    expect(await readFile(join(hub, ".railguard/hooks/pre-push"), "utf8")).toContain("railguard check --git-hook pre-push");
+    expect(await readFile(join(hub, ".railguard/hooks/pre-push"), "utf8")).toContain("railguard verify --changed --git-hook pre-push");
     await expect(stat(join(hub, ".railguard/verify.sh"))).rejects.toMatchObject({ code: "ENOENT" });
     const status = await cli(["status", "--cwd", hub, "--format", "json"], environment);
     expect(JSON.parse(status.stdout)).toMatchObject({ verdict: "READY", repository: { scope: "repositories", integrity: "clean" } });
@@ -307,9 +371,10 @@ describe("production CLI contract: shared policy", () => {
     await draft("mixed", "  - ref: verification-profile:python-quality");
     const uncommitted = await connect();
     expect(uncommitted).toContain("Its commits are blocked for now.");
-    expect(uncommitted).toContain("WARNING: nothing checks its go code.");
-    await policy("mixed", "  - ref: verification-profile:python-quality");
-    expect(await connect()).toContain(`nothing checks its go code. To add those checks, edit ${join(hub, ".railguard/repositories/mixed.yaml")}`);
+    expect(uncommitted).not.toContain("WARNING");
+    // Turning a language off for one repository is a decision, not a gap.
+    await policy("mixed", "  - ref: verification-profile:python-quality", "    disabled: true");
+    expect(await connect()).not.toContain("WARNING");
   }, 90_000);
 
   it("refuses to configure a folder of repositories as if it were one", async () => {
@@ -334,6 +399,57 @@ describe("production CLI contract: shared policy", () => {
       await rm(folder, { recursive: true, force: true });
     }
   }, 60_000);
+
+  it("connects every repository below when the folder is configured, and lets go of them when it is not", async () => {
+    const folder = await realpath(await mkdtemp(join(tmpdir(), "railguard-all-")));
+    const run = (...args: string[]) => cli([...args, "--cwd", folder], environment);
+    const start = async (path: string, files: Record<string, string>) => {
+      const root = join(folder, ".work", path);
+      for (const [file, content] of Object.entries(files)) await write(join(root, file), content);
+      await git(root, "init", "-q", "-b", "main");
+      await git(root, "add", ".");
+      await git(root, "commit", "-qm", "start");
+      return root;
+    };
+    const connected = async (root: string) => (await git(root, "config", "--get-regexp", "^hook\\.railguard.*command$")).output;
+    try {
+      await git(folder, "init", "-q", "-b", "main");
+      await write(join(folder, ".gitignore"), "/.work/\n");
+      expect(await run("connect")).toMatchObject({ code: 0, stdout: `No repository is checked out below ${folder}\n` });
+      const first = await start("a case/payments", goModule);
+      const own = await start("b/own", { "a.txt": "a\n" });
+      expect((await cli(["init", "--add", "verification-profile:change-guard", "--harness", "codex", "--yes", "--cwd", own], environment)).code).toBe(0);
+      const init = await run("init", "--repositories", "go", "--harness", "codex", "--yes");
+      expect(init.code, init.stdout + init.stderr).toBe(0);
+      expect(init.stdout).toContain("a case/payments: checked on pre-commit and pre-push.\n");
+      expect(init.stdout).toContain("b/own: already checked by its own Railguard.\n");
+      expect(init.stdout.split("Its commits are blocked for now.")).toHaveLength(2);
+      await git(folder, "add", ".");
+      expect((await git(folder, "commit", "-qm", "policy")).code).toBe(0);
+      await write(join(first, "fee.go"), goModule["fee.go"].replace("/ 10", "/ 20"));
+      expect((await git(first, "commit", "-qam", "break")).output).toContain("wrong fee");
+
+      // One checked out later joins with the same command, whatever its case is called.
+      const later = await start("another/tool", { "pyproject.toml": "[project]\nname = \"tool\"\nversion = \"1\"\n" });
+      const again = await run("connect");
+      expect(again).toMatchObject({ code: 0 });
+      expect(again.stdout).toContain("another/tool: checked on pre-commit and pre-push.\n  WARNING: nothing checks its python code.");
+      expect(await connected(later)).toContain(join(folder, ".railguard/hooks/pre-commit"));
+
+      expect((await run("connect", "--off")).stdout).toBe(".work/a case/payments: disconnected.\n.work/another/tool: disconnected.\n");
+      expect(await connected(first)).toBe("");
+      const json = await run("init", "--repositories", "python", "--yes", "--format", "json");
+      expect(JSON.parse(json.stdout)).toMatchObject({ repository: { scope: "repositories" } });
+      expect(await connected(first)).not.toBe("");
+      const removed = await run("remove", "--all", "--yes");
+      expect(removed.code, removed.stdout).toBe(0);
+      expect(await connected(first) + await connected(later)).toBe("");
+      expect((await git(first, "commit", "-qam", "break")).code).toBe(0);
+      expect((await git(own, "config", "core.hooksPath")).output.trim()).toBe(".railguard/hooks");
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  }, 120_000);
 
   it("blocks a repository no policy covers", async () => {
     const outside = await mkdtemp(join(tmpdir(), "railguard-outside-"));

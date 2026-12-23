@@ -10,7 +10,7 @@ import {
 } from "./engine-updates.js";
 import { engineVersions, runVersions } from "./engine-versions.js";
 import { addDetailedHelp } from "./help.js";
-import { runConnect } from "./connect.js";
+import { runConnect, runConnectBelow } from "./connect.js";
 import { direct, invoke, runVerification } from "./invocation.js";
 import {
   addFormat,
@@ -105,12 +105,13 @@ export function createProgram(chooseRepositories: () => Promise<void>): Command 
 
   program
     .command("connect")
-    .description("Check the commits and pushes of a repository below with the Railguard above it")
-    .argument("<checkout>", "root of the clone or linked worktree")
-    .option("--off", "disconnect it, before removing the worktree", false)
-    .action(async (checkout: string, options: { readonly off: boolean }) => {
+    .description("Check the commits and pushes of the repositories below with the Railguard above them")
+    .argument("[checkout]", "root of one clone or linked worktree; without it, every one below this folder")
+    .option("--off", "disconnect, before removing the worktree", false)
+    .action(async (checkout: string | undefined, options: { readonly off: boolean }, command: Command) => {
       await direct(async () => {
-        process.exitCode = await runConnect(checkout, options.off);
+        process.exitCode = checkout === undefined ? await runConnectBelow(rootFrom(command.optsWithGlobals()), options.off)
+          : await runConnect(checkout, options.off);
       });
     });
 

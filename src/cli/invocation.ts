@@ -4,6 +4,7 @@ import { createInteractionRuntime, InvalidRemovalError } from "../interaction/in
 import type { CommandName } from "../interaction/public-output.js";
 import { errorMessage } from "../shared/error-message.js";
 import type { CommandResultEnvelope } from "./command-result.js";
+import { connectBelow } from "./connect.js";
 import {
   CommandInputError,
   runProductCommand,
@@ -75,13 +76,21 @@ async function executeProduct(
   const runtime = await createInteractionRuntime({
     ...(sourcePath === undefined ? {} : { sourcePath }),
   });
-  const unsubscribe = runtime.session.subscribe(({ event }) => {
+  let governed = false;
+  const unsubscribe = runtime.session.subscribe(({ event, snapshot }) => {
+    governed ||= snapshot.repository?.scope === "repositories";
     if (format !== "text") return;
     const progress = renderProgress(event);
     if (progress !== null) process.stderr.write(progress);
   });
   try {
-    writeResult(await runProductCommand(runtime, request), format);
+    const result = await runProductCommand(runtime, request);
+    writeResult(result, format);
+    // The repositories below follow the folder that governs them, or did until now.
+    if (governed && "root" in request && result.receipt !== null && result.exit_code === 0) {
+      const { lines } = await connectBelow(request.root);
+      if (lines.length > 0) (format === "text" ? process.stdout : process.stderr).write(`${lines.join("\n")}\n`);
+    }
   } finally {
     unsubscribe();
     await runtime.dispose();

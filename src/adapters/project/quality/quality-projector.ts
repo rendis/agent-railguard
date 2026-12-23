@@ -5,6 +5,7 @@ import type {
   CatalogSnapshot,
   CatalogVerificationProfileComponent,
 } from "../../../domain/catalog/model.js";
+import { gitHookArguments } from "../../../domain/review/review-model.js";
 import type { ExecutableProbe } from "../../../domain/harness/model.js";
 import type { HarnessTargetId } from "../../../domain/shared/types.js";
 import type { ArtifactIntent } from "../../../domain/planning/model.js";
@@ -315,8 +316,7 @@ function hookBody(
   event: CatalogGitGateComponent["event"],
   gates: readonly CatalogGitGateComponent[],
 ): string {
-  const operation = gates.some((gate) => gate.operation === "verify") ? "verify" : "check";
-  const args = event === "pre-commit" ? "--changed --staged --git-hook pre-commit" : '--git-hook pre-push "$@"';
+  const command = gitHookArguments(event, gates.map((gate) => gate.operation));
   return [
     "#!/bin/sh",
     "# Managed by Railguard.",
@@ -328,7 +328,7 @@ function hookBody(
     '[ -f "$root/.railguard/project.yaml" ] || home=$(cd "${0%/*}/../.." && pwd) || exit 1',
     'cd "$root" || exit 1',
     ...(event === "pre-push" ? pushScope : []),
-    `exec "$home"/${launcherPath} ${operation} ${args}`,
+    `exec "$home"/${launcherPath} ${command}${event === "pre-push" ? ' "$@"' : ""}`,
     "",
   ].join("\n");
 }

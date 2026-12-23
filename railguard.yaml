@@ -1230,6 +1230,13 @@ catalog:
       details: Run complete local verification on a clean HEAD. Change checks use the previous destination commit when updating a branch.
       event: pre-push
       operation: verify
+
+    pre-push-verify-changed:
+      version: 0.1.0
+      description: Run `railguard verify --changed` before a local push.
+      details: Run both stages, with coverage of the changed lines, on the outgoing change of a clean HEAD. Failures that the repository already had elsewhere do not stop it. For updates, Git supplies the previous destination commit as the base.
+      event: pre-push
+      operation: verify-changed
   packs:
     go-service-foundation:
       version: 0.1.0
