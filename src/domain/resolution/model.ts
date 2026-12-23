@@ -32,6 +32,8 @@ export interface ResolutionRequest {
   readonly disabled?: readonly ComponentRef[];
   readonly projectUnits: readonly ProjectUnitFact[];
   readonly targets: readonly TargetCapabilities[];
+  /** The selection is for the repositories below this one. */
+  readonly repositories?: boolean;
 }
 
 export interface InclusionCause {

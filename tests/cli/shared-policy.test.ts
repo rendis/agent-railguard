@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -30,11 +30,15 @@ describe("production CLI contract: shared policy", () => {
     await git(root, "add", ".");
     expect((await git(root, "commit", "-qm", "start")).code).toBe(0);
     await git(root, "switch", "-qc", "feature");
-    await git(root, "config", "core.hooksPath", join(hub, ".railguard/hooks"));
+    const connected = await cli(["connect", root], environment);
+    expect(connected, connected.stderr).toMatchObject({ code: 0, stdout: `${root}: checked on pre-commit and pre-push by the Railguard of ${hub}.\n` });
     return root;
   };
-  const draft = (name: string, ...lines: string[]) => write(join(hub, ".railguard/repositories", `${name}.yaml`),
-    ["schema: railguard/project/v1", "targets: []", "selections:", ...lines, ""].join("\n"));
+  const draft = (name: string, ...lines: string[]) => name === "hub"
+    ? write(join(hub, ".railguard/project.yaml"),
+      ["schema: railguard/project/v1", "scope: repositories", "targets: [codex]", "selections:", ...lines, ""].join("\n"))
+    : write(join(hub, ".railguard/repositories", `${name}.yaml`),
+      ["schema: railguard/project/v1", "targets: []", "selections:", ...lines, ""].join("\n"));
   const policy = async (name: string, ...lines: string[]) => {
     await draft(name, ...lines);
     await git(hub, "add", ".");
@@ -68,9 +72,11 @@ describe("production CLI contract: shared policy", () => {
     await write(join(hub, "README.md"), "# Hub\n");
     await write(join(hub, ".gitignore"), "/.work/\n");
     await git(hub, "init", "-q", "-b", "main");
-    const init = await cli(["init", "--add", "git-gate:pre-commit-check", "verification-profile:change-guard", "--harness", "codex", "--yes", "--cwd", hub]);
+    const init = await cli(["init", "--repositories", "go", "typescript", "--add", "verification-profile:change-guard", "--harness", "codex", "--yes", "--cwd", hub], environment);
     expect(init.code, init.stdout + init.stderr).toBe(0);
-    await policy("default", "  - ref: verification-profile:change-guard", "  - ref: verification-profile:go-quality", "  - ref: verification-profile:typescript-quality");
+    expect(init.stdout).not.toContain("applicability-unverified");
+    await git(hub, "add", ".");
+    expect((await git(hub, "commit", "-qm", "policy")).code).toBe(0);
   }, 90_000);
   afterAll(async () => {
     await rm(hub, { recursive: true, force: true });
@@ -84,7 +90,7 @@ describe("production CLI contract: shared policy", () => {
     const broken = await git(root, "commit", "-qm", "break");
     expect(broken.code, broken.output).not.toBe(0);
     expect(broken.output).toContain("wrong fee");
-    expect(broken.output).toContain(join(hub, ".railguard/repositories/default.yaml"));
+    expect(broken.output).toContain(join(hub, ".railguard/project.yaml"));
 
     await write(join(root, "fee.go"), `${goModule["fee.go"]}\n// Fee is a tenth.\n`);
     await git(root, "add", ".");
@@ -96,7 +102,7 @@ describe("production CLI contract: shared policy", () => {
     await git(hub, "add", ".");
     const own = await git(hub, "commit", "-qm", "hub");
     expect(own.code, own.output).toBe(0);
-    expect(own.output).not.toContain("go-quality");
+    expect(own.output).not.toContain("go-quality/");
   }, 180_000);
 
   it("runs the full checks without a committed script", async () => {
@@ -131,8 +137,8 @@ describe("production CLI contract: shared policy", () => {
     const root = await repository("fees", goModule);
     await write(join(root, "fee.go"), goModule["fee.go"].replace("/ 10", "/ 20"));
     await git(root, "add", ".");
-    const file = join(hub, ".railguard/repositories/default.yaml");
-    const loose = ["default", "  - ref: verification-profile:change-guard"] as const;
+    const file = join(hub, ".railguard/project.yaml");
+    const loose = ["hub", "  - ref: verification-profile:change-guard"] as const;
     const verdict = async () => {
       const { verdict: result, diagnostics } = await report("check", "--staged", "--base", "HEAD", "--cwd", root);
       return diagnostics.some(d => d.code === "verification.policy.unreviewed") ? diagnostics[0]!.action : result;
@@ -145,9 +151,9 @@ describe("production CLI contract: shared policy", () => {
     expect(commit.code, commit.output).not.toBe(0);
     expect(commit.output).toContain(`The shared policy ${file} is not the reviewed one.`);
     expect(await verdict()).toContain("not committed");
-    await git(hub, "update-index", "--skip-worktree", ".railguard/repositories/default.yaml");
+    await git(hub, "update-index", "--skip-worktree", ".railguard/project.yaml");
     expect(await verdict()).toContain("not committed");
-    await git(hub, "update-index", "--no-skip-worktree", ".railguard/repositories/default.yaml");
+    await git(hub, "update-index", "--no-skip-worktree", ".railguard/project.yaml");
     await git(hub, "checkout", "-q", "--", ".railguard");
 
     // Nor because a new file, even an ignored one, takes precedence over it.
@@ -155,7 +161,7 @@ describe("production CLI contract: shared policy", () => {
     expect(await verdict()).toContain("not committed");
     await rm(join(hub, ".railguard/repositories/fees.yaml"));
     const nearer = join(hub, ".work/case/.railguard");
-    await write(join(nearer, "repositories/default.yaml"), "schema: railguard/project/v1\ntargets: []\nselections: []\n");
+    await write(join(nearer, "project.yaml"), "schema: railguard/project/v1\nscope: repositories\ntargets: []\nselections: []\n");
     expect(await verdict()).toContain("not committed");
     await rm(nearer, { recursive: true });
 
@@ -187,7 +193,7 @@ describe("production CLI contract: shared policy", () => {
 
   it("leaves a repository with its own policy to it", async () => {
     const root = await repository("own", { "vitest.config.ts": "export default {};\n" });
-    await git(root, "config", "--unset", "core.hooksPath");
+    expect((await cli(["connect", "--off", root], environment)).stdout).toContain("disconnected");
     const init = await cli(["init", "--add", "verification-profile:change-guard", "--set", 'verification-profile:change-guard.finding_policy=["protected-config=off"]', "--harness", "codex", "--yes", "--cwd", root]);
     expect(init.code, init.stdout + init.stderr).toBe(0);
     await git(root, "add", ".");
@@ -195,11 +201,102 @@ describe("production CLI contract: shared policy", () => {
     await write(join(root, "vitest.config.ts"), "export default { test: {} };\n");
     const run = await report("check", "--cwd", root);
     expect(run).toMatchObject({ verdict: "passed", diagnostics: [] });
+    expect(await cli(["connect", root], environment)).toMatchObject({ code: 0, stdout: `${root}: already checked by its own Railguard.\n` });
     // The hub's hook defers to it too: the shared policy would block this file.
     await git(root, "config", "core.hooksPath", join(hub, ".railguard/hooks"));
     await git(root, "add", "vitest.config.ts");
     const commit = await git(root, "commit", "-qm", "test: configure");
     expect(commit.code, commit.output).toBe(0);
+    await git(root, "config", "--unset", "core.hooksPath");
+    expect((await cli(["connect", root], environment)).stdout).toContain(`by the Railguard of ${root}.`);
+    await write(join(root, "vitest.config.ts"), "export default { test: { bail: 1 } };\n");
+    const connected = await git(root, "commit", "-qam", "test: bail");
+    expect(connected.code, connected.output).toBe(0);
+    expect(connected.output).toContain("change-guard/integrity");
+    expect(connected.output).not.toContain("Judged by");
+  }, 60_000);
+
+  it("installs one configuration for the repositories below and nothing about the folder's own code", async () => {
+    expect(await readFile(join(hub, ".railguard/project.yaml"), "utf8")).toMatch(/^schema: .*\nscope: repositories\ntargets:/u);
+    // The skills of the chosen languages serve every session opened in the folder.
+    await expect(stat(join(hub, ".agents/skills/develop-go-hexagonal-service/SKILL.md"))).resolves.toBeDefined();
+    // An agent working from the folder checks the repository it changed, with the folder's launcher.
+    expect(await readFile(join(hub, "AGENTS.md"), "utf8")).toContain("railguard --cwd <repository> check --changed");
+    // A push judges its change: the repositories below may already fail in full.
+    expect(await readFile(join(hub, ".railguard/hooks/pre-push"), "utf8")).toContain("railguard check --git-hook pre-push");
+    await expect(stat(join(hub, ".railguard/verify.sh"))).rejects.toMatchObject({ code: "ENOENT" });
+    const status = await cli(["status", "--cwd", hub, "--format", "json"], environment);
+    expect(JSON.parse(status.stdout)).toMatchObject({ verdict: "READY", repository: { scope: "repositories", integrity: "clean" } });
+    const sync = await cli(["sync", "--check", "--cwd", hub], environment);
+    expect(sync.code, sync.stdout).toBe(0);
+    const unknown = await cli(["init", "--repositories", "cobol", "--plan-only", "--cwd", hub], environment);
+    expect(unknown.code).toBe(2);
+    expect(unknown.stdout).toContain("Unknown language: cobol. Use go, java, python, rust, typescript.");
+  }, 60_000);
+
+  it("connects one worktree without touching its clone or the hooks it has", async () => {
+    const clone = join(tools, "clone");
+    for (const [path, content] of Object.entries(goModule)) await write(join(clone, path), content);
+    await git(clone, "init", "-q", "-b", "main");
+    await git(clone, "add", ".");
+    await git(clone, "commit", "-qm", "start");
+    const ran = join(tools, "existing-hook-ran");
+    await write(join(clone, ".git/hooks/pre-commit"), `#!/bin/sh\ntouch ${JSON.stringify(ran)}\n`);
+    await execute("chmod", ["755", join(clone, ".git/hooks/pre-commit")]);
+    const before = await readFile(join(clone, ".git/config"), "utf8");
+    const worktree = join(hub, ".work/it's a case/clone");
+    await git(clone, "worktree", "add", "-q", "-b", "fee", worktree);
+    const connect = (...args: string[]) => cli(["connect", ...args], environment);
+    expect((await connect(worktree)).code).toBe(0);
+    expect((await connect(worktree)).code).toBe(0);
+
+    await write(join(worktree, "fee.go"), goModule["fee.go"].replace("/ 10", "/ 20"));
+    await git(worktree, "add", ".");
+    const broken = await git(worktree, "commit", "-qm", "break");
+    expect(broken.code, broken.output).not.toBe(0);
+    expect(broken.output).toContain("wrong fee");
+    await expect(stat(ran)).resolves.toBeDefined();
+
+    // The clone is outside the folder, so nothing there may run or need its Railguard.
+    await write(join(clone, "fee.go"), goModule["fee.go"].replace("/ 10", "/ 30"));
+    const inClone = await git(clone, "commit", "-qam", "clone");
+    expect(inClone.code, inClone.output).toBe(0);
+    expect(inClone.output).not.toContain("ailguard");
+
+    // The settings follow a clone that moves, and a hook that is gone stops the commit.
+    const moved = join(tools, "moved");
+    await rename(clone, moved);
+    await git(moved, "worktree", "repair", worktree);
+    expect((await git(worktree, "commit", "-qm", "break")).output).toContain("wrong fee");
+    await rename(join(hub, ".railguard/hooks/pre-commit"), join(hub, "pre-commit"));
+    const missing = await git(worktree, "commit", "-qm", "break");
+    await rename(join(hub, "pre-commit"), join(hub, ".railguard/hooks/pre-commit"));
+    expect(missing.code, missing.output).not.toBe(0);
+
+    expect((await connect("--off", worktree)).code).toBe(0);
+    expect(await readFile(join(moved, ".git/config"), "utf8")).toBe(before);
+    expect((await git(worktree, "commit", "-qm", "break")).code).toBe(0);
+  }, 180_000);
+
+  it("says when nothing will check a commit", async () => {
+    const outside = await realpath(await mkdtemp(join(tmpdir(), "railguard-outside-")));
+    const connect = (path: string) => cli(["connect", path], environment);
+    try {
+      expect((await connect(outside)).stderr).toContain("is not the root of a Git checkout");
+      await git(outside, "init", "-q");
+      expect(await connect(outside)).toMatchObject({ code: 4, stdout: expect.stringContaining("NOT connected, no directory above it") as string });
+      await write(join(outside, ".railguard/project.yaml"), "schema: railguard/project/v1\ntargets: []\nselections: []\n");
+      expect(await connect(outside)).toMatchObject({ code: 4, stdout: expect.stringContaining("has no Git hooks") as string });
+      // A repository inside one that configures only itself is not covered by it.
+      const inner = join(outside, "inner");
+      await write(join(inner, "a.txt"), "a\n");
+      await git(inner, "init", "-q");
+      expect((await connect(inner)).code).toBe(4);
+      expect(await report("check", "--cwd", inner)).toMatchObject({ diagnostics: [{ code: "verification.project.uninitialized" }] });
+      expect((await connect(join(outside, "missing"))).code).toBe(2);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
   }, 60_000);
 
   it("blocks a repository no policy covers", async () => {

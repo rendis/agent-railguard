@@ -27,6 +27,7 @@ export interface PublicPlanBasis {
 }
 
 export interface PublicDesiredState {
+  readonly scope?: ReadyDesiredState["state"]["scope"];
   readonly projects?: ReadyDesiredState["state"]["projects"];
   readonly schema: "railguard/project/v1";
   readonly targets: readonly HarnessTargetId[];
@@ -106,6 +107,7 @@ export function exportPublicPlan(input: {
 function publicDesiredState(desired: ReadyDesiredState): PublicDesiredState {
   return {
     schema: desired.state.schema,
+    ...(desired.state.scope ? { scope: desired.state.scope } : {}),
     ...(desired.state.projects ? { projects: desired.state.projects } : {}),
     targets: desired.state.targets,
     selections: desired.state.selections.map((selection) => ({

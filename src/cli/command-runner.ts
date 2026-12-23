@@ -13,6 +13,7 @@ import {
   compareUtf8,
   type ComponentRef,
   type HarnessTargetId,
+  type LanguageId,
 } from "../domain/shared/types.js";
 import {
   buildCommandResult,
@@ -31,6 +32,8 @@ export type ProductCommandRequest =
       readonly command: "init";
       readonly root: string;
       readonly recommended: boolean;
+      /** Configure the repositories below, which use these languages, instead of this one. */
+      readonly repositories?: readonly LanguageId[];
       readonly add: readonly ComponentRef[];
       readonly targets: readonly HarnessTargetId[];
       readonly setInputs: readonly InputAssignment[];
@@ -69,8 +72,16 @@ export async function runProductCommand(
       });
     }
     case "init": {
-      let snapshot = await runtime.session.dispatch({ type: "scan", root: request.root });
+      const below = request.repositories;
+      let snapshot = await runtime.session.dispatch({
+        type: "scan", root: request.root, ...(below === undefined ? {} : { below }),
+      });
       if (snapshot.phase !== "browsing") return buildCommandResult("init", snapshot);
+      const languages = new Set(snapshot.catalog.flatMap((item) => item.languages));
+      const unknown = (below ?? []).filter((language) => !languages.has(language));
+      if (unknown.length > 0) {
+        throw new CommandInputError(`Unknown language: ${unknown.join(", ")}. Use ${[...languages].sort(compareUtf8).join(", ")}.`);
+      }
       if (snapshot.repository?.management === "uninitialized" && !request.targets.length) {
         throw new CommandInputError("Specify --harness for the first initialization.");
       }

@@ -358,7 +358,7 @@ function sharedPolicyDiagnostic(file: string, inapplicable: readonly CatalogVeri
     location: null,
     message: `Judged by ${file}.${names === "" ? "" : ` Nothing to check here for ${names}.`}`,
     evidence: Object.freeze([file]),
-    impact: "This repository has no policy of its own.",
+    impact: "One policy serves several repositories.",
     action: null,
   });
 }

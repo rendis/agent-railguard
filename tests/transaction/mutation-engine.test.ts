@@ -248,6 +248,7 @@ async function prepare(root: string, gitConfig: GitConfigPort, withGitEffect = f
       snapshot,
       repositoryAssessment(snapshot),
       [harnessTargetId("codex")],
+      { state: { selections: [] } },
     ),
   ]);
   const projection: ManagedProjection = withGitEffect

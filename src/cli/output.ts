@@ -84,7 +84,8 @@ function renderHumanResult(result: CommandResultEnvelope): string {
   ];
   if (result.repository !== null) {
     lines.push(`Repository: ${result.repository.root}`);
-    lines.push(`Stack: ${result.repository.languages.join(", ") || "not detected"}`);
+    lines.push(result.repository.scope === "repositories" ? "Checks: the repositories below this one"
+      : `Stack: ${result.repository.languages.join(", ") || "not detected"}`);
     lines.push(
       `State: ${result.repository.management} · ${result.repository.integrity} · ${result.repository.readiness}`,
     );

@@ -1,4 +1,4 @@
-import type { ComponentRef, HarnessTargetId } from "../domain/shared/types.js";
+import type { ComponentRef, HarnessTargetId, LanguageId } from "../domain/shared/types.js";
 import type { ReviewModel } from "../domain/review/review-model.js";
 import type { ComponentSelectionDraft } from "../application/model.js";
 import type { PublicPlan } from "../application/serialization/public-plan.js";
@@ -50,6 +50,8 @@ export interface RepositoryView {
   readonly root: string;
   readonly fingerprint: string;
   readonly languages: readonly string[];
+  /** What the configuration is for: this repository, or the ones checked out below it. */
+  readonly scope: "repository" | "repositories";
   readonly management: "uninitialized" | "managed" | "partial";
   readonly integrity: "clean" | "drifted" | "unknown";
   readonly readiness: "ready" | "blocked" | "unknown";
@@ -90,6 +92,7 @@ export interface CatalogItemView {
     | "project-write"
     | "local-git-execution";
   readonly recommended: boolean;
+  readonly languages: readonly LanguageId[];
   readonly gitGate?: {
     readonly event: "pre-commit" | "pre-push";
     readonly operation: string;
@@ -190,7 +193,8 @@ export type InteractionEvent =
   | { readonly type: "receipt"; readonly receipt: ReceiptView; readonly repository?: RepositoryView };
 
 export type InteractionAction =
-  | { readonly type: "scan"; readonly root: string }
+  /** With `below`, scans to configure the repositories below, which use those languages. */
+  | { readonly type: "scan"; readonly root: string; readonly below?: readonly LanguageId[] }
   | { readonly type: "show-overview" }
   | {
       readonly type: "replace-draft";

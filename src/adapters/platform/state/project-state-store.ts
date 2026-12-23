@@ -24,7 +24,9 @@ import {
   type Diagnostic,
 } from "../../../domain/shared/types.js";
 import { errorMessage } from "../../../shared/error-message.js";
+import { parseSafeYaml } from "../../../shared/safe-yaml.js";
 
+const projectFile = "project.yaml";
 const maximumLockBytes = 8 * 1024 * 1024;
 
 export class NodeProjectStateStore implements ProjectStateReader {
@@ -50,28 +52,23 @@ export class NodeProjectStateStore implements ProjectStateReader {
   }
 
   /**
-   * Repositories checked out under a directory with `.railguard/repositories` share its policy:
-   * `<repository directory name>.yaml` when it exists, `default.yaml` otherwise.
+   * Repositories below a directory whose policy has `scope: repositories` share it, or
+   * `.railguard/repositories/<repository directory name>.yaml` there when it exists.
    */
   public async loadShared(root: string, catalog: CatalogSnapshot): Promise<SharedPolicy | null> {
-    const repository = await realpath(root);
-    for (let above = dirname(repository); ; above = dirname(above)) {
-      const directory = join(above, ".railguard", "repositories");
-      const names = [`${basename(repository)}.yaml`, "default.yaml"];
-      for (const name of names) {
-        // A policy names commands to run, and a directory above the repository may be someone else's.
-        const stored = await readStateFile(directory, name, process.getuid?.());
-        if (stored.kind === "absent") continue;
-        return Object.freeze({
-          directory,
-          file: join(directory, name),
-          desired: stored.kind === "unsafe"
-            ? unsafeDesired(stored.evidence)
-            : this.#desired.evaluate({ kind: "yaml", source: stored.source }, catalog),
-        });
-      }
-      if (above === dirname(above)) return null;
-    }
+    const sharing = await sharingDirectory(root);
+    if (sharing === null) return null;
+    const directory = join(sharing.path, ".railguard", "repositories");
+    const name = `${basename(await realpath(root))}.yaml`;
+    const named = await readStateFile(directory, name, process.getuid?.());
+    const stored = named.kind === "absent" ? sharing.policy : named;
+    return Object.freeze({
+      directory,
+      file: named.kind === "absent" ? join(sharing.path, ".railguard", projectFile) : join(directory, name),
+      desired: stored.kind === "unsafe"
+        ? unsafeDesired(stored.evidence)
+        : this.#desired.evaluate({ kind: "yaml", source: stored.source }, catalog),
+    });
   }
 
   public async loadLock(root: string, context: LockDecodeContext): Promise<StoredLockResult> {
@@ -80,6 +77,26 @@ export class NodeProjectStateStore implements ProjectStateReader {
     if (stored.kind === "unsafe") return unsafeLock(stored.evidence);
     return this.#locks.decode(stored.source, context);
   }
+}
+
+/**
+ * The nearest directory above a repository that configures the repositories below it. One whose
+ * policy cannot be read counts too, so that its checks stop instead of disappearing.
+ */
+export async function sharingDirectory(
+  root: string,
+): Promise<{ readonly path: string; readonly policy: Exclude<StoredSource, { readonly kind: "absent" }> } | null> {
+  for (let below = await realpath(root), path = dirname(below); path !== below; below = path, path = dirname(path)) {
+    // A policy names commands to run, and a directory above the repository may be someone else's.
+    const policy = await readStateFile(join(path, ".railguard"), projectFile, process.getuid?.());
+    if (policy.kind === "absent") continue;
+    if (policy.kind === "ready") {
+      const parsed = parseSafeYaml(policy.source);
+      if (parsed.kind === "ready" && parsed.value["scope"] === undefined) continue;
+    }
+    return { path, policy };
+  }
+  return null;
 }
 
 type StoredSource =

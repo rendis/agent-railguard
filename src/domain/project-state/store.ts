@@ -17,7 +17,7 @@ export type StoredDesiredResult =
 export interface SharedPolicy {
   /** Absolute path of the policy file that applies. */
   readonly file: string;
-  /** Absolute path of `.railguard/repositories`, which also holds shared tool configuration. */
+  /** Absolute path of `.railguard/repositories`, for the policies of single repositories and shared tool configuration. */
   readonly directory: string;
   readonly desired: DesiredStateResult;
 }

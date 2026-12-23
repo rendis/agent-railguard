@@ -1,4 +1,4 @@
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { planVerification } from "../domain/verification/plan.js";
 import type { Catalog } from "../domain/catalog/model.js";
 import type { HarnessAdapter, HarnessInspection } from "../domain/harness/model.js";
@@ -15,11 +15,13 @@ import type { Resolver } from "../domain/resolution/model.js";
 import {
   compareDiagnostics,
   compareUtf8,
+  projectUnitId,
   relativePosixPath,
   sha256,
   type ComponentRef,
   type Diagnostic,
   type HarnessTargetId,
+  type LanguageId,
 } from "../domain/shared/types.js";
 import type {
   DurableMutationEngine,
@@ -145,16 +147,20 @@ export class RailguardApplication implements RailguardCases {
       return { kind: "blocked", diagnostics: [unreviewedPolicyDiagnostic(shared.file, unreviewed)] };
     }
     const desired = state.kind === "ready" ? state : null;
+    // Its own changes are judged like those of a repository below it.
+    const above = join(snapshot.realRoot, ".railguard");
+    const policy = shared ?? (desired?.state.scope === undefined ? null
+      : { file: join(above, "project.yaml"), directory: join(above, "repositories") });
     const resolution = desired === null ? null
       : this.#resolve(catalog, assessment, [], selectionRefs(desired.state.selections), []);
     const diagnostics = [...source.diagnostics, ...assessment.diagnostics, ...(resolution?.diagnostics ?? [])].sort(compareDiagnostics);
     return {
       kind: "ready", snapshot, catalog, assessment, desired, resolution, diagnostics,
-      ...(shared === null ? {} : { shared: { file: shared.file, directory: shared.directory } }),
+      ...(policy === null ? {} : { shared: { file: policy.file, directory: policy.directory } }),
     };
   }
 
-  public async scan(root: string): Promise<ScanResult> {
+  public async scan(root: string, below?: readonly LanguageId[]): Promise<ScanResult> {
     this.#emit("scan", "inventory", "started", "Scanning repository inventory");
     this.#emit("scan", "catalog", "started", "Resolving the current project-content manifest");
     const [snapshot, catalogResult] = await Promise.all([
@@ -190,6 +196,7 @@ export class RailguardApplication implements RailguardCases {
       return blockedScan(snapshot, desiredResult.diagnostics);
     }
     const desired = desiredResult.kind === "ready" ? desiredResult : null;
+    const repositories = below ?? (desired?.state.scope === undefined ? null : []);
     const resolution = desired === null
       ? null
       : this.#resolve(
@@ -198,6 +205,7 @@ export class RailguardApplication implements RailguardCases {
           harnesses,
           selectionRefs(desired.state.selections),
           desired.state.targets,
+          repositories !== null,
         );
     const { catalog } = catalogResult;
     const lockResult = await this.#projectState.loadLock(snapshot.realRoot, {
@@ -213,7 +221,8 @@ export class RailguardApplication implements RailguardCases {
       : await this.#observer.observe(snapshot, lock.state);
     const active = new Set(resolution?.components.map(component => component.ref));
     const verification = planVerification(
-      catalog.components.filter(component => component.kind === "verification-profile").filter(profile => active.has(profile.ref)),
+      repositories !== null ? []
+        : catalog.components.filter(component => component.kind === "verification-profile").filter(profile => active.has(profile.ref)),
       assessment.projectUnits,
       new Map(desired?.state.selections.map(selection => [selection.ref, selection.inputs])),
       desired?.state.projects,
@@ -232,7 +241,7 @@ export class RailguardApplication implements RailguardCases {
       ...harnesses.flatMap(inspection => inspection.diagnostics),
       ...reconciliation.diagnostics,
     ].sort(compareDiagnostics);
-    return Object.freeze({ kind: "ready", snapshot, catalog, assessment, harnesses, desired, resolution, lock, observed, reconciliation, diagnostics });
+    return Object.freeze({ kind: "ready", snapshot, catalog, assessment, harnesses, desired, resolution, lock, observed, reconciliation, diagnostics, repositories });
   }
 
   public async recommendations(scan: ScanResult) {
@@ -240,7 +249,10 @@ export class RailguardApplication implements RailguardCases {
     this.#emit("recommend", "compute", "started", "Computing catalog recommendations");
     const result = recommend({
       catalog: ready.catalog,
-      projectUnits: ready.assessment.projectUnits,
+      projectUnits: [
+        ...ready.assessment.projectUnits,
+        ...(ready.repositories ?? []).map((language) => ({ id: projectUnitId(`below:${language}`), root: relativePosixPath(".", { allowRoot: true }), languages: [language] })),
+      ],
       activeComponents: ready.lock?.state.components.map((component) => component.ref) ?? [],
     });
     this.#emit("recommend", "compute", "completed", "Catalog recommendations computed");
@@ -261,6 +273,7 @@ export class RailguardApplication implements RailguardCases {
       ready.harnesses,
       { direct: directSelections, disabled },
       targets,
+      ready.repositories !== null,
     );
     this.#emit(
       "resolve",
@@ -475,6 +488,7 @@ export class RailguardApplication implements RailguardCases {
       : this.#desiredState.evaluate(
           {
             kind: "draft",
+            ...(ready.repositories === null ? {} : { scope: "repositories" }),
             targets: canonicalTargetIds,
             selections,
             ...(projects ? { projects } : {}),
@@ -596,6 +610,7 @@ export class RailguardApplication implements RailguardCases {
     harnesses: readonly HarnessInspection[],
     selections: { readonly direct: readonly ComponentRef[]; readonly disabled: readonly ComponentRef[] },
     targets: readonly HarnessTargetId[],
+    repositories = false,
   ) {
     const targetFacts = canonicalTargets(targets).map((target) => {
       const inspection = harnesses.find((candidate) => candidate.target === target);
@@ -610,6 +625,7 @@ export class RailguardApplication implements RailguardCases {
       disabled: selections.disabled,
       projectUnits: assessment.projectUnits,
       targets: targetFacts,
+      repositories,
     });
   }
 

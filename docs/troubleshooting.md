@@ -88,6 +88,9 @@ in the intended checkout. Railguard records new activations and their ownership
 marker together in that worktree. Enabling the extension leaves earlier settings
 in their original scope.
 
+A worktree below a folder that [shares its policy](guardrails.md#share-one-policy-across-repositories)
+needs none of this: `railguard connect <worktree>` affects that worktree alone.
+
 ## Repository changed after review
 
 With `apply.repository.changed`, something edited the repository between the plan and

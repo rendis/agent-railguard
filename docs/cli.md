@@ -37,6 +37,10 @@ On first use, choose one or more targets with `--harness` from `codex`,
 keep existing targets and can add more. To drop one, delete it from `targets` in
 `.railguard/project.yaml` and sync.
 
+To configure a folder for the repositories checked out below it, use
+`init --repositories` with their languages, and `railguard connect <checkout>` in each. See
+[Share one policy across repositories](guardrails.md#share-one-policy-across-repositories).
+
 ### Configure inputs
 
 `--set` selects a component directly, even if a pack already includes it.

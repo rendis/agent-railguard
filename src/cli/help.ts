@@ -55,9 +55,24 @@ cursor, vscode and gemini. Set --harness on first use. Later runs keep the exist
 Examples:
   railguard init --recommended --harness codex --plan-only --format json
   railguard init --add skill:testing --harness codex claude-code --yes
+  railguard init --repositories go typescript --harness codex claude-code --yes
+
+--repositories configures the repositories checked out below this one, each checked with
+the profiles it has code for. Run railguard connect in each to check its commits.
 
 Effect: adds selections and harnesses, keeping existing settings unless changed by --set.
 No prompt is opened; use --plan-only for Review or --yes for the exact approved plan.`));
+  command(root, "connect").addHelpText("after", `
+Examples:
+  railguard connect .work/case/payments
+  railguard connect --off .work/case/payments
+
+Effect: the commits and pushes of that checkout alone run the Railguard of the nearest directory
+above it configured with init --repositories. Its clone, other worktrees and other hooks keep
+working as before. A repository with its own Railguard runs that one instead. Needs Git 2.54.
+Exit codes: 0 connected, disconnected or already checked by its own; 2 not a checkout; 4 nothing will
+check its commits.
+Output: text.`);
   command(root, "remove").addHelpText("after", mutationHelp(`
 Examples:
   railguard remove skill:testing --plan-only --format json

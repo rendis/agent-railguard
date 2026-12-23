@@ -58,51 +58,56 @@ pinned tools and dependencies wherever the checks run.
 
 ## Share one policy across repositories
 
-A directory that holds checkouts of several repositories can check them all with one
-installation. Install Railguard in that directory, itself a Git repository that
-ignores the checkouts, and write `.railguard/repositories/default.yaml`:
+A folder that holds checkouts of several repositories can configure Railguard once
+for all of them. The folder must itself be a Git repository, and ignore the
+checkouts. Run `railguard` there and choose **Configure the repositories below this
+folder**, or name the languages they use:
+
+```bash
+railguard init --repositories go typescript --harness codex claude-code --yes
+```
+
+This selects the recommended checks and skills of those languages. The skills are
+installed in the folder, for agents that work from it. `.railguard/project.yaml` says
+that it governs the repositories below:
 
 ```yaml
 schema: railguard/project/v1
-targets: []
+scope: repositories
+targets: [claude-code, codex]
 selections:
   - ref: verification-profile:go-quality
   - ref: verification-profile:typescript-quality
 ```
 
-- `railguard check` and `railguard verify` use it in any repository below that has no
-  `.railguard/project.yaml`. A repository's own policy always wins.
+Commit it, and connect each checkout to run the checks at its commits and pushes:
+
+```bash
+railguard connect work/payments
+railguard connect --off work/payments    # before removing the worktree
+```
+
+`connect` needs Git 2.54 or later. It affects only that clone or linked worktree and
+runs besides the hooks it already has. If the folder's hook is later missing, Git stops
+the commit, so disconnect the checkouts before `railguard remove --all`.
+
+- `railguard check` and `railguard verify` use this policy in any repository below that
+  has no `.railguard/project.yaml`. A repository's own policy always wins, and `connect`
+  activates its own hooks in that checkout.
 - Each repository runs only the profiles it has code for. The report names the policy
-  file and the profiles with nothing to check.
-- `<directory name of the repository>.yaml` next to it replaces the default for that
-  repository. Use it when commands or thresholds differ.
+  file and the profiles with nothing to check. The folder's own commits follow the same rule.
+- By default a push checks only its change, because the repositories below may already
+  have failures. Select `git-gate:pre-push-verify` to check them whole.
+- `.railguard/repositories/<directory name of the repository>.yaml` replaces the policy
+  for that repository. Use it when commands or thresholds differ.
 - For Go modules that have none, `.golangci.yml` and a `go.mod` that pins the tools can
-  live in the same directory. Create the second there with `go mod init tools` and
+  live in `.railguard/repositories`. Create the second there with `go mod init tools` and
   `go get -tool <module>@<version>`.
 - Nothing is written to the repositories, so there is no `.railguard/verify.sh` for CI.
 - The policy must be reviewed, because the repositories never show a change to it.
-  Checks stop while `.railguard` in that directory has changes that are not committed
+  Checks stop while `.railguard` in that folder has changes that are not committed
   or, when it has a remote, commits that the remote's default branch does not have.
   Railguard reads the last fetched state and does not contact the remote.
-
-To run the checks on commit, point the repository at the installed hook. With Git 2.54
-or later this runs besides the hooks it already has:
-
-```bash
-git config hook.railguard.event pre-commit
-git config hook.railguard.command "'/path/to/directory/.railguard/hooks/pre-commit'"
-```
-
-To limit the hook to one linked worktree, put those two settings in a file inside its
-Git directory and include that file from the clone:
-
-```bash
-name=$(basename "$(git rev-parse --absolute-git-dir)")   # in the worktree
-git config "includeIf.gitdir:./worktrees/$name.path" "worktrees/$name/railguard-hooks"
-hooks="$(git rev-parse --absolute-git-dir)/railguard-hooks"
-git config --file "$hooks" hook.railguard.event pre-commit
-git config --file "$hooks" hook.railguard.command "'/path/to/directory/.railguard/hooks/pre-commit'"
-```
 
 ## Choose the scope
 

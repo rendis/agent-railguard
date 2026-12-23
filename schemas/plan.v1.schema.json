@@ -77,6 +77,7 @@
       "required": ["schema", "targets", "selections"],
       "properties": {
         "schema": { "const": "railguard/project/v1" },
+        "scope": { "const": "repositories" },
         "targets": {
           "type": "array",
           "uniqueItems": true,

@@ -10,6 +10,7 @@ import {
 } from "./engine-updates.js";
 import { engineVersions, runVersions } from "./engine-versions.js";
 import { addDetailedHelp } from "./help.js";
+import { runConnect } from "./connect.js";
 import { direct, invoke, runVerification } from "./invocation.js";
 import {
   addFormat,
@@ -19,6 +20,7 @@ import {
   parseCatalogKind,
   parseComponent,
   parseRefs,
+  parseRepositories,
   parseTargets,
   rootFrom,
   syncAction,
@@ -65,6 +67,7 @@ export function createProgram(): Command {
       .command("init")
       .description("Initialize project-managed Railguard configuration")
       .option("--recommended", "include recommendations from railguard status", false)
+      .option("--repositories [languages...]", "configure the repositories below this one, with what is recommended for these languages")
       .option("--add <components...>", "direct component references")
       .option("--harness <harnesses...>", "harness targets to add (required on first initialization)")
       .option("--set <assignments...>", "component input assignment COMPONENT.INPUT=JSON")
@@ -72,16 +75,18 @@ export function createProgram(): Command {
       .option("--yes", "approve and apply the exact generated plan", false),
   ).action(async (_options, command) => {
     await invoke("init", command, (options) => {
-      const recommended = Boolean(options.recommended);
+      const repositories = parseRepositories(options.repositories);
+      const recommended = Boolean(options.recommended) || (repositories?.length ?? 0) > 0;
       const add = parseRefs(options.add);
       const setInputs = parseAssignments(options.set);
       if (!recommended && add.length === 0 && setInputs.length === 0) {
-        throw new CommandInputError("init requires --recommended, --add or --set");
+        throw new CommandInputError("init requires --recommended, --add, --set or --repositories with languages");
       }
       return {
         command: "init",
         root: rootFrom(options),
         recommended,
+        ...(repositories === undefined ? {} : { repositories }),
         add,
         targets: options.harness === undefined ? [] : parseTargets(options.harness),
         setInputs,
@@ -89,6 +94,17 @@ export function createProgram(): Command {
       };
     });
   });
+
+  program
+    .command("connect")
+    .description("Check the commits and pushes of a repository below with the Railguard above it")
+    .argument("<checkout>", "root of the clone or linked worktree")
+    .option("--off", "disconnect it, before removing the worktree", false)
+    .action(async (checkout: string, options: { readonly off: boolean }) => {
+      await direct(async () => {
+        process.exitCode = await runConnect(checkout, options.off);
+      });
+    });
 
   addFormat(
     program

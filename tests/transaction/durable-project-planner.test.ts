@@ -57,6 +57,7 @@ describe("DurableProjectPlanner", () => {
         snapshot,
         repositoryAssessment(snapshot),
         [harnessTargetId("codex")],
+        { state: { selections: [] } },
       );
       const project = new DefaultProjectProjectionCoordinator().coordinate([instructions]);
       const desired = new DesiredStateModule().evaluate(
@@ -142,6 +143,7 @@ describe("DurableProjectPlanner", () => {
         snapshot,
         repositoryAssessment(snapshot),
         [harnessTargetId("codex")],
+        { state: { selections: [] } },
       );
       const project = new DefaultProjectProjectionCoordinator().coordinate([instructions]);
       const plan = await new DurableProjectPlanner(gitConfig).plan({

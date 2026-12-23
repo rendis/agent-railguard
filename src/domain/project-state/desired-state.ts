@@ -39,6 +39,7 @@ export type DesiredStateInput =
   | { readonly kind: "base"; readonly source: string; readonly guards: readonly ComponentRef[] }
   | {
       readonly kind: "draft";
+      readonly scope?: DesiredState["scope"];
       readonly projects?: ProjectOverrides;
       readonly targets: readonly string[];
       readonly selections: readonly DesiredSelectionDraft[];
@@ -67,6 +68,8 @@ export function selectionRefs(selections: readonly { readonly ref: string; reado
 
 export interface DesiredState {
   readonly schema: "railguard/project/v1";
+  /** The checks are for the repositories checked out below this one, each with the profiles it has code for. */
+  readonly scope?: "repositories";
   readonly projects?: ProjectOverrides;
   readonly targets: readonly HarnessTargetId[];
   readonly selections: readonly DesiredSelection[];
@@ -87,6 +90,7 @@ export type DesiredStateResult =
 
 interface ProjectEnvelope {
   readonly schema: "railguard/project/v1";
+  readonly scope?: DesiredState["scope"];
   readonly projects?: ProjectOverrides;
   readonly targets: readonly string[];
   readonly selections: readonly DesiredSelectionDraft[];
@@ -172,6 +176,7 @@ export class DesiredStateModule {
     selections.sort((left, right) => compareUtf8(left.ref, right.ref));
     const state: DesiredState = Object.freeze({
       schema: "railguard/project/v1",
+      ...(decoded.value.scope === undefined ? {} : { scope: decoded.value.scope }),
       targets: Object.freeze(targets),
       ...(projects.length === 0 ? {} : { projects: Object.freeze(Object.fromEntries(projects)) }),
       selections: Object.freeze(selections),
@@ -193,7 +198,10 @@ function decodeInput(input: DesiredStateInput):
   if (input.kind === "draft") {
     return {
       kind: "ready",
-      value: { schema: "railguard/project/v1", targets: input.targets, selections: input.selections, projects: input.projects },
+      value: {
+        schema: "railguard/project/v1", scope: input.scope,
+        targets: input.targets, selections: input.selections, projects: input.projects,
+      },
     };
   }
   const parsed = parseSafeYaml(input.source);
@@ -259,9 +267,10 @@ function normalizeInputs(
 }
 
 function render(state: DesiredState): string {
-  const lines = ["schema: railguard/project/v1", "targets:"];
+  const lines = ["schema: railguard/project/v1"];
+  if (state.scope !== undefined) lines.push(`scope: ${state.scope}`);
+  lines.push(state.targets.length === 0 ? "targets: []" : "targets:");
   for (const target of state.targets) lines.push(`  - ${target}`);
-  if (state.targets.length === 0) lines[1] = "targets: []";
   lines.push("selections:");
   for (const selection of state.selections) {
     lines.push(`  - ref: ${selection.ref}`);

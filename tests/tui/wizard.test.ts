@@ -140,6 +140,60 @@ describe("interactive wizard", () => {
     }
   }, 60_000);
 
+  it("configures the repositories below a folder from the languages they use", async () => {
+    const repository = await createTempRepository({ "README.md": "# Hub\n" });
+    await execute("git", ["init", "--quiet", repository.root]);
+    const runtime = await createInteractionRuntime({ executableProbe: probe });
+    const script = scriptedUi([
+      // Without code of its own, this is the first thing the menu offers.
+      { select: (values) => values[0] },
+      { pick: ["typescript"] },
+      "cancel",
+      // Going back leaves the choice open.
+      { select: "configure" },
+      "cancel",
+      { select: "configure-below" },
+      { pick: ["go", "rust"] },
+      { pick: ["skill:testing", "verification-profile:rust-quality"] },
+      { select: "targets" },
+      { pick: ["codex"] },
+      { select: "apply" },
+      { select: "remove-all" },
+      { select: "apply" },
+      { select: "quit" },
+    ]);
+    const offered: (readonly unknown[])[] = [];
+    const group = script.ui.groupMultiselect;
+    script.ui.groupMultiselect = (message, groups, initial) => {
+      offered.push(initial);
+      return group(message, groups, initial);
+    };
+    const session = runtime.session;
+    let configured = "";
+    const dispatch = session.dispatch.bind(session);
+    session.dispatch = async (action) => {
+      if (action.type === "request-plan" && action.mode === "remove") {
+        configured = await readFile(join(repository.root, ".railguard/project.yaml"), "utf8");
+      }
+      return await dispatch(action);
+    };
+    try {
+      const final = await runWizard(session, repository.root, script.ui, "test");
+      expect(offered).toEqual([
+        ["verification-profile:typescript-quality"],
+        [],
+        expect.arrayContaining(["verification-profile:go-quality", "verification-profile:rust-quality", "skill:develop-go-hexagonal-service"]),
+      ]);
+      expect(configured).toBe("schema: railguard/project/v1\nscope: repositories\ntargets:\n  - codex\nselections:\n  - ref: skill:testing\n  - ref: verification-profile:rust-quality\n");
+      // The checks need Rust where the code is, not here: the probe finds no cargo.
+      expect(script.shown.join("\n")).toContain("Result   succeeded");
+      expect(script.shown.join("\n")).toContain("Checks       the repositories below this folder");
+      expect(final.repository).toMatchObject({ management: "uninitialized", scope: "repository" });
+    } finally {
+      await Promise.all([runtime.dispose(), repository.cleanup()]);
+    }
+  }, 60_000);
+
   it("preserves pack exclusions across edits and enables only checked members", async () => {
     const repository = await goRepository();
     const runtime = await createInteractionRuntime({ executableProbe: probe });

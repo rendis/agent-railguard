@@ -14,6 +14,7 @@ import type {
   ComponentRef,
   Diagnostic,
   HarnessTargetId,
+  LanguageId,
 } from "../domain/shared/types.js";
 import type {
   DurableApplyResult,
@@ -55,6 +56,11 @@ export type ReadyScanResult = Readonly<{
   resolution: ResolutionResult | null;
   reconciliation: ReconciliationResult;
   diagnostics: readonly Diagnostic[];
+  /**
+   * The configuration is for the repositories below this one, or null when it is for this one.
+   * The languages are the ones said to be in use there, for recommendations.
+   */
+  repositories: readonly LanguageId[] | null;
 }>;
 
 export type ScanResult =
@@ -69,7 +75,7 @@ export type VerificationScan =
   | (Pick<ReadyScanResult, "kind" | "catalog" | "desired" | "resolution" | "diagnostics"> & {
       readonly snapshot: Pick<RepositorySnapshot, "realRoot">;
       readonly assessment: StackDiscovery;
-      /** Set when the policy comes from a directory above the repository, which has none of its own. */
+      /** Set when the policy serves several repositories: the ones below a directory, or that directory itself. */
       readonly shared?: Pick<SharedPolicy, "file" | "directory">;
     })
   | { readonly kind: "blocked"; readonly diagnostics: readonly Diagnostic[] };
@@ -112,7 +118,8 @@ export interface DoctorResult {
 
 export interface RailguardCases {
   catalog(): Promise<CatalogLoadResult>;
-  scan(root: string): Promise<ScanResult>;
+  /** With `below`, scans to configure the repositories below, which use those languages. */
+  scan(root: string, below?: readonly LanguageId[]): Promise<ScanResult>;
   recommendations(scan: ScanResult): Promise<RecommendationSet>;
   resolve(
     scan: ScanResult,

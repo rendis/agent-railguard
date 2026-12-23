@@ -32,6 +32,7 @@ export function scanSummary(snapshot: InteractionSnapshot, home = process.env["H
   const harnessGroups = harnessSummary(repository.harnesses, repository.installedTargets, managed);
   const lines = [
     `Path         ${homeRelative(repository.root, home)}`,
+    ...(repository.scope === "repositories" ? ["Checks       the repositories below this folder"] : []),
     `Stack        ${repository.languages.length === 0 ? "none detected" : repository.languages.join(", ")}`,
     `Status       ${projectState(snapshot)}`,
     ...harnessGroups.map((group, index) => `${index === 0 ? "Harnesses" : ""}`.padEnd(13) + group),

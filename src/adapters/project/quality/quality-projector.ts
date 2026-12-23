@@ -80,7 +80,9 @@ export class QualityProjector implements ProjectArtifactProjector {
     }
 
     const diagnostics: Diagnostic[] = [];
-    const executables = [...new Set(profiles.flatMap((profile) => profile.executables))].sort(compareUtf8);
+    // The repositories below bring the code, and each needs only the tools of its own languages.
+    const own = configuration.state.scope === "repositories" ? [] : profiles;
+    const executables = [...new Set(own.flatMap((profile) => profile.executables))].sort(compareUtf8);
     for (const executable of executables) {
       const executableProbe = await this.#executableProbe.probe(executable, []);
       diagnostics.push(...executableProbe.diagnostics);
@@ -115,7 +117,7 @@ export class QualityProjector implements ProjectArtifactProjector {
     ];
     const { selections, projects } = configuration.state;
     const inputs = new Map(selections.map(selection => [selection.ref, selection.inputs]));
-    const plan = planVerification(profiles, assessment.projectUnits, inputs, projects);
+    const plan = planVerification(own, assessment.projectUnits, inputs, projects);
     const steps = fullSteps(plan, this.#checkProviders);
     const scriptSources = plan.diagnostics.length ? profiles.map(p => p.ref)
       : [...new Set(steps.filter(step => step.full.kind === "script").map(step => step.profile))];
@@ -320,8 +322,8 @@ function hookBody(
     "# Managed by Railguard.",
     "set -u",
     'root=$(git rev-parse --show-toplevel) || exit 1',
-    // Another repository can declare this file as its hook. Without a policy of its own it runs
-    // this installation, which finds the policy shared from .railguard/repositories.
+    // A repository below can be connected to this file. Without a policy of its own it runs this
+    // installation, which finds the policy above it.
     'home=$root',
     '[ -f "$root/.railguard/project.yaml" ] || home=$(cd "${0%/*}/../.." && pwd) || exit 1',
     'cd "$root" || exit 1',

@@ -4,7 +4,8 @@ import type {
   InteractionSession,
   InteractionSnapshot,
 } from "../interaction/model.js";
-import type { ComponentRef, HarnessTargetId } from "../domain/shared/types.js";
+import type { ComponentRef, HarnessTargetId, LanguageId } from "../domain/shared/types.js";
+import { compareUtf8 } from "../shared/compare-utf8.js";
 import {
   engineRows,
   formatBytes,
@@ -76,6 +77,7 @@ export interface WizardUi {
 
 type MenuAction =
   | "configure"
+  | "configure-below"
   | "details"
   | "remove-all"
   | "rescan"
@@ -94,8 +96,10 @@ export async function runWizard(
   engines?: EngineVersions,
 ): Promise<InteractionSnapshot> {
   ui.intro(`Railguard ${version}`);
-  const scan = async () => {
-    const snapshot = await withProgress(ui, session, "Scanning the repository", { type: "scan", root });
+  const scan = async (below?: readonly LanguageId[]) => {
+    const snapshot = await withProgress(ui, session, "Scanning the repository", {
+      type: "scan", root, ...(below === undefined ? {} : { below }),
+    });
     if (snapshot.phase === "blocked") {
       ui.error(snapshot.diagnostics.map(diagnosticLine).join("\n") || "The scan is blocked.");
     } else {
@@ -120,9 +124,17 @@ export async function runWizard(
     } else if (action === "versions") {
       if (engines !== undefined) await manageVersions(ui, engines);
     } else {
-      const applied = action === "configure"
-        ? await configure(session, ui, snapshot)
-        : await removeEverything(session, ui, snapshot);
+      if (action === "configure-below") {
+        const languages = await pickLanguages(ui, snapshot);
+        if (languages === null) continue;
+        snapshot = await scan(languages);
+        if (snapshot.phase === "blocked") continue;
+      } else if (action === "configure" && !isManaged(snapshot) && snapshot.repository?.scope === "repositories") {
+        snapshot = await scan();
+      }
+      const applied = action === "remove-all"
+        ? await removeEverything(session, ui, snapshot)
+        : await configure(session, ui, snapshot);
       if (applied?.receipt) {
         lastReceipt = applied.receipt;
         snapshot = await scan();
@@ -133,16 +145,24 @@ export async function runWizard(
   return snapshot;
 }
 
+function isManaged(snapshot: InteractionSnapshot): boolean {
+  return snapshot.repository?.management !== "uninitialized";
+}
+
 function menu(snapshot: InteractionSnapshot, versions: boolean): Choice<MenuAction>[] {
-  const managed = snapshot.repository?.management !== "uninitialized";
-  const choices: Choice<MenuAction>[] = [
-    {
-      value: "configure",
-      label: managed ? "Change components or harnesses" : "Configure this repository",
-      ...(managed ? {} : { hint: "choose components, then harnesses, then review" }),
-    },
-  ];
-  if (managed) choices.push({ value: "remove-all", label: "Remove everything Railguard manages" });
+  const own: Choice<MenuAction> = {
+    value: "configure", label: "Configure this repository", hint: "choose components, then harnesses, then review",
+  };
+  const below: Choice<MenuAction> = {
+    value: "configure-below", label: "Configure the repositories below this folder", hint: "one configuration checks them all",
+  };
+  const choices: Choice<MenuAction>[] = isManaged(snapshot)
+    ? [
+        { value: "configure", label: "Change components or harnesses" },
+        { value: "remove-all", label: "Remove everything Railguard manages" },
+      ]
+    // A folder without code of its own is more likely to hold other repositories.
+    : (snapshot.repository?.languages.length ?? 0) > 0 ? [own, below] : [below, own];
   choices.push(
     { value: "details", label: "Show scan details" },
     { value: "rescan", label: "Scan again" },
@@ -150,6 +170,15 @@ function menu(snapshot: InteractionSnapshot, versions: boolean): Choice<MenuActi
     { value: "quit", label: "Quit", hint: "or press q" },
   );
   return choices;
+}
+
+async function pickLanguages(ui: WizardUi, snapshot: InteractionSnapshot): Promise<LanguageId[] | null> {
+  const languages = [...new Set(snapshot.catalog.flatMap((item) => item.languages))].sort(compareUtf8);
+  return await ui.multiselect(
+    "Which languages do the repositories below use? (Space toggles, Enter confirms)",
+    languages.map((language) => ({ value: language, label: language })),
+    [],
+  );
 }
 
 async function configure(
