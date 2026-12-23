@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { parse } from "yaml";
 import { NodeProcessRunner } from "../../src/adapters/platform/process/node-process-runner.js";
 import { CommandCheckProvider } from "../../src/adapters/verification/command-check-provider.js";
 import type { ChangedLines, CheckRequest } from "../../src/domain/verification/checks.js";
@@ -91,6 +92,25 @@ describe("command checks against real tools", () => {
       summary: "vitest run --root . --dir src passed",
     });
     await expect(provider.run("command", request({ input: "typecheck_command" }))).resolves.toMatchObject({ status: "passed" });
+  });
+
+  it("checks types by default without leaving files that block the next commit", async () => {
+    const catalog = parse(await readFile("railguard.yaml", "utf8")) as {
+      catalog: Record<string, Record<string, { inputs: { typecheck_command: { default: string[] } } }>>;
+    };
+    const typecheck_command = catalog.catalog["verification-profiles"]!["typescript-quality"]!.inputs.typecheck_command.default;
+    const check = { ...request({ input: "typecheck_command" }), inputs: { typecheck_command } };
+    await expect(provider.run("command", check)).resolves.toMatchObject({ status: "passed" });
+    const files = execFileSync("git", ["ls-files", "--others", "packages"], { cwd: root, encoding: "utf8" });
+    expect(files).not.toContain("tsbuildinfo");
+
+    // A solution file compiles nothing itself: its references are what must be checked.
+    const web = join(root, "packages/web");
+    await rename(join(web, "tsconfig.json"), join(web, "tsconfig.app.json"));
+    await writeFile(join(web, "tsconfig.json"), JSON.stringify({ files: [], references: [{ path: "./tsconfig.app.json" }] }));
+    await expect(provider.run("command", check)).resolves.toMatchObject({ status: "passed" });
+    await writeFile(join(web, "src/sum.ts"), 'export const sum: number = "a";\n');
+    await expect(provider.run("command", check)).resolves.toMatchObject({ status: "failed" });
   });
 
   it("fails with the tool's own output when the tool fails", async () => {
