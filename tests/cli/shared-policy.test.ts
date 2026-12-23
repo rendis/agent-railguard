@@ -76,6 +76,9 @@ describe("production CLI contract: shared policy", () => {
     const init = await cli(["init", "--repositories", "go", "typescript", "--add", "verification-profile:change-guard", "--harness", "codex", "--yes", "--cwd", hub], environment);
     expect(init.code, init.stdout + init.stderr).toBe(0);
     expect(init.stdout).not.toContain("applicability-unverified");
+    // Secrets are checked from the start. The commits of these tests go without: it downloads its tool.
+    expect(await readFile(join(hub, ".railguard/project.yaml"), "utf8")).toContain("- ref: verification-profile:secret-guard");
+    expect((await cli(["remove", "verification-profile:secret-guard", "--yes", "--cwd", hub], environment)).code).toBe(0);
     await git(hub, "add", ".");
     expect((await git(hub, "commit", "-qm", "policy")).code).toBe(0);
   }, 90_000);
@@ -424,10 +427,23 @@ describe("production CLI contract: shared policy", () => {
       expect(init.stdout).toContain("a case/payments: checked on pre-commit and pre-push.\n");
       expect(init.stdout).toContain("b/own: already checked by its own Railguard.\n");
       expect(init.stdout.split("Its commits are blocked for now.")).toHaveLength(2);
+      expect((await run("remove", "verification-profile:secret-guard", "--yes")).code).toBe(0);
       await git(folder, "add", ".");
       expect((await git(folder, "commit", "-qm", "policy")).code).toBe(0);
       await write(join(first, "fee.go"), goModule["fee.go"].replace("/ 10", "/ 20"));
       expect((await git(first, "commit", "-qam", "break")).output).toContain("wrong fee");
+
+      // Git does not share hooks: whoever clones the folder connects its own commits with the same command.
+      const clone = join(folder, ".work/clone");
+      expect((await git(folder, "clone", "-q", folder, clone)).code).toBe(0);
+      const reconnect = async () => (await cli(["connect", "--cwd", clone], environment)).stdout;
+      expect(await reconnect()).toBe("This folder: checked on pre-commit and pre-push.\n");
+      expect(await connected(clone)).toContain(join(clone, ".railguard/hooks/pre-commit"));
+      expect((await git(clone, "commit", "-q", "--allow-empty", "-m", "own")).output).toContain("Railguard check");
+      expect((await cli(["remove", "--all", "--yes", "--cwd", clone], environment)).code).toBe(0);
+      expect(await connected(clone)).toBe("");
+      expect((await git(clone, "commit", "-q", "--allow-empty", "-m", "free")).code).toBe(0);
+      await rm(clone, { recursive: true, force: true });
 
       // One checked out later joins with the same command, whatever its case is called.
       const later = await start("another/tool", { "pyproject.toml": "[project]\nname = \"tool\"\nversion = \"1\"\n" });

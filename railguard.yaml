@@ -1193,9 +1193,10 @@ catalog:
           stage: verify
 
     secret-guard:
-      version: 0.1.0
+      version: 0.2.0
       description: Scan new and modified lines and branch commits locally for exposed secrets.
-      details: Use pinned Betterleaks with live validation disabled. Only the base can supply ignore rules.
+      details: Use pinned Betterleaks with live validation disabled. Only the base can supply ignore rules. In a folder of repositories it also counts generic guesses in the folder's own notes.
+      recommended: true
       executables: [git]
       checks:
         - id: secrets

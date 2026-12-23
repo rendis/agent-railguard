@@ -4,7 +4,7 @@ import { createInteractionRuntime, InvalidRemovalError } from "../interaction/in
 import type { CommandName } from "../interaction/public-output.js";
 import { errorMessage } from "../shared/error-message.js";
 import type { CommandResultEnvelope } from "./command-result.js";
-import { connectBelow } from "./connect.js";
+import { followConfiguration } from "./connect.js";
 import {
   CommandInputError,
   runProductCommand,
@@ -88,7 +88,7 @@ async function executeProduct(
     writeResult(result, format);
     // The repositories below follow the folder that governs them, or did until now.
     if (governed && "root" in request && result.receipt !== null && result.exit_code === 0) {
-      const { lines } = await connectBelow(request.root);
+      const lines = await followConfiguration(request.root);
       if (lines.length > 0) (format === "text" ? process.stdout : process.stderr).write(`${lines.join("\n")}\n`);
     }
   } finally {

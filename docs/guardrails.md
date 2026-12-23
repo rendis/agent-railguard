@@ -77,7 +77,8 @@ Plain `railguard` offers the same when the folder can hold other repositories. I
 configured for the folder itself, choose **Configure the repositories below instead of
 this folder**: there is no need to remove anything first.
 
-This selects the recommended checks and skills of those languages. The skills are
+This selects the recommended checks and skills of those languages, and the check of
+[secrets](#change-and-secret-checks). The skills are
 installed in the folder, for agents that work from it. `.railguard/project.yaml` says
 that it governs the repositories below:
 
@@ -87,6 +88,7 @@ scope: repositories
 targets: [claude-code, codex]
 selections:
   - ref: verification-profile:go-quality
+  - ref: verification-profile:secret-guard
   - ref: verification-profile:typescript-quality
 ```
 
@@ -95,7 +97,7 @@ pushes run the checks. Commit the configuration: until then those commits are bl
 After checking out another one, connect it:
 
 ```bash
-railguard connect                        # every repository below this folder
+railguard connect                        # this folder and every repository below it
 railguard connect work/payments          # only this one
 railguard connect --off work/payments    # before removing the worktree
 ```
@@ -103,7 +105,8 @@ railguard connect --off work/payments    # before removing the worktree
 `connect` warns about languages of the repository that no selected check covers. It
 needs Git 2.54 or later. It affects only that clone or linked worktree and
 runs besides the hooks it already has. If the folder's hook is later missing, Git stops
-the commit. `railguard remove --all` disconnects the repositories below.
+the commit. `railguard remove --all` disconnects the repositories below. Git does not share
+hooks, so run `railguard connect` once in each new clone of the folder.
 
 - `railguard check` and `railguard verify` use this policy in any repository below that
   has no `.railguard/project.yaml`. A repository's own policy always wins, and `connect`
@@ -382,6 +385,17 @@ it becomes the base, later commits follow the relaxed policy. Teams can also
 the base. Removing a secret in a later commit leaves the earlier exposure.
 History scanning needs Git with `--attr-source` and combined merge diffs.
 Incomplete history or truncated output blocks the scan. See [Security](security.md).
+
+- In a repository with code it ignores generic guesses, such as `password: ...`, because
+  most of them are test values. In a folder that configures the repositories below, it
+  also counts them in the folder's own commits: notes are where a real one gets pasted.
+- To accept a false positive, copy its fingerprint from the report to a line of
+  `.betterleaksignore` on the default branch. It covers that value in any file.
+- Extra rules go in `.betterleaks.toml`, in the
+  [Betterleaks 2 format](https://github.com/betterleaks/betterleaks/blob/v2.0.3/docs/v2_migration.md).
+  A `.gitleaks.toml` alone blocks the check until its rules are moved. Exceptions by
+  commit, file and line, and `.gitleaksignore`, no longer count.
+- It recognizes the shape of a secret. A password written in a sentence can pass.
 
 ## Whole-repository verification
 

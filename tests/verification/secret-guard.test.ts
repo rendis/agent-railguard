@@ -107,7 +107,7 @@ describe("pinned tool installer", () => {
       "darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "windows-arm64", "windows-x64",
     ]);
     for (const asset of Object.values(betterleaks.assets)) {
-      expect(asset.archive).toMatch(/^betterleaks_1\.8\.1_[a-z]+_(?:arm64|x64)\.(?:tar\.gz|zip)$/u);
+      expect(asset.archive).toMatch(/^betterleaks_2\.0\.3_[a-z]+_(?:arm64|x64)\.(?:tar\.gz|zip)$/u);
       expect(asset.archiveSha256).toMatch(/^[0-9a-f]{64}$/u);
       expect(asset.executableSha256).toMatch(/^[0-9a-f]{64}$/u);
     }
@@ -117,7 +117,7 @@ describe("pinned tool installer", () => {
 describe("secret-exposure", () => {
   /**
    * A stand-in for Betterleaks: it records its arguments and the exceptions it was given, then
-   * prints the report stored for its subcommand (`git.json` or `dir.json`).
+   * prints the report stored for its subcommand (`history.json` or `fs.json`).
    */
   async function scanner() {
     const directory = await temporaryDirectory("railguard-fake-betterleaks-");
@@ -132,13 +132,13 @@ describe("secret-exposure", () => {
       'prev=',
       'for arg in "$@"; do',
       '  if [ "$prev" = --config ]; then cp "$arg" "$out/config-$sub.toml"; fi',
-      '  if [ "$prev" = --gitleaks-ignore-path ]; then for f in "$arg"/.* "$arg"/*; do [ -f "$f" ] && { basename "$f"; cat "$f"; } >> "$out/ignore-$sub.txt"; done; fi',
+      '  if [ "$prev" = --ignore-file ]; then cp "$arg" "$out/ignore-$sub.txt"; fi',
       '  prev=$arg',
       'done',
       '# Files scanned in the working tree (or a staged copy) are recorded with their content.',
-      'if [ "$sub" = dir ]; then seen=; for arg in "$@"; do if [ -n "$seen" ]; then printf "%s\\n" "$arg" >> "$out/dir-files.txt"; cat "$arg" >> "$out/dir-files.txt"; fi; [ "$arg" = -- ] && seen=1; done; fi',
+      'if [ "$sub" = fs ]; then seen=; for arg in "$@"; do if [ -n "$seen" ]; then printf "%s\\n" "$arg" >> "$out/fs-files.txt"; cat "$arg" >> "$out/fs-files.txt"; fi; [ "$arg" = -- ] && seen=1; done; fi',
       'if [ -f "$out/fail" ]; then echo "config error" >&2; exit 1; fi',
-      'if [ -f "$out/$sub.json" ]; then cat "$out/$sub.json"; else echo null; fi',
+      'if [ -f "$out/$sub.json" ]; then cat "$out/$sub.json"; else echo "{\\"findings\\":[],\\"scan\\":{\\"state\\":\\"complete\\"}}"; fi',
       "",
     ].join("\n"));
     await chmod(path, 0o755);
@@ -150,8 +150,8 @@ describe("secret-exposure", () => {
         return null;
       }
     };
-    const report = async (sub: "history" | "dir", findings: readonly object[]) =>
-      await writeFile(join(directory, `${sub}.json`), JSON.stringify(findings));
+    const report = async (sub: "history" | "fs", findings: readonly object[], state = "complete") =>
+      await writeFile(join(directory, `${sub}.json`), JSON.stringify({ schema_version: "1", findings, scan: { state } }));
     return { directory, locator, read, report };
   }
 
@@ -180,16 +180,18 @@ describe("secret-exposure", () => {
     return { root, base, git, commit };
   }
 
-  async function check(root: string, locator: ToolLocator, staged = false) {
+  async function check(root: string, locator: ToolLocator, staged = false, governsRepositories = false) {
     const request: CheckRequest = {
       repositoryRoot: root, unitRoot: ".", params: {}, inputs: {}, changes: await changeSets.read(root, undefined, { staged }),
+      ...(governsRepositories ? { governsRepositories } : {}),
     };
     return await new SecretCheckProvider(runner, changeSets, locator).run("secret-exposure", request);
   }
 
-  const finding = (file: string, line: number, extra: Partial<Record<string, unknown>> = {}) => ({
-    RuleID: "github-pat", File: file, StartLine: line, EndLine: line, Fingerprint: `${file}:github-pat:${line}`,
-    Match: "REDACTED", Secret: "REDACTED", ...extra,
+  const value = "f".repeat(64);
+  const finding = (path: string, line: number) => ({
+    rule_id: "github-pat", confidence: "high", match: { full: "REDACTED", value: "REDACTED", fingerprint: value },
+    attributes: { resource: "fs.content" }, location: { path, start_line: line, end_line: line },
   });
 
   it.each([".betterleaks.toml", ".betterleaksignore"])("distinguishes a missing %s blob from an absent file", async (name) => {
@@ -300,7 +302,7 @@ describe("secret-exposure", () => {
     const files = await fake.read("history-files.txt");
     expect(files).toContain(`${repo.base}/root.txt\nfirst\n`);
     expect(files).toContain(`${head}/root.txt\nsecond\n`);
-    expect(await fake.read("args-dir.txt")).toBeNull();
+    expect(await fake.read("args-fs.txt")).toBeNull();
   });
 
   it("blocks an incomplete outgoing history at a shallow boundary", async () => {
@@ -329,16 +331,17 @@ describe("secret-exposure", () => {
 
     expect(outcome).toEqual({ status: "passed", summary: "No secret in the change", details: [] });
     const committed = (await fake.read("args-history.txt"))?.split("\n") ?? [];
-    const uncommitted = (await fake.read("args-dir.txt"))?.split("\n") ?? [];
+    const uncommitted = (await fake.read("args-fs.txt"))?.split("\n") ?? [];
     const head = await repo.git("rev-parse", "HEAD");
-    expect(committed[0]).toBe("dir");
+    expect(committed[0]).toBe("fs");
     expect(committed.slice(committed.indexOf("--") + 1).filter(Boolean)).toEqual([`${head}/app.go`]);
     expect(await fake.read("history-files.txt")).toBe(`${head}/app.go\npackage app\n`);
     expect(uncommitted.slice(uncommitted.indexOf("--") + 1).filter(Boolean)).toEqual(["notes.txt"]);
     for (const args of [committed, uncommitted]) {
-      expect(args).toEqual(expect.arrayContaining(["--redact", "--ignore-gitleaks-allow", "--exit-code", "0"]));
+      expect(args).toEqual(expect.arrayContaining([
+        "--redact", "--no-allow-signatures", "--validate=false", "--analyze=false", "--exit-code", "0",
+      ]));
       expect(args[args.indexOf("--confidence") + 1]).toBe("medium");
-      expect(args.some((arg) => arg.startsWith("--validation"))).toBe(false);
     }
   });
 
@@ -353,7 +356,7 @@ describe("secret-exposure", () => {
     expect(outcome.status).toBe("failed");
     expect(outcome.summary).toBe("1 secret(s) exposed by the change");
     expect(outcome.details[0]).toBe(
-      `config.go:3: github-pat in commit ${leaked.slice(0, 12)} (fingerprint ${leaked}:config.go:github-pat:3)`,
+      `config.go:3: github-pat in commit ${leaked.slice(0, 12)} (fingerprint ${value})`,
     );
     expect(outcome.details.join("\n")).not.toContain("REDACTED");
   });
@@ -362,12 +365,12 @@ describe("secret-exposure", () => {
     const fake = await scanner();
     const repo = await repository({ "settings.env": "A=1\nB=2\nC=3\n" });
     await writeFile(join(repo.root, "settings.env"), "A=1\nB=changed\nC=3\n");
-    await fake.report("dir", [finding("settings.env", 1), finding("settings.env", 2)]);
+    await fake.report("fs", [finding("settings.env", 1), finding("settings.env", 2)]);
 
     const outcome = await check(repo.root, fake.locator);
 
     expect(outcome.status).toBe("failed");
-    expect(outcome.details[0]).toBe("settings.env:2: github-pat, not committed (fingerprint settings.env:github-pat:2)");
+    expect(outcome.details[0]).toBe(`settings.env:2: github-pat, not committed (fingerprint ${value})`);
     expect(outcome.details).toHaveLength(3);
   });
 
@@ -382,30 +385,59 @@ describe("secret-exposure", () => {
     const outcome = await check(repo.root, fake.locator, true);
 
     expect(outcome.status).toBe("passed");
-    expect(await fake.read("dir-files.txt")).toBe("settings.env\nA=1\nB=staged\n");
+    expect(await fake.read("fs-files.txt")).toBe("settings.env\nA=1\nB=staged\n");
   });
 
   it("takes exceptions from the base, so a change cannot exempt itself", async () => {
     const fake = await scanner();
-    const repo = await repository({ ".betterleaks.toml": "# base rules\n", ".betterleaksignore": "base-fingerprint\n" });
-    await repo.commit("widen exceptions", { ".betterleaks.toml": "# allow everything\n", ".betterleaksignore": "new-fingerprint\n" });
+    const repo = await repository({ ".betterleaks.toml": "# base rules\n", ".betterleaksignore": `${value}\n` });
+    await repo.commit("widen exceptions", { ".betterleaks.toml": "# allow everything\n", ".betterleaksignore": `${"a".repeat(64)}\n` });
 
     await check(repo.root, fake.locator);
 
     expect(await fake.read("config-history.toml")).toBe("# base rules\n");
-    expect(await fake.read("ignore-history.txt")).toBe(".betterleaksignore\nbase-fingerprint\n");
+    expect(await fake.read("ignore-history.txt")).toBe(`${value}\n`);
   });
 
-  it("places each commit's added lines at their line numbers and translates commit fingerprints", async () => {
+  it("places each commit's added lines at their line numbers", async () => {
     const fake = await scanner();
-    const sha = "a".repeat(40);
-    const repo = await repository({ "settings.env": "A=1\nB=2\nC=3\n", ".betterleaksignore": `${sha}:x.env:rule:1\nplain.env:rule:2\n` });
+    const repo = await repository({ "settings.env": "A=1\nB=2\nC=3\n" });
     const changed = await repo.commit("change", { "settings.env": "A=1\nB=2\nC=changed\nD=4\n" });
 
     await check(repo.root, fake.locator);
 
     expect(await fake.read("history-files.txt")).toBe(`${changed}/settings.env\n\n\nC=changed\nD=4\n`);
-    expect(await fake.read("ignore-history.txt")).toBe(`.betterleaksignore\n${sha}:x.env:rule:1\nplain.env:rule:2\n${sha}/x.env:rule:1\n`);
+  });
+
+  it("also counts generic guesses in a folder that governs repositories, which holds notes instead of code", async () => {
+    const fake = await scanner();
+    const repo = await repository();
+    await writeFile(join(repo.root, "notes.md"), "draft\n");
+
+    await check(repo.root, fake.locator, false, true);
+
+    const args = (await fake.read("args-fs.txt"))?.split("\n") ?? [];
+    expect(args[args.indexOf("--confidence") + 1]).toBe("low");
+  });
+
+  it("does not drop the rules of a .gitleaks.toml in silence", async () => {
+    const fake = await scanner();
+    const repo = await repository({ ".gitleaks.toml": "# stricter rules\n" });
+    await repo.commit("feature", { "a.txt": "a\n" });
+
+    const outcome = await check(repo.root, fake.locator);
+
+    expect(outcome.status).toBe("unavailable");
+    expect(outcome.details.join("\n")).toContain(".betterleaks.toml");
+  });
+
+  it("is unavailable, never passed, when Betterleaks reports an incomplete scan", async () => {
+    const fake = await scanner();
+    const repo = await repository();
+    await repo.commit("feature", { "a.txt": "a\n" });
+    await fake.report("history", [], "incomplete");
+
+    expect(await check(repo.root, fake.locator)).toMatchObject({ status: "unavailable" });
   });
 
   it("extends the default rules when the base keeps no configuration", async () => {
@@ -416,7 +448,7 @@ describe("secret-exposure", () => {
     await check(repo.root, fake.locator);
 
     expect(await fake.read("config-history.toml")).toBe("[extend]\nuseDefault = true\n");
-    expect(await fake.read("ignore-history.txt")).toBeNull();
+    expect(await fake.read("ignore-history.txt")).toBe("");
   });
 
   it("always inspects the branch history, including changes before empty commits", async () => {
@@ -435,12 +467,12 @@ describe("secret-exposure", () => {
     const fake = await scanner();
     const repo = await repository();
     await repo.commit("feature", { "a.go": "package a\n" });
-    const missing: ToolLocator = { locate: async () => ({ unavailable: "betterleaks 1.8.1 could not be downloaded" }) };
+    const missing: ToolLocator = { locate: async () => ({ unavailable: "betterleaks 2.0.3 could not be downloaded" }) };
 
     expect(await check(repo.root, missing)).toEqual({
       status: "unavailable",
-      summary: "Betterleaks 1.8.1 is not available",
-      details: ["betterleaks 1.8.1 could not be downloaded"],
+      summary: "Betterleaks 2.0.3 is not available",
+      details: ["betterleaks 2.0.3 could not be downloaded"],
     });
     await writeFile(join(fake.directory, "fail"), "");
     expect(await check(repo.root, fake.locator)).toEqual({

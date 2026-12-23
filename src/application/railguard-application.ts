@@ -260,6 +260,7 @@ export class RailguardApplication implements RailguardCases {
         ...(ready.repositories ?? []).map((language) => ({ id: projectUnitId(`below:${language}`), root: relativePosixPath(".", { allowRoot: true }), languages: [language] })),
       ],
       activeComponents: ready.lock?.state.components.map((component) => component.ref) ?? [],
+      repositories: ready.repositories !== null,
     });
     this.#emit("recommend", "compute", "completed", "Catalog recommendations computed");
     return result;

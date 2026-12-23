@@ -47,7 +47,7 @@ export async function connectBelow(folder: string, off = false): Promise<Connect
   let complete = true;
   for (const path of (await findRepositoriesBelow(runner, folder)).paths) {
     const root = join(folder, path);
-    if (off && await stat(join(root, ".railguard", "project.yaml")).then(() => true, () => false)) continue;
+    if (off && await isConfigured(root)) continue;
     try {
       const connection = await (off ? connections.disconnect(root) : connections.connect(root));
       if (connection.kind === "unavailable") complete = false;
@@ -69,9 +69,37 @@ export async function connectBelow(folder: string, off = false): Promise<Connect
   return { lines: [...lines, ...stopped], complete };
 }
 
+/** After a change of configuration: the folder's own commits and the repositories below follow it. */
+export async function followConfiguration(folder: string): Promise<readonly string[]> {
+  const own = await connectFolder(folder);
+  return [...(own.complete ? own.lines : []), ...(await connectBelow(folder)).lines];
+}
+
+/**
+ * Makes the folder's own commits run its Railguard, or stops it once the folder has none. Git does not
+ * share hooks, so a new clone of the folder starts without them.
+ */
+async function connectFolder(folder: string): Promise<ConnectionsBelow> {
+  const connections = new HookConnections(new NodeProcessRunner(() => withoutGitRepository(process.env)));
+  try {
+    const connection = await (await isConfigured(folder) ? connections.connect(folder) : connections.disconnect(folder));
+    if (connection.kind === "unavailable") return { lines: [`This folder: ${described(connection)}`], complete: false };
+    return { lines: connection.kind === "connected" ? [`This folder: checked on ${connection.events.join(" and ")}.`] : [], complete: true };
+  } catch (error) {
+    if (!(error instanceof NotACheckoutError)) throw error;
+    return { lines: [`This folder: NOT connected, ${error.message}`], complete: false };
+  }
+}
+
+const isConfigured = async (root: string): Promise<boolean> =>
+  await stat(join(root, ".railguard", "project.yaml")).then(() => true, () => false);
+
 /** `railguard connect` without a checkout. */
 export async function runConnectBelow(folder: string, off: boolean): Promise<number> {
-  const { lines, complete } = await connectBelow(folder, off);
+  const own = off || !await isConfigured(folder) ? { lines: [], complete: true } : await connectFolder(folder);
+  const below = await connectBelow(folder, off);
+  const lines = [...own.lines, ...below.lines];
+  const complete = own.complete && below.complete;
   process.stdout.write(`${lines.length === 0 ? `No repository is checked out below ${folder}` : lines.join("\n")}\n`);
   return complete ? 0 : 4;
 }

@@ -54,7 +54,8 @@ See the [catalog schema](../schemas/railguard.v1.schema.json).
 ## Quality and Git gates
 
 Set `recommended: true` on the one profile a project in its languages should start
-with. The other profiles stay opt-in.
+with. Without languages, it recommends the profile only for a folder that configures the
+repositories below it. The other profiles stay opt-in.
 
 For each check, declare an `id`, provider `kind`, `stage` and any `params`.
 Put fast checks in `check` and additional delivery checks in `verify`. A stack

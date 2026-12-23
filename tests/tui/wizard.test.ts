@@ -185,9 +185,9 @@ describe("interactive wizard", () => {
     try {
       const final = await runWizard(session, repository.root, script.ui, "test");
       expect(offered).toEqual([
-        ["verification-profile:typescript-quality"],
+        ["verification-profile:secret-guard", "verification-profile:typescript-quality"],
         [],
-        expect.arrayContaining(["verification-profile:go-quality", "verification-profile:rust-quality", "skill:develop-go-hexagonal-service"]),
+        expect.arrayContaining(["verification-profile:go-quality", "verification-profile:rust-quality", "verification-profile:secret-guard", "skill:develop-go-hexagonal-service"]),
       ]);
       expect(configured).toBe("schema: railguard/project/v1\nscope: repositories\ntargets:\n  - codex\nselections:\n  - ref: skill:testing\n  - ref: verification-profile:rust-quality\n");
       // The checks need Rust where the code is, not here: the probe finds no cargo.

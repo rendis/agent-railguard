@@ -69,7 +69,7 @@ Examples:
   railguard connect .work/case/payments
   railguard connect --off .work/case/payments
 
-Effect: the commits and pushes of that checkout alone, or of every one below this folder, run the
+Effect: the commits and pushes of that checkout alone, or of this folder and every one below it, run the
 Railguard of the nearest directory above configured with init --repositories. Its clone, other worktrees and other hooks keep
 working as before. A repository with its own Railguard runs that one instead. Needs Git 2.54.
 Exit codes: 0 connected, disconnected or already checked by its own; 2 not a checkout; 4 nothing will

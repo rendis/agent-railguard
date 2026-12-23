@@ -51,10 +51,12 @@ the pre-push hook reads HEAD from the destination using Git. A write-only remote
 cannot supply that comparison. Updates to existing refs use the previous object
 IDs supplied by Git.
 
-The optional secret guard downloads pinned Betterleaks from GitHub into the
+The secret guard, which is optional in a repository and recommended for a folder of
+repositories, downloads pinned Betterleaks from GitHub into the
 Railguard tools cache. It checks the archive against a pinned SHA-256 digest and
 checks the executable on every use. Scanning runs locally with live validation
-disabled. Reports hide secret values but can identify files and commits.
+disabled. Reports hide secret values but can identify files and commits, and give the
+SHA-256 of each value as its fingerprint.
 Only the base supplies ignore rules. Treat a committed credential as exposed
 even if a later commit removes it.
 

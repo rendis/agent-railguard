@@ -122,7 +122,7 @@ export function recommendationViews(
           candidate.reasons.map((reason) =>
             reason.kind === "language-match"
               ? `language:${reason.language}`
-              : `${reason.kind}:${reason.from}`,
+              : reason.kind === "repositories-below" ? reason.kind : `${reason.kind}:${reason.from}`,
           ),
         ),
       }),

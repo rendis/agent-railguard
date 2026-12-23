@@ -230,6 +230,7 @@ export class VerificationService {
             repositoryRoot: directory, unitRoot: unit, nestedUnits: check.nestedUnits, inputs, params, changes: impact.changes,
             ...(impact.inherited ? { inheritedChange: true } : {}),
             ...(shared === undefined ? {} : { sharedConfiguration: shared.directory }),
+            ...(shared?.directory === join(root, ".railguard", "repositories") ? { governsRepositories: true } : {}),
             ...(request.signal === undefined ? {} : { signal: request.signal }),
           });
         },
