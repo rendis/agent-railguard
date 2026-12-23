@@ -22,6 +22,11 @@ export interface SharedPolicy {
   readonly desired: DesiredStateResult;
 }
 
+export interface PolicyReview {
+  /** Why the policy in this directory's `.railguard` is not the reviewed one, with how to solve it; null when it is. */
+  unreviewed(directory: string): Promise<string | null>;
+}
+
 export interface ProjectStateReader {
   /** The nearest shared policy above a repository that has none of its own. */
   loadShared(root: string, catalog: CatalogSnapshot): Promise<SharedPolicy | null>;

@@ -33,8 +33,14 @@ describe("production CLI contract: shared policy", () => {
     await git(root, "config", "core.hooksPath", join(hub, ".railguard/hooks"));
     return root;
   };
-  const policy = (name: string, ...lines: string[]) => write(join(hub, ".railguard/repositories", `${name}.yaml`),
+  const draft = (name: string, ...lines: string[]) => write(join(hub, ".railguard/repositories", `${name}.yaml`),
     ["schema: railguard/project/v1", "targets: []", "selections:", ...lines, ""].join("\n"));
+  const policy = async (name: string, ...lines: string[]) => {
+    await draft(name, ...lines);
+    await git(hub, "add", ".");
+    const commit = await git(hub, "commit", "-qm", "policy", "--no-verify");
+    expect(commit.code, commit.output).toBe(0);
+  };
   const report = async (...args: string[]) => {
     const run = await cli([...args, "--format", "json"], environment);
     return { code: run.code, ...JSON.parse(run.stdout) as {
@@ -120,6 +126,64 @@ describe("production CLI contract: shared policy", () => {
     expect(wrong.verdict).toBe("blocked");
     expect(wrong.diagnostics[0]!.action).toContain(join(hub, ".railguard/repositories/ledger.yaml"));
   }, 60_000);
+
+  it("blocks while the shared policy is not the reviewed one", async () => {
+    const root = await repository("fees", goModule);
+    await write(join(root, "fee.go"), goModule["fee.go"].replace("/ 10", "/ 20"));
+    await git(root, "add", ".");
+    const file = join(hub, ".railguard/repositories/default.yaml");
+    const loose = ["default", "  - ref: verification-profile:change-guard"] as const;
+    const verdict = async () => {
+      const { verdict: result, diagnostics } = await report("check", "--staged", "--base", "HEAD", "--cwd", root);
+      return diagnostics.some(d => d.code === "verification.policy.unreviewed") ? diagnostics[0]!.action : result;
+    };
+    expect(await verdict()).toBe("failed");
+
+    // The failing change must not pass because the policy lost the check, with nothing in its diff to tell.
+    await draft(...loose);
+    const commit = await git(root, "commit", "-qm", "break");
+    expect(commit.code, commit.output).not.toBe(0);
+    expect(commit.output).toContain(`The shared policy ${file} is not the reviewed one.`);
+    expect(await verdict()).toContain("not committed");
+    await git(hub, "update-index", "--skip-worktree", ".railguard/repositories/default.yaml");
+    expect(await verdict()).toContain("not committed");
+    await git(hub, "update-index", "--no-skip-worktree", ".railguard/repositories/default.yaml");
+    await git(hub, "checkout", "-q", "--", ".railguard");
+
+    // Nor because a new file, even an ignored one, takes precedence over it.
+    await draft("fees", loose[1]);
+    expect(await verdict()).toContain("not committed");
+    await rm(join(hub, ".railguard/repositories/fees.yaml"));
+    const nearer = join(hub, ".work/case/.railguard");
+    await write(join(nearer, "repositories/default.yaml"), "schema: railguard/project/v1\ntargets: []\nselections: []\n");
+    expect(await verdict()).toContain("not committed");
+    await rm(nearer, { recursive: true });
+
+    // With a remote, its default branch holds the reviewed policy.
+    const remote = await mkdtemp(join(tools, "remote-"));
+    await git(remote, "init", "-q", "--bare", "-b", "main");
+    await git(hub, "remote", "add", "origin", remote);
+    try {
+      expect(await verdict()).toContain("default branch of origin is not available");
+      expect((await git(hub, "push", "-q", "--no-verify", "origin", "main")).code).toBe(0);
+      expect(await verdict()).toBe("failed");
+      await git(hub, "switch", "-qc", "loosen");
+      await write(join(hub, "note.md"), "unrelated\n");
+      await git(hub, "add", ".");
+      await git(hub, "commit", "-qm", "note", "--no-verify");
+      expect(await verdict()).toBe("failed");
+      await policy(...loose);
+      expect(await verdict()).toContain("commits that origin/main does not have");
+      await git(hub, "push", "-q", "--no-verify", "origin", "loosen:main");
+      expect(await verdict()).toBe("passed");
+      // An older reviewed policy is a reviewed one.
+      await git(hub, "switch", "-q", "main");
+      expect(await verdict()).toBe("failed");
+    } finally {
+      await git(hub, "switch", "-q", "main");
+      await git(hub, "remote", "remove", "origin");
+    }
+  }, 180_000);
 
   it("leaves a repository with its own policy to it", async () => {
     const root = await repository("own", { "vitest.config.ts": "export default {};\n" });

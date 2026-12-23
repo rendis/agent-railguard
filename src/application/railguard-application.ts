@@ -1,3 +1,4 @@
+import { dirname } from "node:path";
 import { planVerification } from "../domain/verification/plan.js";
 import type { Catalog } from "../domain/catalog/model.js";
 import type { HarnessAdapter, HarnessInspection } from "../domain/harness/model.js";
@@ -32,7 +33,7 @@ import {
   type DesiredSelectionDraft,
   type ProjectOverrides,
 } from "../domain/project-state/desired-state.js";
-import type { ProjectStateReader } from "../domain/project-state/store.js";
+import type { PolicyReview, ProjectStateReader } from "../domain/project-state/store.js";
 import type {
   RailguardCases,
   ApplicationEvent,
@@ -59,6 +60,7 @@ export interface RailguardApplicationDependencies {
   readonly planner: DurableProjectPlanning;
   readonly mutationEngine: DurableMutationEngine;
   readonly projectState: ProjectStateReader;
+  readonly policyReview: PolicyReview;
   readonly observer: ProjectObserver;
   readonly reconciler: Reconciler;
   readonly desiredState?: DesiredStateModule;
@@ -77,6 +79,7 @@ export class RailguardApplication implements RailguardCases {
   readonly #planner: DurableProjectPlanning;
   readonly #mutationEngine: DurableMutationEngine;
   readonly #projectState: ProjectStateReader;
+  readonly #policyReview: PolicyReview;
   readonly #observer: ProjectObserver;
   readonly #reconciler: Reconciler;
   readonly #desiredState: DesiredStateModule;
@@ -91,6 +94,7 @@ export class RailguardApplication implements RailguardCases {
     this.#planner = dependencies.planner;
     this.#mutationEngine = dependencies.mutationEngine;
     this.#projectState = dependencies.projectState;
+    this.#policyReview = dependencies.policyReview;
     this.#observer = dependencies.observer;
     this.#reconciler = dependencies.reconciler;
     this.#desiredState = dependencies.desiredState ?? new DesiredStateModule();
@@ -135,6 +139,10 @@ export class RailguardApplication implements RailguardCases {
         diagnostics: shared === null ? state.diagnostics
           : state.diagnostics.map(d => ({ ...d, location: null, action: `Correct ${shared.file}.` })),
       };
+    }
+    const unreviewed = shared === null ? null : await this.#policyReview.unreviewed(dirname(dirname(shared.directory)));
+    if (shared !== null && unreviewed !== null) {
+      return { kind: "blocked", diagnostics: [unreviewedPolicyDiagnostic(shared.file, unreviewed)] };
     }
     const desired = state.kind === "ready" ? state : null;
     const resolution = desired === null ? null
@@ -656,6 +664,20 @@ function blockedScan(
       Diagnostic,
       ...Diagnostic[],
     ],
+  });
+}
+
+function unreviewedPolicyDiagnostic(file: string, reason: string): Diagnostic {
+  return Object.freeze({
+    code: "verification.policy.unreviewed",
+    severity: "blocked",
+    phase: "verification",
+    subjects: Object.freeze([]),
+    location: null,
+    message: `The shared policy ${file} is not the reviewed one.`,
+    evidence: Object.freeze([file]),
+    impact: "This repository's changes would not show that its checks changed, so no check ran.",
+    action: reason,
   });
 }
 

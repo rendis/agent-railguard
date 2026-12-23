@@ -1,0 +1,44 @@
+import { completeStdout, type ProcessRunner } from "../../../domain/verification/checks.js";
+import type { PolicyReview } from "../../../domain/project-state/store.js";
+
+/**
+ * Says why the policy a directory shares is not the one its own repository reviewed, or null when it is.
+ *
+ * The repositories it judges never show a change to it, so an edit there would loosen their checks with no
+ * trace in any diff. `.railguard` must hold what is committed, and with a remote, what its default branch has.
+ */
+export class NodePolicyReview implements PolicyReview {
+  public constructor(private readonly process: ProcessRunner) {}
+
+  public async unreviewed(directory: string): Promise<string | null> {
+    const committed = await this.#git(directory, ["rev-parse", "--verify", "--quiet", "HEAD:./.railguard"]);
+    if (committed === null) return "It is not committed. Commit it in the Git repository of that directory.";
+    const status = await this.#git(directory, [
+      "status", "--porcelain", "--ignored", "--untracked-files=all", "--", ".railguard",
+    ]);
+    // Git omits the edits of a file it was told to skip.
+    const flags = await this.#git(directory, ["ls-files", "-v", "--", ".railguard"]);
+    if (status === null || flags === null) return "Git could not compare it with its last commit.";
+    if (status !== "" || flags.split("\n").some(line => line !== "" && !line.startsWith("H "))) {
+      return "It has changes that are not committed. Commit them, or restore .railguard there.";
+    }
+    const remotes = (await this.#git(directory, ["remote"]))?.split("\n").filter(Boolean) ?? [];
+    const remote = remotes.includes("origin") ? "origin" : remotes[0];
+    if (remote === undefined) return null;
+    const head = await this.#git(directory, ["symbolic-ref", "--quiet", `refs/remotes/${remote}/HEAD`]);
+    for (const branch of [head, `refs/remotes/${remote}/main`, `refs/remotes/${remote}/master`]) {
+      if (branch === null || await this.#git(directory, ["rev-parse", "--verify", "--quiet", `${branch}^{commit}`]) === null) continue;
+      // The same content counts as reviewed after a squash merge. An older reviewed version does too.
+      if (await this.#git(directory, ["rev-parse", "--verify", "--quiet", `${branch}:./.railguard`]) === committed) return null;
+      const pending = await this.#git(directory, ["log", "--format=%h", `${branch}..HEAD`, "--", ".railguard"]);
+      return pending === "" ? null
+        : `It has commits that ${branch.slice("refs/remotes/".length)} does not have. Merge them there and fetch, or restore .railguard.`;
+    }
+    return `The default branch of ${remote} is not available. Publish the policy there, or fetch it.`;
+  }
+
+  async #git(directory: string, args: readonly string[]): Promise<string | null> {
+    const result = await this.process.run("git", args, { cwd: directory, timeoutMs: 60_000 });
+    return result.exitCode === 0 ? completeStdout(result, "Git output").trimEnd() : null;
+  }
+}

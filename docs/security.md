@@ -10,7 +10,10 @@ checkout you supply with `--source` as well.
 A repository without its own policy runs the commands of the nearest
 [shared policy](guardrails.md#share-one-policy-across-repositories) in a directory
 above it. Railguard accepts one only if the directory belongs to the current user
-(not checked on Windows) and is not a symbolic link. The report names the file it used.
+(not checked on Windows), is not a symbolic link and holds the policy its own repository
+reviewed: committed and, with a remote, in the default branch as last fetched. This
+catches an edit nobody reviewed. It does not stop someone who rewrites that directory's
+Git references. The report names the file it used.
 
 Project setup targets the Git root selected by `--cwd`. Railguard checks the
 worktree, permissions and Git locks. It never writes inside a submodule or to a

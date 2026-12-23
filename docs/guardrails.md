@@ -80,6 +80,10 @@ selections:
   live in the same directory. Create the second there with `go mod init tools` and
   `go get -tool <module>@<version>`.
 - Nothing is written to the repositories, so there is no `.railguard/verify.sh` for CI.
+- The policy must be reviewed, because the repositories never show a change to it.
+  Checks stop while `.railguard` in that directory has changes that are not committed
+  or, when it has a remote, commits that the remote's default branch does not have.
+  Railguard reads the last fetched state and does not contact the remote.
 
 To run the checks on commit, point the repository at the installed hook. With Git 2.54
 or later this runs besides the hooks it already has:
@@ -89,8 +93,16 @@ git config hook.railguard.event pre-commit
 git config hook.railguard.command "'/path/to/directory/.railguard/hooks/pre-commit'"
 ```
 
-In a linked worktree, enable `extensions.worktreeConfig` and add `--worktree` to limit
-the hook to that checkout.
+To limit the hook to one linked worktree, put those two settings in a file inside its
+Git directory and include that file from the clone:
+
+```bash
+name=$(basename "$(git rev-parse --absolute-git-dir)")   # in the worktree
+git config "includeIf.gitdir:./worktrees/$name.path" "worktrees/$name/railguard-hooks"
+hooks="$(git rev-parse --absolute-git-dir)/railguard-hooks"
+git config --file "$hooks" hook.railguard.event pre-commit
+git config --file "$hooks" hook.railguard.command "'/path/to/directory/.railguard/hooks/pre-commit'"
+```
 
 ## Choose the scope
 
