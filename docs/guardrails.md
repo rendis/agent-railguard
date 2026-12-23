@@ -60,12 +60,22 @@ pinned tools and dependencies wherever the checks run.
 
 A folder that holds checkouts of several repositories can configure Railguard once
 for all of them. The folder must itself be a Git repository, and ignore the
-checkouts. Run `railguard` there and choose **Configure the repositories below this
-folder**, or name the languages they use:
+checkouts. In a terminal, this asks for the languages, checks, skills and harnesses, and
+says what is left to do:
+
+```bash
+railguard init --repositories
+```
+
+Without a terminal, name them:
 
 ```bash
 railguard init --repositories go typescript --harness codex claude-code --yes
 ```
+
+Plain `railguard` offers the same when the folder can hold other repositories. If it was
+configured for the folder itself, choose **Configure the repositories below instead of
+this folder**: there is no need to remove anything first.
 
 This selects the recommended checks and skills of those languages. The skills are
 installed in the folder, for agents that work from it. `.railguard/project.yaml` says
@@ -87,7 +97,8 @@ railguard connect work/payments
 railguard connect --off work/payments    # before removing the worktree
 ```
 
-`connect` needs Git 2.54 or later. It affects only that clone or linked worktree and
+`connect` warns about languages of the repository that no selected check covers. It
+needs Git 2.54 or later. It affects only that clone or linked worktree and
 runs besides the hooks it already has. If the folder's hook is later missing, Git stops
 the commit, so disconnect the checkouts before `railguard remove --all`.
 

@@ -58,7 +58,8 @@ Examples:
   railguard init --repositories go typescript --harness codex claude-code --yes
 
 --repositories configures the repositories checked out below this one, each checked with
-the profiles it has code for. Run railguard connect in each to check its commits.
+the profiles it has code for. Run railguard connect in each to check its commits. Alone in
+a terminal, railguard init --repositories asks for everything else.
 
 Effect: adds selections and harnesses, keeping existing settings unless changed by --set.
 No prompt is opened; use --plan-only for Review or --yes for the exact approved plan.`));

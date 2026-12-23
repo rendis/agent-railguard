@@ -1,5 +1,6 @@
 import { styleText } from "node:util";
 import { harnessSummary } from "../interaction/session-views.js";
+import type { Surroundings } from "../interaction/surroundings.js";
 import type {
   CatalogItemView,
   DiagnosticView,
@@ -196,4 +197,17 @@ function severityColor(severity: DiagnosticView["severity"]): "red" | "yellow" |
 
 function truncate(text: string, length: number): string {
   return text.length <= length ? text : `${text.slice(0, length - 1)}…`;
+}
+
+/** What is left to do by hand after configuring the repositories below a folder. */
+export function nextSteps(around: Surroundings | null): string {
+  const below = around?.below ?? [];
+  const loose = below.filter(({ ignored }) => !ignored).map(({ path }) => `/${path}/`);
+  return [
+    ...(loose.length === 0 ? [] : [`Add to .gitignore, so that this folder does not commit them: ${loose.join(" ")}`]),
+    "Commit .railguard and the other new files. With a remote, they must reach its default branch.",
+    ...(below.length === 0
+      ? ["Run railguard connect <checkout> here for each repository you check out below."]
+      : ["Run here, to check the commits of each repository:", ...below.map(({ path }) => `  railguard connect ${/^[\w./-]+$/u.test(path) ? path : JSON.stringify(path)}`)]),
+  ].join("\n");
 }

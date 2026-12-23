@@ -41,7 +41,7 @@ export class HookConnections {
     if (own && await this.#runsItsOwn(checkout.root)) return { kind: "own" };
     const directory = own ? checkout.root : (await sharingDirectory(checkout.root))?.path;
     if (directory === undefined) {
-      return { kind: "unavailable", reason: "no directory above it configures the repositories below. Run railguard init --repositories there." };
+      return { kind: "unavailable", reason: "no directory above it configures the repositories below. Run railguard init --repositories in the folder that holds them." };
     }
     const version = (await this.#git(checkout.root, ["version"]) ?? "").match(/(\d+)\.(\d+)/u);
     const [major, minor] = [Number(version?.[1] ?? 0), Number(version?.[2] ?? 0)];

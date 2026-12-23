@@ -124,8 +124,11 @@ export class RailguardApplication implements RailguardCases {
     return result;
   }
 
-  /** Verification only reads the files needed for stack detection and the selected policy. */
-  public async verificationScan(root: string, staged: boolean): Promise<VerificationScan> {
+  /**
+   * Verification only reads the files needed for stack detection and the selected policy. A `draft`
+   * scan describes what a shared policy will check once it is reviewed; never judge with it.
+   */
+  public async verificationScan(root: string, staged: boolean, draft = false): Promise<VerificationScan> {
     const [snapshot, source] = await Promise.all([this.#inventory.stackSnapshot(root, staged), this.#catalog.load()]);
     if (source.kind === "invalid") return { kind: "blocked", diagnostics: source.diagnostics };
     const { catalog } = source;
@@ -142,7 +145,7 @@ export class RailguardApplication implements RailguardCases {
           : state.diagnostics.map(d => ({ ...d, location: null, action: `Correct ${shared.file}.` })),
       };
     }
-    const unreviewed = shared === null ? null : await this.#policyReview.unreviewed(dirname(dirname(shared.directory)));
+    const unreviewed = shared === null || draft ? null : await this.#policyReview.unreviewed(dirname(dirname(shared.directory)));
     if (shared !== null && unreviewed !== null) {
       return { kind: "blocked", diagnostics: [unreviewedPolicyDiagnostic(shared.file, unreviewed)] };
     }
@@ -160,7 +163,7 @@ export class RailguardApplication implements RailguardCases {
     };
   }
 
-  public async scan(root: string, below?: readonly LanguageId[]): Promise<ScanResult> {
+  public async scan(root: string, below?: readonly LanguageId[] | null): Promise<ScanResult> {
     this.#emit("scan", "inventory", "started", "Scanning repository inventory");
     this.#emit("scan", "catalog", "started", "Resolving the current project-content manifest");
     const [snapshot, catalogResult] = await Promise.all([
@@ -196,7 +199,7 @@ export class RailguardApplication implements RailguardCases {
       return blockedScan(snapshot, desiredResult.diagnostics);
     }
     const desired = desiredResult.kind === "ready" ? desiredResult : null;
-    const repositories = below ?? (desired?.state.scope === undefined ? null : []);
+    const repositories = below !== undefined ? below : desired?.state.scope === undefined ? null : [];
     const resolution = desired === null
       ? null
       : this.#resolve(

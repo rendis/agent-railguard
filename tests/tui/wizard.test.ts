@@ -9,6 +9,7 @@ import { componentRef, harnessTargetId } from "../../src/domain/shared/types.js"
 import type { EngineVersions } from "../../src/interaction/engine-versions.js";
 import { createInteractionRuntime } from "../../src/interaction/interaction-session.js";
 import { runWizard, type Choice, type WizardUi } from "../../src/tui/wizard.js";
+import { surroundingsOf } from "../../src/cli/surroundings.js";
 import { createTempRepository } from "../helpers/temp-repository.js";
 
 const execute = promisify(execFile);
@@ -16,6 +17,10 @@ const probe: ExecutableProbe = {
   async probe(command) {
     return { detected: command === "codex", path: `/test/bin/${command}`, version: "test", diagnostics: [] };
   },
+};
+
+const installed: ExecutableProbe = {
+  probe: async (command) => ({ detected: true, path: `/test/bin/${command}`, version: "test", diagnostics: [] }),
 };
 
 type Answer =
@@ -189,6 +194,137 @@ describe("interactive wizard", () => {
       expect(script.shown.join("\n")).toContain("Result   succeeded");
       expect(script.shown.join("\n")).toContain("Checks       the repositories below this folder");
       expect(final.repository).toMatchObject({ management: "uninitialized", scope: "repository" });
+    } finally {
+      await Promise.all([runtime.dispose(), repository.cleanup()]);
+    }
+  }, 60_000);
+
+  it("offers only what fits the folder and corrects a wrong choice without starting over", async () => {
+    const repository = await createTempRepository({
+      ".gitignore": "/work/\n",
+      "work/case/payments/go.mod": "module example.com/payments\n\ngo 1.24\n",
+      "web/package.json": "{}\n",
+      "web/tsconfig.json": "{}\n",
+    });
+    const root = repository.root;
+    for (const path of ["", "work/case/payments", "web"]) await execute("git", ["init", "--quiet", join(root, path)]);
+    // The guard between worktrees is a bare repository, not a checkout.
+    await execute("git", ["init", "--quiet", "--bare", join(root, "work/.git")]);
+    // Someone configured the folder as if it were one of its repositories.
+    const runtime = await createInteractionRuntime({ executableProbe: installed });
+    const configured = async () => await readFile(join(root, ".railguard/project.yaml"), "utf8");
+    const offered: (readonly unknown[])[] = [];
+    const keep = (choose: string) => ({ select: (values: readonly unknown[]) => { offered.push(values); return choose; } });
+    const script = scriptedUi([
+      keep("configure-below"),
+      { pick: ["go", "typescript"] },
+      "cancel",
+      keep("quit"),
+    ]);
+    const languages: unknown[] = [];
+    const multiselect = script.ui.multiselect;
+    script.ui.multiselect = async (message, options, initial) => {
+      languages.push(initial, options.filter(({ hint }) => hint?.startsWith("found in")).map(({ hint }) => hint));
+      return await multiselect(message, options, initial);
+    };
+    const options = { surroundings: () => surroundingsOf(root) };
+    try {
+      await runWizard(runtime.session, root, script.ui, "test", options);
+      expect(offered[0]).toEqual(["configure-below", "details", "rescan", "quit"]);
+      expect(offered[1]).toEqual(offered[0]);
+      expect(languages).toEqual([["go", "typescript"], ["found in work/case/payments", "found in web"]]);
+
+      await runtime.session.dispatch({ type: "scan", root });
+      await runProductCommand(runtime, {
+        command: "init", root, recommended: false, add: [componentRef("verification-profile:change-guard"), componentRef("git-gate:pre-push-verify")],
+        targets: [harnessTargetId("codex")], setInputs: [], approve: true,
+      });
+      expect(await configured()).not.toContain("scope:");
+      const correction = scriptedUi([
+        keep("configure-below"),
+        "cancel",
+        keep("configure-below"),
+        { pick: ["go"] },
+        { pick: ["verification-profile:change-guard", "verification-profile:go-quality"] },
+        { select: "targets" },
+        { pick: ["codex"] },
+        { select: "apply" },
+        keep("quit"),
+      ]);
+      await runWizard(runtime.session, root, correction.ui, "test", options);
+      expect(offered[2]).toEqual(["configure", "configure-below", "remove-all", "details", "rescan", "quit"]);
+      expect(await configured()).toContain("scope: repositories\n");
+      expect(offered[4]).toEqual(["configure", "remove-all", "details", "rescan", "quit"]);
+      const steps = correction.shown.find((text) => text.startsWith("Next steps")) ?? "";
+      expect(steps).toContain("Add to .gitignore, so that this folder does not commit them: /web/\n");
+      expect(steps).toContain("railguard connect web\n  railguard connect work/case/payments");
+    } finally {
+      await Promise.all([runtime.dispose(), repository.cleanup()]);
+    }
+  }, 60_000);
+
+  it("goes straight to the repositories below when asked, and ends when they are configured", async () => {
+    const repository = await createTempRepository({ "go.mod": "module example.com/own\n\ngo 1.24\n" });
+    await execute("git", ["init", "--quiet", repository.root]);
+    const runtime = await createInteractionRuntime({ executableProbe: installed });
+    const options = { surroundings: () => surroundingsOf(repository.root), repositories: true };
+    try {
+      const cancelled = scriptedUi(["cancel"]);
+      await runWizard(runtime.session, repository.root, cancelled.ui, "test", options);
+      expect(cancelled.prompts).toEqual([expect.stringContaining("Which languages do the repositories below use?")]);
+      const script = scriptedUi([
+        { pick: ["rust"] },
+        { pick: ["verification-profile:rust-quality"] },
+        { select: "back" },
+        { pick: ["rust"] },
+        { pick: ["verification-profile:rust-quality", "skill:testing"] },
+        { select: "targets" },
+        { pick: [] },
+        { pick: ["codex"] },
+        { select: "apply" },
+      ]);
+      await runWizard(runtime.session, repository.root, script.ui, "test", options);
+      expect(script.shown).toContainEqual(expect.stringContaining("Select at least one harness"));
+      expect(await readFile(join(repository.root, ".railguard/project.yaml"), "utf8")).toContain("scope: repositories\n");
+
+      // With code of its own the folder can go back, and keeps only what checks that code.
+      const back = scriptedUi([
+        { select: "configure-own" },
+        { pick: ["verification-profile:go-quality"] },
+        { select: "targets" },
+        { pick: ["codex"] },
+        { select: "apply" },
+        { select: "quit" },
+      ]);
+      const initial: (readonly unknown[])[] = [];
+      const group = back.ui.groupMultiselect;
+      back.ui.groupMultiselect = async (message, groups, selected) => {
+        initial.push(selected);
+        return await group(message, groups, selected);
+      };
+      await runWizard(runtime.session, repository.root, back.ui, "test", { surroundings: options.surroundings });
+      expect(initial[0]).toContain("verification-profile:go-quality");
+      expect(initial[0]).not.toContain("verification-profile:rust-quality");
+      expect(await readFile(join(repository.root, ".railguard/project.yaml"), "utf8")).not.toContain("scope:");
+    } finally {
+      await Promise.all([runtime.dispose(), repository.cleanup()]);
+    }
+  }, 60_000);
+
+  it("says at once when the folder is not the root of a repository", async () => {
+    const repository = await createTempRepository({ "inner/README.md": "# Inner\n" });
+    const runtime = await createInteractionRuntime({ executableProbe: probe });
+    const inner = join(repository.root, "inner");
+    const open = async (root: string, answers: Answer[]) => {
+      const script = scriptedUi(answers);
+      await runWizard(runtime.session, root, script.ui, "test", { surroundings: () => surroundingsOf(root) });
+      return script.prompts;
+    };
+    try {
+      expect(await open(repository.root, [{ select: "quit" }])).toEqual([expect.stringContaining("Run git init in it")]);
+      await execute("git", ["init", "--quiet", repository.root]);
+      expect(await open(inner, [{ select: "quit" }])).toEqual([expect.stringContaining("Run railguard in ")]);
+      expect(await open(repository.root, [{ select: "rescan" }, { select: "quit" }])).toHaveLength(2);
     } finally {
       await Promise.all([runtime.dispose(), repository.cleanup()]);
     }
@@ -376,7 +512,7 @@ describe("interactive wizard", () => {
       { select: "quit" },
     ]);
     try {
-      await runWizard(runtime.session, repository.root, script.ui, "test", engines);
+      await runWizard(runtime.session, repository.root, script.ui, "test", { engines });
 
       expect(removed).toEqual([["0.1.0"]]);
       expect(script.prompts).toContain("Remove 0.1.0 (1.0 MB)?");

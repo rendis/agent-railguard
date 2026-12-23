@@ -118,8 +118,11 @@ export interface DoctorResult {
 
 export interface RailguardCases {
   catalog(): Promise<CatalogLoadResult>;
-  /** With `below`, scans to configure the repositories below, which use those languages. */
-  scan(root: string, below?: readonly LanguageId[]): Promise<ScanResult>;
+  /**
+   * With `below`, scans to configure the repositories below, which use those languages, or with
+   * null this repository alone. Without it the current configuration decides.
+   */
+  scan(root: string, below?: readonly LanguageId[] | null): Promise<ScanResult>;
   recommendations(scan: ScanResult): Promise<RecommendationSet>;
   resolve(
     scan: ScanResult,

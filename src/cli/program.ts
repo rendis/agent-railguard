@@ -27,8 +27,11 @@ import {
 } from "./options.js";
 import { installedBinary, runSelfUpdate } from "./self-update.js";
 
-/** The railguard command with every subcommand registered; the entrypoint adds the wizard and runs it. */
-export function createProgram(): Command {
+/**
+ * The railguard command with every subcommand registered. The entrypoint adds the wizard, which
+ * `chooseRepositories` opens to configure the repositories below, and runs it.
+ */
+export function createProgram(chooseRepositories: () => Promise<void>): Command {
   const program = new Command()
     .name("railguard")
     .description("Configure an AI-assisted development environment for this repository")
@@ -73,14 +76,19 @@ export function createProgram(): Command {
       .option("--set <assignments...>", "component input assignment COMPONENT.INPUT=JSON")
       .option("--plan-only", "review without applying", false)
       .option("--yes", "approve and apply the exact generated plan", false),
-  ).action(async (_options, command) => {
+  ).action(async (given: Readonly<Record<string, unknown>>, command: Command) => {
+    // Alone in a terminal it asks for the rest.
+    if (given.repositories === true && process.stdin.isTTY && process.stdout.isTTY &&
+      ["recommended", "add", "harness", "set", "planOnly", "yes"].every((name) => !given[name])) {
+      return await chooseRepositories();
+    }
     await invoke("init", command, (options) => {
       const repositories = parseRepositories(options.repositories);
       const recommended = Boolean(options.recommended) || (repositories?.length ?? 0) > 0;
       const add = parseRefs(options.add);
       const setInputs = parseAssignments(options.set);
-      if (!recommended && add.length === 0 && setInputs.length === 0) {
-        throw new CommandInputError("init requires --recommended, --add, --set or --repositories with languages");
+      if (!recommended && repositories === undefined && add.length === 0 && setInputs.length === 0) {
+        throw new CommandInputError("init requires --recommended, --add, --set or --repositories");
       }
       return {
         command: "init",

@@ -1,3 +1,4 @@
+import { surroundingsOf } from "./surroundings.js";
 import { blockedRepositoryView, repositoryView } from "../interaction/session-views.js";
 import type { InteractionRuntime } from "../interaction/interaction-session.js";
 import type { InteractionSnapshot } from "../interaction/model.js";
@@ -59,6 +60,30 @@ export type ProductCommandRequest =
   | { readonly command: "catalog-show"; readonly ref: ComponentRef }
   | { readonly command: "doctor"; readonly root: string };
 
+/**
+ * A folder of repositories configured as one checks nothing, and looks installed. The command that
+ * was meant is known from the repositories themselves.
+ */
+async function rejectWrongScope(
+  snapshot: InteractionSnapshot,
+  request: Extract<ProductCommandRequest, { readonly command: "init" }>,
+): Promise<void> {
+  if (snapshot.repository?.management !== "uninitialized" || snapshot.repository.languages.length > 0) return;
+  const languageOf = (ref: ComponentRef) => snapshot.catalog.find((item) => item.ref === ref)?.languages ?? [];
+  const empty = request.repositories !== undefined && !request.recommended && request.add.length === 0;
+  const own = request.repositories === undefined &&
+    (request.recommended || request.add.some((ref) => languageOf(ref).length > 0));
+  if (!empty && !own) return;
+  const { below } = await surroundingsOf(request.root);
+  if (own && below.length === 0) return;
+  const languages = [...new Set(below.flatMap((repository) => repository.languages))].sort(compareUtf8);
+  throw new CommandInputError(
+    own ? `This folder has no code of its own, only repositories below it: ${below.map(({ path }) => path).join(", ")}.`
+      : "--repositories needs the languages of the repositories below.",
+    `Run railguard init --repositories ${languages.join(" ") || "<languages>"} --harness ${request.targets.join(" ") || "<harnesses>"} --yes.`,
+  );
+}
+
 export async function runProductCommand(
   runtime: InteractionRuntime,
   request: ProductCommandRequest,
@@ -82,6 +107,7 @@ export async function runProductCommand(
       if (unknown.length > 0) {
         throw new CommandInputError(`Unknown language: ${unknown.join(", ")}. Use ${[...languages].sort(compareUtf8).join(", ")}.`);
       }
+      await rejectWrongScope(snapshot, request);
       if (snapshot.repository?.management === "uninitialized" && !request.targets.length) {
         throw new CommandInputError("Specify --harness for the first initialization.");
       }

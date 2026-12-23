@@ -193,8 +193,8 @@ export type InteractionEvent =
   | { readonly type: "receipt"; readonly receipt: ReceiptView; readonly repository?: RepositoryView };
 
 export type InteractionAction =
-  /** With `below`, scans to configure the repositories below, which use those languages. */
-  | { readonly type: "scan"; readonly root: string; readonly below?: readonly LanguageId[] }
+  /** `below` chooses what to configure: the repositories below, with their languages, or null for this one. */
+  | { readonly type: "scan"; readonly root: string; readonly below?: readonly LanguageId[] | null }
   | { readonly type: "show-overview" }
   | {
       readonly type: "replace-draft";

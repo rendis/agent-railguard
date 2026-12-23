@@ -5,6 +5,7 @@ import type {
   InteractionSnapshot,
 } from "../interaction/model.js";
 import type { ComponentRef, HarnessTargetId, LanguageId } from "../domain/shared/types.js";
+import type { Surroundings } from "../interaction/surroundings.js";
 import { compareUtf8 } from "../shared/compare-utf8.js";
 import {
   engineRows,
@@ -21,6 +22,7 @@ import {
   exitSummary,
   families,
   familyTitle,
+  nextSteps,
   planReview,
   receiptSummary,
   scanDetails,
@@ -78,11 +80,20 @@ export interface WizardUi {
 type MenuAction =
   | "configure"
   | "configure-below"
+  | "configure-own"
   | "details"
   | "remove-all"
   | "rescan"
   | "versions"
   | "quit";
+
+export interface WizardOptions {
+  readonly engines?: EngineVersions;
+  /** What is around the folder. Without it the wizard offers every configuration. */
+  readonly surroundings?: () => Promise<Surroundings>;
+  /** Goes straight to configuring the repositories below the folder, and ends when that is done. */
+  readonly repositories?: boolean;
+}
 
 /**
  * Linear interactive flow over the same interaction session the CLI uses: scan, choose
@@ -93,10 +104,11 @@ export async function runWizard(
   root: string,
   ui: WizardUi,
   version: string,
-  engines?: EngineVersions,
+  options: WizardOptions = {},
 ): Promise<InteractionSnapshot> {
   ui.intro(`Railguard ${version}`);
-  const scan = async (below?: readonly LanguageId[]) => {
+  let around = null as Surroundings | null;
+  const scan = async (below?: readonly LanguageId[] | null) => {
     const snapshot = await withProgress(ui, session, "Scanning the repository", {
       type: "scan", root, ...(below === undefined ? {} : { below }),
     });
@@ -107,62 +119,90 @@ export async function runWizard(
     }
     return snapshot;
   };
-  let snapshot = await scan();
+  const look = async () => {
+    around = await options.surroundings?.() ?? null;
+    return await scan();
+  };
+  let snapshot = await look();
   let lastReceipt: InteractionSnapshot["receipt"] = null;
   for (;;) {
-    const action = snapshot.phase === "blocked"
-      ? await ui.select("The repository cannot be configured yet.", [
-          { value: "rescan", label: "Scan again" },
-          { value: "quit", label: "Quit" },
-        ] as const)
-      : await ui.select("What do you want to do?", menu(snapshot, engines !== undefined), { quitKey: true });
+    const obstacle = snapshot.phase === "blocked" ? "The repository cannot be configured yet." : around?.obstacle ?? null;
+    // Asked for the repositories below, nothing else is offered until they are configured.
+    const guided = options.repositories === true && obstacle === null && snapshot.repository?.scope !== "repositories";
+    const action = guided ? "configure-below"
+      : obstacle !== null
+        ? await ui.select(obstacle, [
+            { value: "rescan", label: "Scan again" },
+            { value: "quit", label: "Quit" },
+          ] as const, { quitKey: true })
+        : await ui.select("What do you want to do?", menu(snapshot, around, options.engines !== undefined), { quitKey: true });
     if (action === null || action === "quit") break;
     if (action === "details") {
       ui.note(scanDetails(snapshot), "Scan details");
     } else if (action === "rescan") {
-      snapshot = await scan();
+      snapshot = await look();
     } else if (action === "versions") {
-      if (engines !== undefined) await manageVersions(ui, engines);
+      if (options.engines !== undefined) await manageVersions(ui, options.engines);
+    } else if (action === "remove-all") {
+      const removed = await removeEverything(session, ui, snapshot);
+      if (removed?.receipt) {
+        lastReceipt = removed.receipt;
+        snapshot = await look();
+      }
     } else {
+      const switched = action !== "configure";
       if (action === "configure-below") {
-        const languages = await pickLanguages(ui, snapshot);
-        if (languages === null) continue;
+        const languages = await pickLanguages(ui, snapshot, around);
+        if (languages === null) {
+          if (guided) break;
+          continue;
+        }
         snapshot = await scan(languages);
-        if (snapshot.phase === "blocked") continue;
-      } else if (action === "configure" && !isManaged(snapshot) && snapshot.repository?.scope === "repositories") {
-        snapshot = await scan();
+      } else if (action === "configure-own") {
+        snapshot = await scan(null);
       }
-      const applied = action === "remove-all"
-        ? await removeEverything(session, ui, snapshot)
-        : await configure(session, ui, snapshot);
-      if (applied?.receipt) {
-        lastReceipt = applied.receipt;
-        snapshot = await scan();
-      }
+      if (snapshot.phase === "blocked") continue;
+      const applied = await configure(session, ui, snapshot, switched);
+      if (applied?.receipt) lastReceipt = applied.receipt;
+      const ready = applied?.receipt?.result === "succeeded" && snapshot.repository?.scope === "repositories";
+      const done = guided && applied?.receipt != null;
+      // A choice that was not applied leaves the configuration, and what the menu offers, as it was.
+      if (!done && (switched || applied?.receipt)) snapshot = await look();
+      if (ready) ui.note(nextSteps(around), "Next steps");
+      if (done) break;
     }
   }
   ui.outro(exitSummary(lastReceipt));
   return snapshot;
 }
 
-function isManaged(snapshot: InteractionSnapshot): boolean {
-  return snapshot.repository?.management !== "uninitialized";
-}
-
-function menu(snapshot: InteractionSnapshot, versions: boolean): Choice<MenuAction>[] {
-  const own: Choice<MenuAction> = {
-    value: "configure", label: "Configure this repository", hint: "choose components, then harnesses, then review",
-  };
-  const below: Choice<MenuAction> = {
-    value: "configure-below", label: "Configure the repositories below this folder", hint: "one configuration checks them all",
-  };
-  const choices: Choice<MenuAction>[] = isManaged(snapshot)
-    ? [
-        { value: "configure", label: "Change components or harnesses" },
-        { value: "remove-all", label: "Remove everything Railguard manages" },
-      ]
+/** Offers what fits the folder: its own code, the repositories below it, or both when it can hold either. */
+function menu(snapshot: InteractionSnapshot, around: Surroundings | null, versions: boolean): Choice<MenuAction>[] {
+  const code = (snapshot.repository?.languages.length ?? 0) > 0;
+  const below = around?.below ?? [];
+  const fits = { own: code || below.length === 0, below: around === null || !code || below.length > 0 };
+  const names = below.map(({ path }) => path);
+  const found = names.length === 0 ? "one configuration checks them all"
+    : names.slice(0, 3).join(", ") + (names.length > 3 ? ` and ${names.length - 3} more` : "");
+  const choices: Choice<MenuAction>[] = [];
+  if (snapshot.repository?.management !== "uninitialized") {
+    choices.push({ value: "configure", label: "Change components or harnesses" });
+    if (snapshot.repository?.scope === "repositories") {
+      if (code) choices.push({ value: "configure-own", label: "Configure this repository instead of the ones below" });
+    } else if (around !== null && fits.below) {
+      choices.push({ value: "configure-below", label: "Configure the repositories below instead of this folder", hint: found });
+    }
+    choices.push({ value: "remove-all", label: "Remove everything Railguard manages" });
+  } else {
+    if (fits.own) {
+      choices.push({
+        value: "configure", label: "Configure this repository",
+        hint: around?.above ? `replaces here the configuration of ${around.above}` : "choose components, then harnesses, then review",
+      });
+    }
     // A folder without code of its own is more likely to hold other repositories.
-    : (snapshot.repository?.languages.length ?? 0) > 0 ? [own, below] : [below, own];
+    if (fits.below) choices.splice(code ? 1 : 0, 0, { value: "configure-below", label: "Configure the repositories below this folder", hint: found });
+  }
   choices.push(
     { value: "details", label: "Show scan details" },
     { value: "rescan", label: "Scan again" },
@@ -172,12 +212,21 @@ function menu(snapshot: InteractionSnapshot, versions: boolean): Choice<MenuActi
   return choices;
 }
 
-async function pickLanguages(ui: WizardUi, snapshot: InteractionSnapshot): Promise<LanguageId[] | null> {
+async function pickLanguages(
+  ui: WizardUi,
+  snapshot: InteractionSnapshot,
+  around: Surroundings | null,
+): Promise<LanguageId[] | null> {
   const languages = [...new Set(snapshot.catalog.flatMap((item) => item.languages))].sort(compareUtf8);
+  const using = (language: LanguageId) =>
+    (around?.below ?? []).filter((repository) => repository.languages.includes(language)).map(({ path }) => path);
   return await ui.multiselect(
     "Which languages do the repositories below use? (Space toggles, Enter confirms)",
-    languages.map((language) => ({ value: language, label: language })),
-    [],
+    languages.map((language) => {
+      const found = using(language);
+      return { value: language, label: language, ...(found.length === 0 ? {} : { hint: `found in ${found.slice(0, 3).join(", ")}` }) };
+    }),
+    languages.filter((language) => using(language).length > 0),
   );
 }
 
@@ -185,9 +234,10 @@ async function configure(
   session: InteractionSession,
   ui: WizardUi,
   scanned: InteractionSnapshot,
+  switched: boolean,
 ): Promise<InteractionSnapshot | null> {
   const managed = scanned.repository?.management !== "uninitialized";
-  const picked = await pickComponents(ui, scanned, "family");
+  const picked = await pickComponents(ui, scanned, "family", switched);
   if (picked === null) return null;
   let snapshot = await replaceSelections(session, scanned, picked);
   for (;;) {
@@ -283,10 +333,19 @@ async function pickComponents(
   ui: WizardUi,
   snapshot: InteractionSnapshot,
   mode: "family" | "search",
+  switched = false,
 ): Promise<ComponentRef[] | null> {
-  const initial = snapshot.repository?.management === "uninitialized"
-    ? snapshot.recommendations.map(({ ref }) => ref)
-    : snapshot.repository?.installedDirectSelections ?? [];
+  const recommend = switched || snapshot.repository?.management === "uninitialized";
+  // A repository runs its own checks on its own code. A folder can keep what it had for other languages.
+  const code = snapshot.repository?.scope === "repository" && switched ? snapshot.repository.languages : null;
+  const fits = (ref: ComponentRef) => {
+    const languages = snapshot.catalog.find((item) => item.ref === ref)?.languages ?? [];
+    return code === null || languages.length === 0 || languages.some((language) => code.includes(language));
+  };
+  const initial = [
+    ...(snapshot.repository?.installedDirectSelections ?? []).filter(fits),
+    ...(recommend ? snapshot.recommendations.map(({ ref }) => ref) : []),
+  ];
   const selected = snapshot.draft?.directSelections ?? initial;
   const catalog = snapshot.catalog;
   const choice = (item: CatalogItemView): Choice<ComponentRef> => ({
@@ -313,15 +372,20 @@ async function pickTargets(ui: WizardUi, snapshot: InteractionSnapshot): Promise
   const harnesses = [...(snapshot.repository?.harnesses ?? [])].sort(
     (left, right) => Number(right.detected) - Number(left.detected) || left.id.localeCompare(right.id),
   );
-  return await ui.multiselect(
-    "Configure these harnesses (Space toggles, Enter confirms)",
-    harnesses.map((harness) => ({
-      value: harness.id,
-      label: harness.id,
-      hint: harness.detected ? `detected ${firstLine(harness.version)}`.trim() : "not detected",
-    })),
-    snapshot.draft?.targets ?? [],
-  );
+  const skills = snapshot.draft?.components.some(({ ref }) => ref.startsWith("skill:")) ?? false;
+  for (;;) {
+    const targets = await ui.multiselect(
+      "Configure these harnesses (Space toggles, Enter confirms)",
+      harnesses.map((harness) => ({
+        value: harness.id,
+        label: harness.id,
+        hint: harness.detected ? `detected ${firstLine(harness.version)}`.trim() : "not detected",
+      })),
+      snapshot.draft?.targets ?? [],
+    );
+    if (targets === null || targets.length > 0 || !skills) return targets;
+    ui.warn("Select at least one harness with Space: without one, the selected skills are not installed.");
+  }
 }
 
 async function showComponentInformation(ui: WizardUi, snapshot: InteractionSnapshot): Promise<void> {

@@ -23,7 +23,7 @@ describe("production CLI contract: shared policy", () => {
       return { code: failure.code ?? 70, output: (failure.stdout ?? "") + (failure.stderr ?? "") };
     }
   };
-  const repository = async (name: string, files: Record<string, string>) => {
+  const repository = async (name: string, files: Record<string, string>, connection = "") => {
     const root = join(hub, ".work", "case", name);
     for (const [path, content] of Object.entries(files)) await write(join(root, path), content);
     await git(root, "init", "-q", "-b", "main");
@@ -31,7 +31,8 @@ describe("production CLI contract: shared policy", () => {
     expect((await git(root, "commit", "-qm", "start")).code).toBe(0);
     await git(root, "switch", "-qc", "feature");
     const connected = await cli(["connect", root], environment);
-    expect(connected, connected.stderr).toMatchObject({ code: 0, stdout: `${root}: checked on pre-commit and pre-push by the Railguard of ${hub}.\n` });
+    expect(connected, connected.stderr).toMatchObject({ code: 0, stdout: expect.stringContaining(`${root}: checked on pre-commit and pre-push by the Railguard of ${hub}.\n`) as string });
+    if (connection === "") expect(connected.stdout).not.toContain("WARNING");
     return root;
   };
   const draft = (name: string, ...lines: string[]) => name === "hub"
@@ -296,6 +297,41 @@ describe("production CLI contract: shared policy", () => {
       expect((await connect(join(outside, "missing"))).code).toBe(2);
     } finally {
       await rm(outside, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("says at connection that its commits are blocked or that a language has no checks", async () => {
+    const root = await repository("mixed", { ...goModule, "tool/pyproject.toml": "[project]\nname = \"tool\"\nversion = \"1\"\n" }, "checked");
+    const connect = async () => (await cli(["connect", root], environment)).stdout;
+    expect(await connect()).toContain(`WARNING: nothing checks its python code. To add those checks, run in ${hub}: railguard init --repositories python --yes`);
+    await draft("mixed", "  - ref: verification-profile:python-quality");
+    const uncommitted = await connect();
+    expect(uncommitted).toContain("Its commits are blocked for now.");
+    expect(uncommitted).toContain("WARNING: nothing checks its go code.");
+    await policy("mixed", "  - ref: verification-profile:python-quality");
+    expect(await connect()).toContain(`nothing checks its go code. To add those checks, edit ${join(hub, ".railguard/repositories/mixed.yaml")}`);
+  }, 90_000);
+
+  it("refuses to configure a folder of repositories as if it were one", async () => {
+    const folder = await realpath(await mkdtemp(join(tmpdir(), "railguard-folder-")));
+    const init = async (...args: string[]) => await cli(["init", ...args, "--harness", "codex", "--yes", "--cwd", folder], environment);
+    try {
+      for (const [path, content] of Object.entries(goModule)) await write(join(folder, "repos/payments", path), content);
+      await git(folder, "init", "-q");
+      await git(join(folder, "repos/payments"), "init", "-q");
+      for (const wrong of [["--recommended"], ["--add", "verification-profile:go-quality"]]) {
+        const refused = await init(...wrong);
+        expect(refused.code).toBe(2);
+        expect(refused.stdout).toContain("only repositories below it: repos/payments.");
+        expect(refused.stdout).toContain("Run railguard init --repositories go --harness codex --yes.");
+      }
+      const unnamed = await init("--repositories");
+      expect(unnamed.code).toBe(2);
+      expect(unnamed.stdout).toContain("Run railguard init --repositories go --harness codex --yes.");
+      await expect(stat(join(folder, ".railguard"))).rejects.toMatchObject({ code: "ENOENT" });
+      expect((await init("--repositories", "go")).code).toBe(0);
+    } finally {
+      await rm(folder, { recursive: true, force: true });
     }
   }, 60_000);
 

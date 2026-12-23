@@ -128,7 +128,7 @@ class DefaultInteractionSession implements InteractionSession {
     return this.#snapshot;
   }
 
-  async #scanRepository(root: string, below?: readonly LanguageId[]): Promise<InteractionSnapshot> {
+  async #scanRepository(root: string, below?: readonly LanguageId[] | null): Promise<InteractionSnapshot> {
     this.#cancellationRequested = false;
     this.#scan = null;
     this.#plan = null;
