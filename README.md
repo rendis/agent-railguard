@@ -20,7 +20,7 @@ the testing skills to make that decision explicit before touching the code.
 
 | Station | What happens in the Go service |
 | --- | --- |
-| [01 Install](https://rendis.github.io/agent-railguard/#workflow) | The Go pack installs skills, Change Guard and Git hooks. |
+| [01 Install](https://rendis.github.io/agent-railguard/#workflow) | The Go pack installs skills, Change Guard, the secret check and Git hooks. |
 | [02 Define](https://rendis.github.io/agent-railguard/#define) | Refund **45** on a paid order of **50**. Reject an unpaid order. |
 | [03 Implement](https://rendis.github.io/agent-railguard/#implement) | The new test fails with **50**. The agent fixes the calculation and the test passes. |
 | [04 Detect](https://rendis.github.io/agent-railguard/#detect) | **Commit blocked.** The patch also disables `errcheck` in a protected file. |
@@ -73,13 +73,50 @@ For guidance alone, select skills explicitly with `--add skill:NAME`.
 If verification reports `verification.project.uninitialized`
 or no selected profile, [select a verification profile](docs/cli.md#initialize-and-manage).
 
+## Many repositories, one setup
+
+If you work with several repositories inside one folder, configure Railguard there once.
+The folder must be a Git repository that ignores the checkouts, and it needs Git 2.54 or later.
+
+```bash
+railguard init --repositories go typescript --harness codex --plan-only
+```
+
+Applied with `--yes`, each commit and push in those repositories runs the checks for the
+languages it has, and looks for secrets. Nothing is written to their files. Commit the
+configuration to start: until then their commits are blocked. After cloning another
+repository, run `railguard connect`. A push checks the outgoing change, so failures that a
+repository already had elsewhere do not stop it.
+
+A repository with its own Railguard keeps its own rules, and you can change a value, such as
+coverage, for just one. See [how a shared policy works](docs/guardrails.md#share-one-policy-across-repositories).
+
+## What it can check
+
+Choose what fits each project. No model decides a result: your project's own tools do, or a
+fixed rule.
+
+| Check | What it stops | Stacks |
+| --- | --- | --- |
+| Quality | Format, lint, type and test failures | Go, TypeScript, Python, Java, Rust |
+| Assurance | Changed lines without coverage and dependencies with known vulnerabilities | Go, TypeScript, Python, Java, Rust |
+| Mutation | Changed lines that can break without a test noticing | Go, TypeScript, Java, Rust |
+| End to end | A service suite that fails or runs no test | Go, TypeScript, Python, Java, Rust |
+| Architecture | Imports that cross a layer | Go, or your project's own boundary tests |
+| Change Guard | Edits to protected files. It also warns of deleted tests and large changes | Any |
+| Secret Guard | A key or token in a commit. It scans on your machine and sends nothing | Any |
+
+TypeScript also has dead code and CSS checks, and Go has fuzzing. See
+[the native checks by stack](docs/guardrails.md#native-checks-by-stack) and
+[how to accept a false alarm](docs/guardrails.md#change-and-secret-checks).
+
 ## When checks run
 
 | When | What runs |
 | --- | --- |
 | While editing | `railguard check` runs fast checks on changes. |
 | Before delivery | `railguard verify` adds whole-repository checks and any configured local ecosystem tests. |
-| With hooks enabled | Pre-commit checks staged changes. Pre-push verifies a clean HEAD against the destination. |
+| With hooks enabled | Pre-commit checks staged changes. Pre-push verifies a clean HEAD: the whole repository, or only the outgoing change below a shared folder. |
 | In CI (optional) | The generated `.railguard/verify.sh verify` repeats the service checks without downloading Railguard. |
 
 A ready setup means the inputs are in place. Run the checks to see what passes.
