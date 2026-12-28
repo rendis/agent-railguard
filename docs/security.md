@@ -54,7 +54,9 @@ IDs supplied by Git.
 The secret guard, which is optional in a repository and recommended for a folder of
 repositories, downloads pinned Betterleaks from GitHub into the
 Railguard tools cache. It checks the archive against a pinned SHA-256 digest and
-checks the executable on every use. Scanning runs locally with live validation
+checks the executable on every use. The binary trusts the public certificate
+authorities and those installed in the system, so it also works behind a company proxy that
+signs its own certificates. Scanning runs locally with live validation
 disabled. Reports hide secret values but can identify files and commits, and give the
 SHA-256 of each value as its fingerprint.
 Only the base supplies ignore rules. Treat a committed credential as exposed

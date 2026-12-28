@@ -39,7 +39,8 @@ try {
     const outfile = join(outdir, name);
     execFileSync(
       "bun",
-      ["build", "--compile", `--target=bun-${os}-${arch}`, resolve("dist/cli.js"), "--outfile", outfile],
+      // A company that inspects its traffic installs its own certificate in the system. Bun trusts only the public ones.
+      ["build", "--compile", "--compile-exec-argv=--use-system-ca", `--target=bun-${os}-${arch}`, resolve("dist/cli.js"), "--outfile", outfile],
       { stdio: "inherit", cwd: scratch },
     );
     const digest = createHash("sha256").update(await readFile(outfile)).digest("hex");
