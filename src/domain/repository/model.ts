@@ -85,9 +85,17 @@ export interface ProjectUnitContribution {
   readonly dependsOn?: readonly RelativePosixPath[];
 }
 
+/** A manifest beside source of its language that could not be read, so its project is unknown. */
+export interface UnreadableProject {
+  readonly language: LanguageId;
+  readonly path: RelativePosixPath;
+  readonly reason: string;
+}
+
 export interface StackAssessment {
   readonly contributions: readonly ProjectUnitContribution[];
   readonly diagnostics: readonly Diagnostic[];
+  readonly unreadable?: readonly UnreadableProject[];
 }
 
 export interface StackAdapter {
@@ -108,6 +116,7 @@ export interface ProjectUnit {
 export interface StackDiscovery {
   readonly projectUnits: readonly ProjectUnit[];
   readonly diagnostics: readonly Diagnostic[];
+  readonly unreadable: readonly UnreadableProject[];
 }
 
 export interface RepositoryAssessmentResult extends StackDiscovery {

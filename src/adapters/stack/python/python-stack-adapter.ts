@@ -4,6 +4,7 @@ import type {
   StackSnapshot,
   StackAdapter,
   StackAssessment,
+  UnreadableProject,
 } from "../../../domain/repository/model.js";
 import {
   compareDiagnostics,
@@ -13,6 +14,7 @@ import {
   type Diagnostic,
   type RelativePosixPath,
 } from "../../../domain/shared/types.js";
+import { errorMessage } from "../../../shared/error-message.js";
 
 const python = languageId("python");
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -31,7 +33,8 @@ export class PythonStackAdapter implements StackAdapter {
 
     const diagnostics: Diagnostic[] = [];
     const contributions: StackAssessment["contributions"][number][] = [];
-    const names = new Map<string, RelativePosixPath>();
+    const unreadable: UnreadableProject[] = [];
+    const names = new Map<string, RelativePosixPath[]>();
     const requires = new Map<RelativePosixPath, readonly string[]>();
     const nearestRoot = (path: string) => {
       const parts = path.split("/");
@@ -41,20 +44,23 @@ export class PythonStackAdapter implements StackAdapter {
       }
       return undefined;
     };
+    const sources = new Set(files.filter(({ path }) => path.endsWith(".py")).map(({ path }) => nearestRoot(path)));
     for (const root of [...roots].sort(compareUtf8)) {
       const pyproject = pyprojects.find((entry) => rootOf(entry.path) === root);
       if (pyproject !== undefined) {
-        let source: string;
         try {
-          source = decoder.decode((await snapshot.read(pyproject.path, 1024 * 1024)).bytes.copy());
+          const source = decoder.decode((await snapshot.read(pyproject.path, 1024 * 1024)).bytes.copy());
           if (source.trim().length === 0) throw new Error("pyproject.toml is empty");
+          const metadata = projectMetadata(source);
+          if (metadata.name !== undefined) names.set(metadata.name, [...(names.get(metadata.name) ?? []), root]);
+          requires.set(root, metadata.requires);
         } catch (error) {
           diagnostics.push(invalidMarker(pyproject.path, error));
+          if (sources.has(root)) {
+            unreadable.push(Object.freeze({ language: python, path: pyproject.path, reason: errorMessage(error).split("\n")[0]! }));
+          }
           continue;
         }
-        const metadata = projectMetadata(source);
-        if (metadata?.name !== undefined) names.set(metadata.name, root);
-        requires.set(root, metadata?.requires ?? []);
       }
       const manifests = files
         .filter((entry) => {
@@ -109,21 +115,17 @@ export class PythonStackAdapter implements StackAdapter {
         return dependsOn.length === 0 ? contribution : Object.freeze({ ...contribution, dependsOn: Object.freeze([...new Set(dependsOn)].sort(compareUtf8)) });
       })),
       diagnostics: Object.freeze(diagnostics.sort(compareDiagnostics)),
+      ...(unreadable.length === 0 ? {} : { unreadable: Object.freeze(unreadable) }),
     });
   }
 }
 
 /**
  * A pyproject's normalized project name and the names of its requirements (dependencies, optional
- * dependencies and PEP 735 dependency groups); null when it is not valid TOML.
+ * dependencies and PEP 735 dependency groups). It throws when the file is not valid TOML.
  */
-function projectMetadata(source: string): { name?: string; requires: string[] } | null {
-  let document: Record<string, unknown>;
-  try {
-    document = parse(source);
-  } catch {
-    return null;
-  }
+function projectMetadata(source: string): { name?: string; requires: string[] } {
+  const document: Record<string, unknown> = parse(source);
   const table = (value: unknown): Record<string, unknown> => (value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {});
   const project = table(document.project);
   const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
@@ -173,7 +175,7 @@ function invalidMarker(path: RelativePosixPath, error: unknown): Diagnostic {
     phase: "assessment",
     subjects: Object.freeze([]),
     location: Object.freeze({ path }),
-    message: "A pyproject.toml marker could not be read as bounded UTF-8.",
+    message: "A pyproject.toml marker could not be read as bounded TOML.",
     evidence: Object.freeze([error instanceof Error ? error.message : String(error)]),
     impact: "That Python root is omitted from recommendations; manual selection remains available.",
     action: "Correct the project marker to enable Python recommendations for this root.",

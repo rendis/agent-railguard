@@ -28,6 +28,18 @@ describe.concurrent("production CLI contract: connection of the repositories bel
     }
   };
   const run = (root: string, ...args: string[]) => cli([...args, "--cwd", root], environment);
+  /** Whether a push of an edit that the policy blocks gets through to a new remote. */
+  const push = async (root: string) => {
+    const remote = await realpath(await mkdtemp(join(tmpdir(), "railguard-remote-")));
+    folders.push(remote);
+    await git(remote, "init", "-q", "--bare", "-b", "main");
+    expect((await git(root, "push", "-q", "--no-verify", remote, "main")).code).toBe(0);
+    await writeFile(join(root, "vitest.config.ts"), "export default { test: {} };\n");
+    await git(root, "commit", "-qam", "loosen", "--no-verify");
+    const { code } = await git(root, "push", "-q", remote, "main");
+    await git(root, "reset", "-q", "--hard", "HEAD~1");
+    return code === 0;
+  };
   /** Commits an edit that the policy blocks, and takes it back. */
   const commit = async (root: string) => {
     await writeFile(join(root, "vitest.config.ts"), "export default { test: {} };\n");
@@ -142,6 +154,113 @@ describe.concurrent("production CLI contract: connection of the repositories bel
     expect((await run(hub, "connect", "--off")).code).toBe(0);
     expect((await commit(root)).blocked).toBe(false);
   }, 60_000);
+
+  // The folder can be on any branch when someone connects, and a connection outlives that branch.
+  it.each<[string, [commits: boolean, pushes: boolean], string]>([
+    ["turns pre-commit off", [true, false], "  - ref: verification-profile:change-guard\n  - ref: git-gate:pre-commit-check\n    disabled: true\n"],
+    ["turns pre-push off", [false, true], "  - ref: verification-profile:change-guard\n  - ref: git-gate:pre-push-verify-changed\n    disabled: true\n"],
+    ["turns both hooks off", [true, true], "  - ref: verification-profile:change-guard\n  - ref: git-gate:pre-commit-check\n    disabled: true\n  - ref: git-gate:pre-push-verify-changed\n    disabled: true\n"],
+    ["only installs skills", [true, true], "  - ref: skill:testing\n"],
+  ])("follows the configuration the folder has at each commit, also after a branch that %s", async (_name, [commits, pushes], selections) => {
+    const { folder, govern, repository } = await workspace();
+    const hub = await govern("hub");
+    const app = await repository("hub/work/app");
+    const late = await repository("hub/work/late");
+    await git(folder, "init", "-q", "--bare", "hub.git");
+    await git(hub, "remote", "add", "origin", join(folder, "hub.git"));
+    expect((await git(hub, "push", "-q", "--no-verify", "-u", "origin", "main")).code).toBe(0);
+    expect((await run(hub, "connect", "work/app")).code).toBe(0);
+    const file = join(hub, ".railguard/project.yaml");
+    const reviewed = await readFile(file, "utf8");
+    const checked = async (...roots: string[]) => {
+      for (const root of roots) {
+        expect(await commit(root), root).toMatchObject({ blocked: true });
+        expect(await push(root), root).toBe(false);
+      }
+    };
+
+    await git(hub, "switch", "-qc", "next");
+    await writeFile(file, `${reviewed.slice(0, reviewed.indexOf("selections:"))}selections:\n${selections}`);
+    const sync = await run(hub, "sync", "--yes");
+    expect(sync.stdout + sync.stderr).toContain("Its commits are blocked for now.");
+    await checked(app, late);
+    await git(hub, "add", ".");
+    expect((await git(hub, "commit", "-qm", "next", "--no-verify")).code).toBe(0);
+    await run(hub, "connect");
+    await checked(app, late);
+    await git(hub, "switch", "-q", "main");
+    await checked(app, late);
+
+    // Reviewed, it is a decision: the hook lets the commit through, and main going back needs no connection.
+    await git(hub, "merge", "-q", "next");
+    expect((await git(hub, "push", "-q", "--no-verify")).code).toBe(0);
+    for (const root of [app, late]) {
+      expect(await commit(root), root).toMatchObject({ blocked: !commits });
+      expect(await push(root), root).toBe(pushes);
+    }
+    await git(hub, "revert", "--no-edit", "HEAD");
+    await git(hub, "commit", "-q", "--amend", "--no-verify", "--no-edit");
+    expect((await git(hub, "push", "-q", "--no-verify")).code).toBe(0);
+    await checked(app, late);
+  }, 180_000);
+
+  it("does not let a commit turn off the hook that judges it", async () => {
+    const { repository } = await workspace();
+    const root = await repository("own");
+    expect((await run(root, "init", "--add", "verification-profile:change-guard", "--harness", "codex", "--yes")).code).toBe(0);
+    await git(root, "add", ".");
+    expect((await git(root, "commit", "-qm", "railguard", "--no-verify")).code).toBe(0);
+    const file = join(root, ".railguard/project.yaml");
+    await writeFile(file, `${await readFile(file, "utf8")}  - ref: git-gate:pre-commit-check\n    disabled: true\n`);
+    expect((await run(root, "sync", "--yes")).code).toBe(0);
+    await writeFile(join(root, "vitest.config.ts"), "export default { test: {} };\n");
+    await git(root, "add", ".");
+    expect((await git(root, "commit", "-qm", "loosen")).code).not.toBe(0);
+    await git(root, "checkout", "-q", "HEAD", "--", "vitest.config.ts");
+    expect((await git(root, "commit", "-qm", "off", "--no-verify")).code).toBe(0);
+    expect(await commit(root)).toMatchObject({ blocked: false });
+  }, 60_000);
+
+  it("leaves alone what a removed configuration did not check", async () => {
+    const { folder, govern, repository } = await workspace();
+    const hub = await govern("hub");
+    const app = await repository("hub/work/app");
+    const off = await repository("hub/work/off");
+    const own = await repository("hub/work/own");
+    expect((await run(own, "init", "--add", "verification-profile:change-guard", "--harness", "codex", "--yes")).code).toBe(0);
+    await git(own, "add", ".");
+    expect((await git(own, "commit", "-qm", "railguard", "--no-verify")).code).toBe(0);
+    const clone = join(hub, "work/clone");
+    await git(folder, "clone", "-q", own, clone);
+    expect((await run(hub, "connect", "work/app")).code).toBe(0);
+    const before = await Promise.all([off, own, clone].map((root) => readFile(join(root, ".git/config"), "utf8")));
+
+    const removed = await run(hub, "remove", "--all", "--yes");
+    expect(removed.code, removed.stdout).toBe(0);
+    expect((await commit(app)).blocked).toBe(false);
+    expect(await Promise.all([off, own, clone].map((root) => readFile(join(root, ".git/config"), "utf8")))).toEqual(before);
+
+    // Applying one says that the clone runs nothing, and connecting it is asked for.
+    const again = await run(hub, "init", "--repositories", "--add", "verification-profile:change-guard", "--harness", "codex", "--yes");
+    expect(again.stdout).toContain("work/clone: has its own Railguard, which is not connected. Run railguard connect for it.");
+    expect(await readFile(join(clone, ".git/config"), "utf8")).toBe(before[2]);
+    expect((await run(hub, "connect")).code).toBe(0);
+    expect(await commit(clone)).toMatchObject({ blocked: true, runs: 1 });
+  }, 90_000);
+
+  it("blocks a project whose manifest is broken instead of passing without it", async () => {
+    const { govern, repository } = await workspace();
+    const hub = await govern("hub", "verification-profile:go-quality");
+    const root = await repository("hub/work/app", { ...goModule, "testdata/broken/go.mod": "go 1.24\n" });
+    expect((await run(hub, "connect")).code).toBe(0);
+    await write(root, { "tool.go": "package tool\n\n// F is one.\nfunc F() int { return 1 }\n" });
+    expect((await git(root, "commit", "-qam", "valid")).code).toBe(0);
+    await write(root, { "go.mod": "go 1.24\n" });
+    const broken = await git(root, "commit", "-qam", "broken");
+    expect(broken.code).not.toBe(0);
+    expect(broken.output).toContain("Correct go.mod");
+    expect((await run(root, "verify")).code).toBe(4);
+  }, 90_000);
 
   it("does not take a mention of Railguard for its hooks", async () => {
     const { folder, repository } = await workspace();

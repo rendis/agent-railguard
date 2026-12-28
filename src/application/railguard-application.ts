@@ -160,7 +160,7 @@ export class RailguardApplication implements RailguardCases {
     const policy: Omit<SharedPolicy, "desired" | "nearer"> | null = shared ?? (desired?.state.scope === undefined ? null
       : { file: join(above, "project.yaml"), directory: join(above, "repositories") });
     const resolution = desired === null ? null
-      : this.#resolve(catalog, assessment, [], selectionRefs(desired.state.selections), []);
+      : this.#resolve(catalog, assessment, [], selectionRefs(desired.state.selections), [], policy !== null);
     const diagnostics = [...source.diagnostics, ...assessment.diagnostics, ...(resolution?.diagnostics ?? [])].sort(compareDiagnostics);
     return {
       kind: "ready", snapshot, catalog, assessment, desired, resolution, diagnostics,

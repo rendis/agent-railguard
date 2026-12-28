@@ -194,6 +194,7 @@ export function createProgram(chooseRepositories: () => Promise<void>): Command 
         .option("--changed", "judge only what changed relative to the base branch", false)
         .option("--staged", "judge only what is staged for the next commit", false)
         .option("--git-hook <event>", "run profiles enabled for pre-commit or pre-push")
+        .option("--if-enabled", "with --git-hook, pass when the configuration turns that hook off", false)
         .option("--base <ref>", "compare with this ref (defaults to the merge-base with the default branch)")
     ).action(async (_options, command: Command) => {
       await direct(() => runVerification(stage, command));

@@ -37,9 +37,6 @@ export interface RepositoryInventoryOptions {
 /** Third-party code: Go and npm themselves leave these out of the project's own, also when Git has them. */
 const dependencyDirectories: ReadonlySet<string> = new Set([".pnpm-store", "node_modules", "vendor"]);
 
-/** Usual names of output. They decide only while Git has nothing inside: what it has is the project's. */
-const outputDirectories: ReadonlySet<string> = new Set([".next", "__pycache__", "build", "coverage", "dist", "target"]);
-
 /** Keep managed roots visible even when Git ignores the surrounding directory. */
 export const inventoriedConfigurationPaths = Object.freeze([
   ".agents/skills",
@@ -304,8 +301,7 @@ export class NodeRepositoryInventory implements RepositoryInventory {
       const ignored = input.ignored === true || ignoredChildren.has(relativeValue);
       if (
         directoryEntry.name === ".git" ||
-        (directoryEntry.isDirectory() && (dependencyDirectories.has(directoryEntry.name) ||
-          (outputDirectories.has(directoryEntry.name) && !input.ignoreIndex.isVersioned(relativeValue)))) ||
+        (directoryEntry.isDirectory() && dependencyDirectories.has(directoryEntry.name)) ||
         (ignored && !keptWhenIgnored(relativeValue))
       ) {
         continue;
@@ -389,8 +385,6 @@ export class NodeRepositoryInventory implements RepositoryInventory {
 export interface GitIgnoreIndex {
   /** The subset of `paths` (root-relative directories) that Git ignores. */
   ignoredDirectories(paths: readonly string[]): Promise<ReadonlySet<string>>;
-  /** Whether Git has a file inside this root-relative directory. */
-  isVersioned(path: string): boolean;
 }
 
 /**
@@ -404,32 +398,28 @@ export interface GitIgnoreIndex {
 export async function loadGitIgnoreIndex(root: string): Promise<GitIgnoreIndex> {
   let ignored: Set<string>;
   const known = new Set<string>();
-  const versioned = new Set<string>();
   try {
     const ignoredListing = await gitLines(root, [
       "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z",
     ]);
     ignored = new Set(ignoredListing.filter((path) => path.endsWith("/")).map((path) => path.slice(0, -1)));
-    for (const [option, directories] of [["--cached", versioned], ["--others", known]] as const) {
-      for (const path of await gitLines(root, ["ls-files", option, "--exclude-standard", "-z"])) {
-        for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
-          directories.add(path.slice(0, slash));
-        }
+    for (const path of await gitLines(root, ["ls-files", "--cached", "--others", "--exclude-standard", "-z"])) {
+      for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
+        known.add(path.slice(0, slash));
       }
     }
   } catch {
-    return Object.freeze({ ignoredDirectories: async () => new Set<string>(), isVersioned: () => false });
+    return Object.freeze({ ignoredDirectories: async () => new Set<string>() });
   }
   return Object.freeze({
     async ignoredDirectories(paths: readonly string[]): Promise<ReadonlySet<string>> {
       const result = new Set(paths.filter((path) => ignored.has(path)));
-      const unseen = paths.filter((path) => !ignored.has(path) && !known.has(path) && !versioned.has(path));
+      const unseen = paths.filter((path) => !ignored.has(path) && !known.has(path));
       if (unseen.length > 0) {
         for (const path of await checkIgnore(root, unseen)) result.add(path);
       }
       return result;
     },
-    isVersioned: (path: string) => versioned.has(path),
   });
 }
 

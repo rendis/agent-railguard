@@ -25,6 +25,7 @@ import {
   verifyScriptPath,
   type VerifyScript,
 } from "../domain/verification/verify-script.js";
+import type { UnreadableProject } from "../domain/repository/model.js";
 import type { VerificationScan } from "./model.js";
 
 const guardProfiles = [componentRef("verification-profile:change-guard"), componentRef("verification-profile:secret-guard")];
@@ -38,6 +39,8 @@ export interface VerificationRequest {
   readonly staged?: boolean;
   readonly base?: string;
   readonly gitHook?: GitHook;
+  /** Pass without judging anything when the policy turns `gitHook` off. */
+  readonly ifEnabled?: boolean;
   readonly signal?: AbortSignal;
 }
 export type GitHook = "pre-commit" | "pre-push";
@@ -117,6 +120,12 @@ export class VerificationService {
     const selected = new Map(selections.map(selection => [selection.ref, selection.inputs]));
     const active = new Set(scan.resolution?.components.map(component => component.ref) ?? selectionRefs(selections).direct);
     const units = scan.assessment.projectUnits;
+    if (request.ifEnabled === true && request.gitHook !== undefined && !await this.#enabled(request.gitHook, active, scan)) {
+      return {
+        stage: request.stage, mode, base: null, baseRef: null, verdict: "passed", results: [],
+        diagnostics: [hookOffDiagnostic(request.gitHook, scan.shared?.file ?? join(root, ".railguard/project.yaml"))],
+      };
+    }
     let changes: ChangeSet;
     let dirty: readonly string[] = [];
     try {
@@ -128,17 +137,11 @@ export class VerificationService {
       if (dirty.includes(".railguard/project.yaml")) throw new Error("The project configuration differs from the index.");
       // A change cannot weaken the guard that judges it, even by dropping its pack.
       const base = await this.#baseSelections(root, changes.base, scan.catalog);
-      const refs = selectionRefs(base);
-      if (refs.direct.length) {
-        const prior = new DefaultResolver().resolve({
-          catalog: scan.catalog, directSelections: refs.direct, disabled: refs.disabled, projectUnits: units, targets: [],
-        });
-        if (prior.kind !== "ready") throw new Error("Cannot resolve the base policy in .railguard/project.yaml");
-        for (const ref of guardProfiles) {
-          if (!prior.components.some(c => c.ref === ref)) continue;
-          active.add(ref);
-          selected.set(ref, base.find(s => s.ref === ref)?.inputs ?? {});
-        }
+      const prior = resolved(base, scan);
+      for (const ref of guardProfiles) {
+        if (!prior.has(ref)) continue;
+        active.add(ref);
+        selected.set(ref, base.find(s => s.ref === ref)?.inputs ?? {});
       }
     } catch (error) {
       return blocked(request.stage, mode, [changeSetDiagnostic(error)]);
@@ -148,6 +151,9 @@ export class VerificationService {
     const judged = scan.catalog.components.filter(
       (c): c is CatalogVerificationProfileComponent => c.kind === "verification-profile" && active.has(c.ref),
     );
+    // Without its manifest a project looks like one that is not there.
+    const unreadable = scan.assessment.unreadable.filter(({ language }) => judged.some(({ applies }) => applies?.languages?.includes(language)));
+    if (unreadable.length > 0) return blocked(request.stage, mode, unreadable.map(unreadableProjectDiagnostic));
     // One shared policy serves repositories of several stacks. Each runs the profiles it has code for.
     const profiles = shared === undefined ? judged : judged.filter(profile => matchingRoots(profile, units).length > 0);
     const { applied, unmatched } = shared === undefined ? { applied: projects, unmatched: [] } : matchingOverrides(projects, profiles, units);
@@ -262,6 +268,18 @@ export class VerificationService {
     return { stage: request.stage, mode, base: changes.base, baseRef: changes.baseRef, verdict: verdict(results), results, diagnostics: notes };
   }
 
+  /** A commit cannot turn off the hook that judges it: the last one decides too. */
+  async #enabled(event: GitHook, active: ReadonlySet<ComponentRef>, scan: VerificationScan & { kind: "ready" }): Promise<boolean> {
+    const selects = (refs: ReadonlySet<ComponentRef>) =>
+      scan.catalog.components.some(component => component.kind === "git-gate" && component.event === event && refs.has(component.ref));
+    if (selects(active) || scan.shared !== undefined && scan.shared.file !== join(scan.snapshot.realRoot, ".railguard/project.yaml")) return selects(active);
+    try {
+      return selects(resolved(await this.#baseSelections(scan.snapshot.realRoot, "HEAD", scan.catalog), scan));
+    } catch {
+      return true; // Whatever is wrong with it, the checks report it.
+    }
+  }
+
   async #baseSelections(
     root: string,
     revision: string | null,
@@ -290,6 +308,33 @@ export class VerificationService {
       };
     }
   }
+}
+
+function resolved(selections: readonly DesiredSelection[], scan: VerificationScan & { kind: "ready" }): ReadonlySet<ComponentRef> {
+  const { direct, disabled } = selectionRefs(selections);
+  if (direct.length === 0) return new Set();
+  const resolution = new DefaultResolver().resolve({
+    catalog: scan.catalog, directSelections: direct, disabled, projectUnits: scan.assessment.projectUnits, targets: [],
+    // The defaults are those of the installation.
+    repositories: scan.shared !== undefined,
+  });
+  if (resolution.kind !== "ready") throw new Error("Cannot resolve the base policy in .railguard/project.yaml");
+  return new Set(resolution.components.map(({ ref }) => ref));
+}
+
+function hookOffDiagnostic(event: GitHook, file: string): Diagnostic {
+  return Object.freeze({
+    code: "verification.hook.off", severity: "info", phase: "verification", subjects: Object.freeze([]), location: null,
+    message: `The ${event} hook is turned off in ${file}.`, evidence: Object.freeze([event, file]), impact: "Nothing was checked.", action: null,
+  });
+}
+
+function unreadableProjectDiagnostic({ path, reason }: UnreadableProject): Diagnostic {
+  return Object.freeze({
+    code: "readiness.manifest", severity: "blocked", phase: "verification", subjects: Object.freeze([]), location: Object.freeze({ path }),
+    message: `${path} cannot be read, so its project would not be checked: ${reason}.`, evidence: Object.freeze([path]),
+    impact: "Its checks cannot run.", action: `Correct ${path}.`,
+  });
 }
 
 function stepOutcome(step: CheckIdentity, result: ProcessResult): CheckOutcome {

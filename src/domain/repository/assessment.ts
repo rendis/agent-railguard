@@ -75,6 +75,8 @@ export class DefaultRepositoryAssessment implements RepositoryAssessment {
     return Object.freeze({
       projectUnits: Object.freeze(projectUnits),
       diagnostics: Object.freeze(diagnostics),
+      unreadable: Object.freeze(assessments.flatMap((assessment) => assessment.unreadable ?? [])
+        .sort((left, right) => compareUtf8(`${left.path}\0${left.language}`, `${right.path}\0${right.language}`))),
     });
   }
 }

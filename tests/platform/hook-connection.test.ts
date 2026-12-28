@@ -17,8 +17,9 @@ afterEach(async () => {
   await Promise.all(folders.splice(0).map((folder) => rm(folder, { recursive: true, force: true })));
 });
 
-/** A folder that governs `app` with the hooks its lock names, and `app` itself. */
-async function governed(events: readonly string[]) {
+/** A folder that governs `app` with both hooks installed, and `app` itself. */
+async function governed() {
+  const events = ["pre-commit", "pre-push"];
   const folder = await realpath(await mkdtemp(join(tmpdir(), "railguard-hooks-")));
   folders.push(folder);
   const root = join(folder, "app");
@@ -34,11 +35,11 @@ async function governed(events: readonly string[]) {
 
 describe("hook connection", () => {
   it("connects one linked worktree and leaves its clone alone", async () => {
-    const { folder, root, git } = await governed(["pre-commit"]);
+    const { folder, root, git } = await governed();
     const worktree = join(folder, "fix");
     await git("worktree", "add", "-q", "-b", "fix", worktree);
 
-    expect(await connections.connect(worktree)).toEqual({ kind: "connected", directory: folder, events: ["pre-commit"] });
+    expect(await connections.connect(worktree)).toEqual({ kind: "connected", directory: folder });
     expect([await connections.isConnected(worktree), await connections.isConnected(root)]).toEqual([true, false]);
     await expect(execute("git", ["-C", worktree, "commit", "-q", "--allow-empty", "-m", "blocked"])).rejects.toThrow();
     await git("commit", "-q", "--allow-empty", "-m", "not checked");
@@ -47,20 +48,27 @@ describe("hook connection", () => {
     expect(await connections.isConnected(worktree)).toBe(false);
   });
 
-  it("tells hooks turned off on purpose from a configuration that is not installed", async () => {
-    const { folder, root } = await governed(["pre-commit"]);
+  it("lets go of a checkout only when asked to", async () => {
+    const { folder, root } = await governed();
     await connections.connect(root);
     await rm(join(folder, ".railguard/lock.json"));
     await expect(connections.connect(root)).rejects.toThrow("not installed. Run railguard sync --yes");
     expect(await connections.isConnected(root)).toBe(true);
 
     await writeFile(join(folder, ".railguard/lock.json"), JSON.stringify({ artifacts: [] }));
-    expect(await connections.connect(root)).toMatchObject({ kind: "unavailable", reason: expect.stringContaining("turns its Git hooks off") as string });
-    expect(await connections.isConnected(root)).toBe(false);
+    expect(await connections.connect(root)).toEqual({ kind: "off", directory: folder });
+    expect(await connections.isConnected(root)).toBe(true);
+
+    // The hooks of a branch where only one was installed do not replace the ones there were.
+    await writeFile(join(folder, ".railguard/lock.json"), JSON.stringify({ artifacts: [{ path: ".railguard/hooks/pre-push" }] }));
+    await rm(join(folder, ".railguard/hooks/pre-commit"));
+    await expect(connections.connect(root)).rejects.toThrow("pre-commit is missing or cannot run");
+    await expect(execute("git", ["-C", root, "commit", "-q", "--allow-empty", "-m", "blocked"])).rejects.toThrow();
+    expect(await connections.disconnect(root)).toEqual({ kind: "disconnected" });
   });
 
   it("does not connect with a Git that would ignore the hooks, nor what is not a checkout", async () => {
-    const { folder, root } = await governed(["pre-commit"]);
+    const { folder, root } = await governed();
     const old: ProcessRunner = {
       run: async (command, args, options) => {
         const result = await runner.run(command, args, options);

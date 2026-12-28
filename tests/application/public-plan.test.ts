@@ -132,8 +132,8 @@ projects:
       resolution: preparation.resolution,
       plan: preparation.plan,
     });
-    expect(preparation.plan.operations.map(({ path }) => path)).not.toContain(".railguard/hooks/pre-commit");
-    expect(preparation.plan.operations.map(({ path }) => path)).toContain(".railguard/hooks/pre-push");
+    // A connection names both hooks, so the one that is off stays and says so when it runs.
+    expect(preparation.plan.operations.map(({ path }) => path)).toEqual(expect.arrayContaining([".railguard/hooks/pre-commit", ".railguard/hooks/pre-push"]));
     expect(exported.desired_after?.selections).toContainEqual({ ref: "git-gate:pre-commit-check", inputs: {}, disabled: true });
   });
 });

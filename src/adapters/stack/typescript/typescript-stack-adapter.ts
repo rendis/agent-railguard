@@ -3,6 +3,7 @@ import type {
   StackSnapshot,
   StackAdapter,
   StackAssessment,
+  UnreadableProject,
 } from "../../../domain/repository/model.js";
 import {
   compareDiagnostics,
@@ -13,10 +14,13 @@ import {
   type RelativePosixPath,
 } from "../../../domain/shared/types.js";
 import { parseSafeJson } from "../../../shared/safe-json.js";
+import { innermostRoot } from "../project-roots.js";
 
 const typescript = languageId("typescript");
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const tsconfigPattern = /^tsconfig(?:\.[A-Za-z0-9_-]+)?\.json$/u;
+/** TypeScript that someone writes: a build also leaves declarations. */
+const sourcePattern = /(?<!\.d)\.(?:ts|tsx|mts|cts)$/u;
 const lockfileNames = new Set([
   "bun.lock",
   "bun.lockb",
@@ -35,7 +39,10 @@ export class TypeScriptStackAdapter implements StackAdapter {
       .sort((left, right) => compareUtf8(left.path, right.path));
     const diagnostics: Diagnostic[] = [];
     const contributions: StackAssessment["contributions"][number][] = [];
-    const names = new Map<string, RelativePosixPath>();
+    const unreadable: UnreadableProject[] = [];
+    const names = new Map<string, RelativePosixPath[]>();
+    const packageRoots = packages.map(({ path }) => rootOf(path));
+    const sources = new Set(files.filter(({ path }) => sourcePattern.test(path)).map(({ path }) => innermostRoot(path, packageRoots)));
     const requires = new Map<RelativePosixPath, readonly string[]>();
 
     for (const packageFile of packages) {
@@ -46,13 +53,19 @@ export class TypeScriptStackAdapter implements StackAdapter {
         .map((entry) => entry.path)
         .sort(compareUtf8);
       let packageValue: Readonly<Record<string, unknown>> | null = null;
+      const invalid = (errors: readonly string[]) => {
+        diagnostics.push(invalidPackage(packageFile.path, errors));
+        if (tsconfigs.length > 0 || sources.has(root)) {
+          unreadable.push(Object.freeze({ language: typescript, path: packageFile.path, reason: errors.join(", ") }));
+        }
+      };
       try {
         const source = decoder.decode((await snapshot.read(packageFile.path, 2 * 1024 * 1024)).bytes.copy());
         const parsed = parseSafeJson(source);
         if (parsed.kind === "ready") packageValue = parsed.value;
-        else diagnostics.push(invalidPackage(packageFile.path, parsed.errors));
+        else invalid(parsed.errors);
       } catch (error) {
-        diagnostics.push(invalidPackage(packageFile.path, [error instanceof Error ? error.message : String(error)]));
+        invalid([error instanceof Error ? error.message : String(error)]);
       }
       if (tsconfigs.length === 0 && !declaresTypeScript(packageValue)) continue;
       // A workspace root without a tsconfig.json of its own compiles nothing: its members are the
@@ -65,7 +78,7 @@ export class TypeScriptStackAdapter implements StackAdapter {
         .map((entry) => entry.path)
         .sort(compareUtf8);
       if (lockfiles.length > 1) diagnostics.push(ambiguousLockfiles(packageFile.path, lockfiles));
-      if (typeof packageValue?.name === "string") names.set(packageValue.name, root);
+      if (typeof packageValue?.name === "string") names.set(packageValue.name, [...(names.get(packageValue.name) ?? []), root]);
       requires.set(root, dependencyNames(packageValue));
       const manifests = [packageFile.path, ...tsconfigs, ...lockfiles].sort(compareUtf8);
       contributions.push(
@@ -94,14 +107,21 @@ export class TypeScriptStackAdapter implements StackAdapter {
       );
     }
 
+    // A build copies the manifest beside its output. That copy has no source, and shares its name with
+    // the package that does, which no workspace allows for two packages.
+    const hasSource = (root: RelativePosixPath) => sources.has(root) || contributions.some((contribution) =>
+      contribution.root === root && contribution.manifests.some((path) => tsconfigPattern.test(posix.basename(path))));
+    const copies = new Set([...names.values()].flatMap((roots) => roots.some(hasSource) ? roots.filter((root) => !hasSource(root)) : []));
     // A workspace package depends on another by its name, whatever version range or protocol
     // (`workspace:*`, `file:`) links it, as pnpm, npm, Yarn and Bun resolve workspace packages.
     return Object.freeze({
-      contributions: Object.freeze(contributions.map((contribution) => {
-        const dependsOn = (requires.get(contribution.root) ?? []).flatMap((name) => names.get(name) ?? []).filter((root) => root !== contribution.root);
+      contributions: Object.freeze(contributions.filter(({ root }) => !copies.has(root)).map((contribution) => {
+        const dependsOn = (requires.get(contribution.root) ?? []).flatMap((name) => names.get(name) ?? [])
+          .filter((root) => root !== contribution.root && !copies.has(root));
         return dependsOn.length === 0 ? contribution : Object.freeze({ ...contribution, dependsOn: Object.freeze([...new Set(dependsOn)].sort(compareUtf8)) });
       })),
       diagnostics: Object.freeze(diagnostics.sort(compareDiagnostics)),
+      ...(unreadable.length === 0 ? {} : { unreadable: Object.freeze(unreadable) }),
     });
   }
 }

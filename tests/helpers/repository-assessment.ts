@@ -12,5 +12,6 @@ export function repositoryAssessment(
     snapshotFingerprint: snapshot.fingerprint,
     projectUnits: Object.freeze([...projectUnits]),
     diagnostics: Object.freeze([]),
+    unreadable: Object.freeze([]),
   });
 }

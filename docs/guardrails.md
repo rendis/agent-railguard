@@ -109,9 +109,11 @@ and names the folders it could not read. It does not look inside `node_modules`:
 repository to connect it. It keeps its settings in `.git/railguard-hooks` of each checkout. It
 needs Git 2.54 or later and does not cover submodules. It affects only that clone or linked
 worktree and runs besides the hooks it already has. If the folder's hook is later missing, Git stops
-the commit. `connect` only connects: when the folder's configuration is
-missing, for example on another branch, the repositories keep their hooks, which block the commits
-until it is back. `connect --off` and `railguard remove --all` disconnect them. Git does not share
+the commit. A connection copies nothing of the configuration, so it never goes stale: each commit
+follows the one the folder has then, on whatever branch. While it is missing or not reviewed it
+blocks them, and a hook it turns off lets them through. Only `connect --off` and
+`railguard remove --all` disconnect them. Applying or removing a configuration does not change the
+repositories that have their own: connect those by name. Git does not share
 hooks, so run `railguard connect` once in each new clone of the folder.
 
 - `railguard check` and `railguard verify` use this policy in any repository below that

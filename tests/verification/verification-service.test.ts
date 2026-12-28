@@ -526,7 +526,7 @@ async function serviceFor(
     kind: "ready",
     snapshot: { realRoot: "/repo" },
     catalog,
-    assessment: { projectUnits },
+    assessment: { projectUnits, unreadable: [] },
     desired: selections === null
       ? null
       : {

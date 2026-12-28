@@ -60,7 +60,8 @@ and sync.
 
 To exclude a pack member or a default Git hook, set `disabled: true` without inputs
 in the project file. For example, use `ref: git-gate:pre-push-verify` to opt out
-of the default pre-push check. To restore a default, delete its disabled entry
+of the default pre-push check. When one hook is off, its file stays and lets the commit or push
+through. A commit that turns pre-commit off is still checked. To restore a default, delete its disabled entry
 and sync. Named removal only accepts active, direct selections.
 Keep any other selections. Disabling a required dependency blocks the plan with
 `resolution.selection.disabled-required`.
@@ -96,7 +97,8 @@ railguard verify                        # whole repository and applicable change
 ```
 
 Changes start at the merge-base with the default branch or `--base <ref>`.
-Working tree checks include untracked files. Select verification profiles for
+Working tree checks include untracked files, whatever folder they are in: list generated output
+in `.gitignore`. Select verification profiles for
 the service's native suites. See [Quality guardrails](guardrails.md) for Git
 hook scope, CI and prerequisites.
 

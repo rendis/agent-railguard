@@ -138,7 +138,7 @@ export async function runVerification(stage: "check" | "verify", command: Comman
         stage,
         changed,
         staged: options.staged === true,
-        ...(gitHook === undefined ? {} : { gitHook }),
+        ...(gitHook === undefined ? {} : { gitHook, ifEnabled: options.ifEnabled === true }),
         ...(base === undefined ? {} : { base }),
       },
       (event) => {
