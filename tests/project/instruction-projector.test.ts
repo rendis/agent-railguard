@@ -16,6 +16,8 @@ import { createTempRepository } from "../helpers/temp-repository.js";
 import { repositoryAssessment } from "../helpers/repository-assessment.js";
 import { registeredLanguages } from "../helpers/languages.js";
 
+const configuration = { state: { selections: [] } };
+
 describe("InstructionProjector", () => {
   it("renders each canonical instruction section once from the resolved catalog", async () => {
     const repository = await createTempRepository({
@@ -65,6 +67,7 @@ describe("InstructionProjector", () => {
         snapshot,
         repositoryAssessment(snapshot, [{ id: projectUnitId("unit:go"), root: relativePosixPath("go"), languages: [languageId("go")], manifests: [], evidence: [], nativeTasks: [] }]),
         [harnessTargetId("codex")],
+        configuration,
       );
       const sections = projection.units
         .filter((unit) => unit.kind === "artifact" && unit.intent.kind === "managed-section")
@@ -117,6 +120,7 @@ describe("InstructionProjector", () => {
         snapshot,
         repositoryAssessment(snapshot),
         targets,
+        configuration,
       );
       const mapping = projection.units.find(
         (unit) => unit.kind === "artifact" &&

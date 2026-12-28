@@ -262,6 +262,47 @@ installed: true
       expect(unknownField.diagnostics[0].code).toBe("project-state.schema-invalid");
     }
   });
+
+  it("inherits everything an exception does not name", async () => {
+    const catalog = await readyCatalog();
+    const source = `schema: railguard/project/v1
+scope: repositories
+targets: [codex]
+selections:
+  - ref: verification-profile:go-assurance
+    inputs: { core_min: ["90"], other_min: ["80"] }
+  - ref: verification-profile:go-quality
+projects:
+  api:
+    inputs:
+      verification-profile:go-assurance: { other_min: ["70"], branch_min: ["60"] }
+      verification-profile:go-quality: { test_packages: [./api/...] }
+`;
+    const merged = (exception: string) => new DesiredStateModule().evaluate(
+      { kind: "yaml", source, exception: `schema: railguard/project/v1\n${exception}` }, catalog);
+    const assurance = "verification-profile:go-assurance", quality = "verification-profile:go-quality";
+
+    expect(merged(`selections:\n  - ref: ${assurance}\n    inputs: { other_min: ["50"] }\n`)).toMatchObject({ kind: "ready", state: {
+      scope: "repositories", targets: ["codex"],
+      selections: [{ ref: assurance, inputs: { core_min: ["90"], other_min: ["50"] } }, { ref: quality }],
+      // The folder's own value for that root would otherwise win over the exception.
+      projects: { api: { inputs: { [assurance]: { branch_min: ["60"] }, [quality]: { test_packages: ["./api/..."] } } } },
+    } });
+    const projects = merged(`projects:\n  api:\n    inputs:\n      ${assurance}: { other_min: ["40"] }\n  web:\n    inputs:\n      ${assurance}: { other_min: ["30"] }\n`);
+    expect(projects).toMatchObject({ kind: "ready", state: {
+      selections: [{ ref: assurance, inputs: { core_min: ["90"], other_min: ["80"] } }, { ref: quality }],
+      projects: {
+        api: { inputs: { [assurance]: { other_min: ["40"], branch_min: ["60"] } } },
+        web: { inputs: { [assurance]: { other_min: ["30"] } } },
+      },
+    } });
+    const off = merged(`selections:\n  - ref: ${assurance}\n    disabled: true\n  - ref: verification-profile:change-guard\n`);
+    expect(off).toMatchObject({ kind: "ready", state: { selections: [
+      { ref: "verification-profile:change-guard" }, { ref: assurance, disabled: true }, { ref: quality }] } });
+    expect(off).not.toHaveProperty(["state", "projects", "api", "inputs", assurance]);
+    expect(merged(`selections:\n  - ref: ${quality}\n  - ref: ${quality}\n`)).toMatchObject({
+      kind: "invalid", diagnostics: [{ code: "project-state.selection-duplicate" }] });
+  });
 });
 
 async function readyCatalog() {

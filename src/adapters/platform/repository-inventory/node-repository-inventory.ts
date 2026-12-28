@@ -30,23 +30,12 @@ export interface RepositoryInventoryOptions {
   readonly maxDepth?: number;
   readonly maxFileBytes?: number;
   readonly maxTotalBytes?: number;
-  readonly excludedDirectories?: readonly string[];
   /** Loads what Git ignores under a root; the default asks Git. */
   readonly loadIgnoreIndex?: (root: string) => Promise<GitIgnoreIndex>;
 }
 
-const defaultExcludedDirectories = Object.freeze([
-  ".git",
-  ".next",
-  ".pnpm-store",
-  "__pycache__",
-  "build",
-  "coverage",
-  "dist",
-  "node_modules",
-  "target",
-  "vendor",
-]);
+/** Third-party code: Go and npm themselves leave these out of the project's own, also when Git has them. */
+const dependencyDirectories: ReadonlySet<string> = new Set([".pnpm-store", "node_modules", "vendor"]);
 
 /** Keep managed roots visible even when Git ignores the surrounding directory. */
 export const inventoriedConfigurationPaths = Object.freeze([
@@ -163,7 +152,6 @@ export class NodeRepositoryInventory implements RepositoryInventory {
   readonly #maxDepth: number;
   readonly #maxFileBytes: number;
   readonly #maxTotalBytes: number;
-  readonly #excludedDirectories: ReadonlySet<string>;
   readonly #loadIgnoreIndex: (root: string) => Promise<GitIgnoreIndex>;
 
   public constructor(options: RepositoryInventoryOptions = {}) {
@@ -171,9 +159,6 @@ export class NodeRepositoryInventory implements RepositoryInventory {
     this.#maxDepth = options.maxDepth ?? 64;
     this.#maxFileBytes = options.maxFileBytes ?? Number.MAX_SAFE_INTEGER;
     this.#maxTotalBytes = options.maxTotalBytes ?? Number.MAX_SAFE_INTEGER;
-    this.#excludedDirectories = new Set(
-      options.excludedDirectories ?? defaultExcludedDirectories,
-    );
     this.#loadIgnoreIndex = options.loadIgnoreIndex ?? loadGitIgnoreIndex;
 
     for (const [name, value] of [
@@ -198,7 +183,7 @@ export class NodeRepositoryInventory implements RepositoryInventory {
         if (!entry.mode.startsWith("100")) continue;
         const path = relativePosixPath(entry.path);
         const directories = path.split("/").slice(0, -1);
-        if (directories.some(dir => this.#excludedDirectories.has(dir))) continue;
+        if (directories.some(dir => dependencyDirectories.has(dir))) continue;
         if (entries.length >= this.#maxEntries || directories.length > this.#maxDepth) {
           throw new Error("Git index exceeds repository inventory limits");
         }
@@ -307,7 +292,7 @@ export class NodeRepositoryInventory implements RepositoryInventory {
         ? new Set<string>()
         : await input.ignoreIndex.ignoredDirectories(
             directoryEntries
-              .filter((entry) => entry.isDirectory() && entry.name !== ".git" && !this.#excludedDirectories.has(entry.name))
+              .filter((entry) => entry.isDirectory() && entry.name !== ".git" && !dependencyDirectories.has(entry.name))
               .map((entry) => childPath(entry.name)),
           );
 
@@ -316,7 +301,7 @@ export class NodeRepositoryInventory implements RepositoryInventory {
       const ignored = input.ignored === true || ignoredChildren.has(relativeValue);
       if (
         directoryEntry.name === ".git" ||
-        (directoryEntry.isDirectory() && this.#excludedDirectories.has(directoryEntry.name)) ||
+        (directoryEntry.isDirectory() && dependencyDirectories.has(directoryEntry.name)) ||
         (ignored && !keptWhenIgnored(relativeValue))
       ) {
         continue;

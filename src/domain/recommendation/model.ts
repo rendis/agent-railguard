@@ -15,6 +15,7 @@ export type RecommendationReason =
       readonly language: LanguageId;
       readonly matchingUnits: readonly ProjectUnitId[];
     }
+  | { readonly kind: "repositories-below" }
   | {
       readonly kind: "catalog-recommends";
       readonly from: ComponentRef;
@@ -31,6 +32,8 @@ export interface RecommendationRequest {
   readonly catalog: CatalogSnapshot;
   readonly projectUnits: readonly Pick<ProjectUnit, "id" | "root" | "languages">[];
   readonly activeComponents: readonly ComponentRef[];
+  /** The configuration is for the repositories below a folder, whatever their languages. */
+  readonly repositories?: boolean;
 }
 
 export interface RecommendationSet {

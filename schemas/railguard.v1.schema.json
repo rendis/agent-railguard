@@ -252,7 +252,7 @@
           "enum": ["pre-commit", "pre-push"]
         },
         "operation": {
-          "enum": ["check", "verify"]
+          "enum": ["check", "verify", "verify-changed"]
         },
         "relations": {
           "type": "array",

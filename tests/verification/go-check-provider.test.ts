@@ -1,5 +1,6 @@
 import { execFile, execFileSync } from "node:child_process";
-import { appendFile, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -546,6 +547,30 @@ func TestPrice(t *testing.T) {
     expect(await runFullCheck(root, provider, "golangci-lint")).toMatchObject({ code: 4 });
     expect(await runFullCheck(root, provider, "go-mutation")).toMatchObject({ code: 4 });
     expect(await runFullCheck(root, provider, "go-fuzz")).toEqual({ skipped: "No fuzz case configured" });
+  }, 120_000);
+
+  it("lints with the configuration and tool pins of a shared policy when the module has none", async () => {
+    const shared = await mkdtemp(join(tmpdir(), "railguard shared-"));
+    try {
+      await mkdir(join(shared, "stub"));
+      await writeFile(join(shared, "stub/go.mod"), "module example.com/golangci-lint\n\ngo 1.24\n");
+      await writeFile(join(shared, "stub/main.go"),
+        "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\nfunc main() {\n\tfmt.Println(os.Args)\n\tos.Exit(1)\n}\n");
+      await writeFile(join(shared, "go.mod"), [
+        "module tools", "", "go 1.24", "", "tool example.com/golangci-lint", "",
+        "require example.com/golangci-lint v0.0.0", "", `replace example.com/golangci-lint => ${JSON.stringify(join(shared, "stub"))}`, "",
+      ].join("\n"));
+      expect((await provider.run("golangci-lint", request({ changes, sharedConfiguration: shared }))).status).toBe("unavailable");
+      const config = join(shared, ".golangci.yml");
+      await writeFile(config, "version: '2'\n");
+      const lint = await provider.run("golangci-lint", request({ changes, sharedConfiguration: shared }));
+      expect(lint).toMatchObject({ status: "failed" });
+      expect(lint.details.join("\n")).toContain(config);
+      const full = await runFullCheck(root, provider, "golangci-lint", { sharedConfiguration: shared });
+      expect(full).toMatchObject({ code: 1, output: expect.stringContaining(config) });
+    } finally {
+      await rm(shared, { recursive: true, force: true });
+    }
   }, 120_000);
 
   function request(overrides: Partial<CheckRequest>): CheckRequest {

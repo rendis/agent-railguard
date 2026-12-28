@@ -15,6 +15,7 @@ import type { DurableApplyResult, DurableProjectPlan } from "../domain/transacti
 import type {
   ComponentRef,
   HarnessTargetId,
+  LanguageId,
 } from "../domain/shared/types.js";
 import {
   initialInteractionSnapshot,
@@ -102,7 +103,7 @@ class DefaultInteractionSession implements InteractionSession {
     try {
       switch (action.type) {
         case "scan":
-          return await this.#scanRepository(action.root);
+          return await this.#scanRepository(action.root, action.below);
         case "show-overview":
           return this.#showOverview();
         case "replace-draft":
@@ -127,14 +128,14 @@ class DefaultInteractionSession implements InteractionSession {
     return this.#snapshot;
   }
 
-  async #scanRepository(root: string): Promise<InteractionSnapshot> {
+  async #scanRepository(root: string, below?: readonly LanguageId[] | null): Promise<InteractionSnapshot> {
     this.#cancellationRequested = false;
     this.#scan = null;
     this.#plan = null;
     this.#selections = Object.freeze([]);
     this.#targets = Object.freeze([]);
     this.#emitState("scanning");
-    const scan = await this.#withAsyncTaskScope("scan", () => this.#application.scan(root));
+    const scan = await this.#withAsyncTaskScope("scan", () => this.#application.scan(root, below));
     this.#scan = scan;
 
     if (scan.kind === "blocked") {

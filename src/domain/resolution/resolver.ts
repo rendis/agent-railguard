@@ -39,7 +39,7 @@ export class DefaultResolver implements Resolver {
     const knownDirectSelections = directSelections.filter((ref) => byRef.has(ref));
     const disabled = new Set(request.disabled ?? []);
     const selected = hardClosure(knownDirectSelections.filter((ref) => !disabled.has(ref)), byRef, disabled);
-    const defaults = defaultGates(selected, byRef, disabled);
+    const defaults = defaultGates(selected, byRef, disabled, request.repositories === true);
     const closure = defaults.size === 0 ? selected : hardClosure([...selected, ...defaults.keys()], byRef, disabled);
     const orderedRefs = topologicalOrder(closure, byRef);
     const directSet = new Set(directSelections);
@@ -79,9 +79,10 @@ export class DefaultResolver implements Resolver {
 
     const diagnostics = [
       ...blockers.map(blockerDiagnostic),
-      ...components
+      // The code of a selection for the repositories below is not here to match.
+      ...(request.repositories === true ? [] : components
         .filter((component) => component.direct && component.applicability.kind === "unverified")
-        .map(unverifiedDiagnostic),
+        .map(unverifiedDiagnostic)),
     ].sort(compareDiagnostics);
     const view = {
       catalogDigest: request.catalog.digest,
@@ -116,12 +117,15 @@ function defaultGates(
   selected: ReadonlySet<ComponentRef>,
   byRef: ReadonlyMap<ComponentRef, CatalogComponent>,
   disabled: ReadonlySet<ComponentRef>,
+  repositories: boolean,
 ): Map<ComponentRef, InclusionCause[]> {
   const components = [...selected].map((ref) => requireComponent(byRef, ref));
   const profiles = components.filter((entry) => entry.kind === "verification-profile");
   const defaults = new Map<ComponentRef, InclusionCause[]>();
   if (profiles.length === 0) return defaults;
-  for (const ref of [componentRef("git-gate:pre-commit-check"), componentRef("git-gate:pre-push-verify")]) {
+  // The repositories below were not adopted one by one: a push judges its change, not failures they already had.
+  const push = componentRef(repositories ? "git-gate:pre-push-verify-changed" : "git-gate:pre-push-verify");
+  for (const ref of [componentRef("git-gate:pre-commit-check"), push]) {
     const gate = byRef.get(ref);
     if (gate?.kind !== "git-gate" || disabled.has(ref)) continue;
     if (components.some((entry) => entry.kind === "git-gate" && entry.event === gate.event)) continue;

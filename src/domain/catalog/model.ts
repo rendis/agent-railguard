@@ -87,7 +87,8 @@ export interface CatalogGitGateComponent extends CatalogComponentBase {
   readonly trust: "local-git-execution";
   readonly payload: null;
   readonly event: "pre-commit" | "pre-push";
-  readonly operation: "check" | "verify";
+  /** At pre-push, `verify` judges the whole repository and `verify-changed` only the change. */
+  readonly operation: "check" | "verify" | "verify-changed";
 }
 
 export interface CatalogPackComponent extends CatalogComponentBase {

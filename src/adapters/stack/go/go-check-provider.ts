@@ -28,7 +28,7 @@ import {
 import { runShell } from "../../platform/process/posix-shell.js";
 import coverageFiles from "./coverage-files.sh";
 import { coverProfileLines, isGeneratedGoSource, parseCoverProfile } from "./go-coverage.js";
-import { cleanGoPattern, deadcodeModule, goE2eRunner, goFullCheck, goImportsCheck, gremlinsTooOld, gremlinsVersion, oldGremlins, noGoBranches, noProgram } from "./go-full-checks.js";
+import { cleanGoPattern, deadcodeModule, goE2eRunner, goFullCheck, goImportsCheck, gremlinsTooOld, gremlinsVersion, oldGremlins, sharedToolModfile, noGoBranches, noProgram } from "./go-full-checks.js";
 
 const minute = 60_000;
 const golangciConfigs = [".golangci.yml", ".golangci.yaml", ".golangci.toml", ".golangci.json"];
@@ -158,7 +158,9 @@ class GoUnit {
 
   public async lint(): Promise<CheckOutcome> {
     if (this.#changedGoFiles().length === 0) return skipped("No Go file changed");
-    const config = golangciConfigs.find((name) => existsSync(join(this.#dir, name)));
+    const shared = this.#request.sharedConfiguration;
+    const config = golangciConfigs.find((name) => existsSync(join(this.#dir, name))) ??
+      (shared === undefined ? undefined : golangciConfigs.map((name) => join(shared, name)).find((path) => existsSync(path)));
     if (config === undefined) {
       return unavailable(
         "No golangci-lint configuration in the module root",
@@ -408,8 +410,7 @@ class GoUnit {
     if (tool.status !== "ready") return tool.outcome;
     const modulePath = await this.#modulePath();
     const config = existsSync(join(this.#dir, ".gremlins.yaml")) ? ["--config", ".gremlins.yaml"] : [];
-    const modfile = this.#input("tool_modfile", ["go.mod"])[0] ?? "go.mod";
-    const selected = await this.#run("go", gremlinsVersion(modfile), minute, { GOWORK: "off" });
+    const selected = await this.#run("go", gremlinsVersion(tool.modfile), minute, { GOWORK: "off" });
     if (selected.exitCode !== 0) return unavailable("Could not resolve the pinned Gremlins version", processDetails(selected));
     const version = completeStdout(selected, "The Gremlins version").trim();
     if (oldGremlins.test(version)) return unavailable(gremlinsTooOld);
@@ -559,17 +560,21 @@ class GoUnit {
   }
 
   async #tool(name: string): Promise<
-    | { readonly status: "ready"; readonly prefix: readonly string[] }
+    | { readonly status: "ready"; readonly prefix: readonly string[]; readonly modfile: string }
     | { readonly status: "unavailable"; readonly outcome: CheckOutcome }
   > {
     const modfile = this.#input("tool_modfile", ["go.mod"])[0] ?? "go.mod";
-    const prefix = ["tool", `-modfile=${modfile}`];
-    const probe = await this.#run("go", [...prefix, "-n", name], minute);
-    if (probe.exitCode === 0) return { status: "ready", prefix };
+    const shared = this.#request.sharedConfiguration;
+    for (const candidate of [modfile, ...(shared === undefined ? [] : [sharedToolModfile(shared)])]) {
+      const prefix = ["tool", `-modfile=${candidate}`];
+      const probe = await this.#run("go", [...prefix, "-n", name], minute);
+      if (probe.exitCode === 0) return { status: "ready", prefix, modfile: candidate };
+    }
     return {
       status: "unavailable",
       outcome: unavailable(`${name} is not a tool of ${modfile}`, [
         `Pin it with: go get -tool -modfile=${modfile} <module>@<version>`,
+        ...(shared === undefined ? [] : [`Or for every repository, from ${shared}: go get -tool <module>@<version>`]),
       ]),
     };
   }

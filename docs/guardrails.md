@@ -56,6 +56,103 @@ After editing settings or adding a root, review `railguard sync --plan-only`,
 apply with `railguard sync --yes` and run `railguard verify`. Install the project's
 pinned tools and dependencies wherever the checks run.
 
+## Share one policy across repositories
+
+A folder that holds checkouts of several repositories can configure Railguard once
+for all of them. The folder must itself be a Git repository, and ignore the
+checkouts. In a terminal, this asks for the languages, checks, skills and harnesses, and
+says what is left to do:
+
+```bash
+railguard init --repositories
+```
+
+Without a terminal, name them:
+
+```bash
+railguard init --repositories go typescript --harness codex claude-code --yes
+```
+
+Plain `railguard` offers the same when the folder can hold other repositories. If it was
+configured for the folder itself, choose **Configure the repositories below instead of
+this folder**: there is no need to remove anything first.
+
+This selects the recommended checks and skills of those languages, and the check of
+[secrets](#change-and-secret-checks). The skills are
+installed in the folder, for agents that work from it. `.railguard/project.yaml` says
+that it governs the repositories below:
+
+```yaml
+schema: railguard/project/v1
+scope: repositories
+targets: [claude-code, codex]
+selections:
+  - ref: verification-profile:go-quality
+  - ref: verification-profile:secret-guard
+  - ref: verification-profile:typescript-quality
+```
+
+Applying it connects the repositories already checked out below, at any depth, so that their
+commits and pushes run the checks. If one cannot be connected, the command says which and
+exits 4. Commit the configuration: until then those commits are blocked.
+After checking out another one, connect it:
+
+```bash
+railguard connect                        # this folder and every repository below it
+railguard connect work/payments          # only this one
+railguard connect --off work/payments    # before removing the worktree
+```
+
+`connect` asks Git whether it will run each hook, and says `NOT connected` when a setting of
+yours turns one off or replaces its command. It warns about languages of the repository that no selected check covers
+and names the folders it could not read. It does not look inside `node_modules`: name such a
+repository to connect it. It keeps its settings in `.git/railguard-hooks` of each checkout. It
+needs Git 2.54 or later and does not cover submodules. It affects only that clone or linked
+worktree and runs besides the hooks it already has. If the folder's hook is later missing, Git stops
+the commit. A connection copies nothing of the configuration, so it never goes stale: each commit
+follows the one the folder has then, on whatever branch. While it is missing or not reviewed it
+blocks them, and a hook it turns off lets them through. Only `connect --off` and
+`railguard remove --all` disconnect them. Applying or removing a configuration does not change the
+repositories that have their own: connect those by name. Git does not share
+hooks, so run `railguard connect` once in each new clone of the folder.
+
+- `railguard check` and `railguard verify` use this policy in any repository below that
+  has no `.railguard/project.yaml`. A repository's own policy always wins, and `connect`
+  activates its own hooks in that checkout.
+- Each repository runs only the profiles it has code for. The report names the policy
+  file and the profiles with nothing to check. The folder's own commits follow the same rule.
+- A commit runs the fast checks on its change. A push runs both stages on its change, with the
+  coverage of the changed lines if you selected it, because the repositories below may already
+  have failures elsewhere. Select `git-gate:pre-push-check` for only the fast checks, or
+  `git-gate:pre-push-verify` to check them whole.
+- When one repository needs another value, name only that in
+  `.railguard/repositories/<directory name of the repository>.yaml`. It inherits the rest,
+  also what you add to the folder later. It applies to every checkout with that directory
+  name, so a repository checked out for several cases needs only one:
+
+  ```yaml
+  schema: railguard/project/v1
+  selections:
+    - ref: verification-profile:go-assurance
+      inputs:
+        other_min: ["50"]
+    - ref: verification-profile:change-guard
+      disabled: true
+  ```
+
+  `projects` does the same for one root of a monorepo. In the folder's own configuration it
+  applies to every repository that has that root. Agents, skills and hooks belong to
+  the whole folder, so an exception cannot name them. If the value must also hold outside
+  this folder, configure Railguard in the repository instead.
+- For Go modules that have none, `.golangci.yml` and a `go.mod` that pins the tools can
+  live in `.railguard/repositories`. Create the second there with `go mod init tools` and
+  `go get -tool <module>@<version>`.
+- Nothing is written to the repositories, so there is no `.railguard/verify.sh` for CI.
+- The policy must be reviewed, because the repositories never show a change to it.
+  Checks stop while `.railguard` in that folder has changes that are not committed
+  or, when it has a remote, commits that the remote's default branch does not have.
+  Railguard reads the last fetched state and does not contact the remote.
+
 ## Choose the scope
 
 | Command | What runs |
@@ -298,6 +395,18 @@ it becomes the base, later commits follow the relaxed policy. Teams can also
 the base. Removing a secret in a later commit leaves the earlier exposure.
 History scanning needs Git with `--attr-source` and combined merge diffs.
 Incomplete history or truncated output blocks the scan. See [Security](security.md).
+
+- In a repository with code it ignores generic guesses, such as `password: ...`, because
+  most of them are test values. In a folder that configures the repositories below, it
+  also counts them in the folder's own commits: notes are where a real one gets pasted.
+- To accept a false positive, copy its fingerprint from the report to a line of
+  `.betterleaksignore` on the default branch. It covers that value in any file.
+- Extra rules go in `.betterleaks.toml`, in the
+  [Betterleaks 2 format](https://github.com/betterleaks/betterleaks/blob/v2.0.3/docs/v2_migration.md).
+  A `.gitleaks.toml` alone blocks the check until its rules are moved. The default rules judge
+  the change that renames or removes it. Exceptions by
+  commit, file and line, and `.gitleaksignore`, no longer count.
+- It recognizes the shape of a secret. A password written in a sentence can pass.
 
 ## Whole-repository verification
 

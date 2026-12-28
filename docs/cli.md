@@ -1,8 +1,9 @@
 # CLI
 
 Run `railguard` in a terminal to open the [wizard](tui.md). For scripts and agents,
-use a subcommand. Subcommands never prompt. Without a subcommand, both stdin and
-stdout must be terminals or the command exits with code 2.
+use a subcommand. Subcommands never prompt, except `init --repositories` without languages in
+a terminal. Without a subcommand, both stdin and stdout must be terminals or the command exits
+with code 2.
 
 ## Queries
 
@@ -37,6 +38,11 @@ On first use, choose one or more targets with `--harness` from `codex`,
 keep existing targets and can add more. To drop one, delete it from `targets` in
 `.railguard/project.yaml` and sync.
 
+To configure a folder for the repositories checked out below it, use
+`init --repositories` with their languages. It connects the ones already there, and
+`railguard connect` the ones checked out later. See
+[Share one policy across repositories](guardrails.md#share-one-policy-across-repositories).
+
 ### Configure inputs
 
 `--set` selects a component directly, even if a pack already includes it.
@@ -47,13 +53,15 @@ railguard init --harness codex --plan-only \
   --set 'verification-profile:go-quality.test_packages=["./cmd/...","./internal/..."]'
 ```
 
-Exit 4 after apply can mean Railguard saved the selection but still needs an input.
-Run `railguard doctor`, then supply it with `init --set` or edit
-`.railguard/project.yaml` and sync.
+Exit 4 after apply can mean Railguard saved the selection but still needs an input, or that it
+could not connect a repository below. The diagnostics say which. For an input, run
+`railguard doctor`, then supply it with `init --set` or edit `.railguard/project.yaml`
+and sync.
 
 To exclude a pack member or a default Git hook, set `disabled: true` without inputs
 in the project file. For example, use `ref: git-gate:pre-push-verify` to opt out
-of the default pre-push check. To restore a default, delete its disabled entry
+of the default pre-push check. When one hook is off, its file stays and lets the commit or push
+through. A commit that turns pre-commit off is still checked. To restore a default, delete its disabled entry
 and sync. Named removal only accepts active, direct selections.
 Keep any other selections. Disabling a required dependency blocks the plan with
 `resolution.selection.disabled-required`.
@@ -89,7 +97,8 @@ railguard verify                        # whole repository and applicable change
 ```
 
 Changes start at the merge-base with the default branch or `--base <ref>`.
-Working tree checks include untracked files. Select verification profiles for
+Working tree checks include untracked files, whatever folder they are in: list generated output
+in `.gitignore`. Select verification profiles for
 the service's native suites. See [Quality guardrails](guardrails.md) for Git
 hook scope, CI and prerequisites.
 

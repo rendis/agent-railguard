@@ -2,6 +2,7 @@ import type { CatalogLoadResult, CatalogSnapshot } from "../domain/catalog/model
 import type { HarnessInspection } from "../domain/harness/model.js";
 import type { ObservedProjectState } from "../domain/observation/model.js";
 import type { RecommendationSet } from "../domain/recommendation/model.js";
+import type { SharedPolicy } from "../domain/project-state/store.js";
 import type { ReconciliationResult } from "../domain/reconciliation/reconciler.js";
 import type {
   RepositoryAssessmentResult,
@@ -13,6 +14,7 @@ import type {
   ComponentRef,
   Diagnostic,
   HarnessTargetId,
+  LanguageId,
 } from "../domain/shared/types.js";
 import type {
   DurableApplyResult,
@@ -54,6 +56,11 @@ export type ReadyScanResult = Readonly<{
   resolution: ResolutionResult | null;
   reconciliation: ReconciliationResult;
   diagnostics: readonly Diagnostic[];
+  /**
+   * The configuration is for the repositories below this one, or null when it is for this one.
+   * The languages are the ones said to be in use there, for recommendations.
+   */
+  repositories: readonly LanguageId[] | null;
 }>;
 
 export type ScanResult =
@@ -68,6 +75,8 @@ export type VerificationScan =
   | (Pick<ReadyScanResult, "kind" | "catalog" | "desired" | "resolution" | "diagnostics"> & {
       readonly snapshot: Pick<RepositorySnapshot, "realRoot">;
       readonly assessment: StackDiscovery;
+      /** Set when the policy serves several repositories: the ones below a directory, or that directory itself. */
+      readonly shared?: Omit<SharedPolicy, "desired" | "nearer">;
     })
   | { readonly kind: "blocked"; readonly diagnostics: readonly Diagnostic[] };
 
@@ -109,7 +118,11 @@ export interface DoctorResult {
 
 export interface RailguardCases {
   catalog(): Promise<CatalogLoadResult>;
-  scan(root: string): Promise<ScanResult>;
+  /**
+   * With `below`, scans to configure the repositories below, which use those languages, or with
+   * null this repository alone. Without it the current configuration decides.
+   */
+  scan(root: string, below?: readonly LanguageId[] | null): Promise<ScanResult>;
   recommendations(scan: ScanResult): Promise<RecommendationSet>;
   resolve(
     scan: ScanResult,

@@ -3,6 +3,7 @@ import type {
   StackSnapshot,
   StackAdapter,
   StackAssessment,
+  UnreadableProject,
 } from "../../../domain/repository/model.js";
 import {
   compareDiagnostics,
@@ -12,6 +13,7 @@ import {
   type Diagnostic,
   type RelativePosixPath,
 } from "../../../domain/shared/types.js";
+import { innermostRoot } from "../project-roots.js";
 
 const go = languageId("go");
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -34,13 +36,22 @@ export class GoStackAdapter implements StackAdapter {
       .map((entry) => entry.path as string);
     const diagnostics: Diagnostic[] = [];
     const contributions: StackAssessment["contributions"][number][] = [];
+    const unreadable: UnreadableProject[] = [];
+    const invalid = (path: RelativePosixPath, reason: string) => {
+      diagnostics.push(invalidModuleDiagnostic(path, [reason]));
+      const root = posix.dirname(path);
+      // The Go tool itself takes nothing under testdata for a project.
+      if (!root.split("/").includes("testdata") && goFiles.some((file) => ownerRoot(file, moduleRoots) === root)) {
+        unreadable.push(Object.freeze({ language: go, path, reason }));
+      }
+    };
     for (const manifest of moduleFiles) {
       let source: string;
       try {
         const read = await snapshot.read(manifest, 256 * 1024);
         source = decoder.decode(read.bytes.copy());
       } catch (error) {
-        diagnostics.push(invalidModuleDiagnostic(manifest, [error instanceof Error ? error.message : String(error)]));
+        invalid(manifest, error instanceof Error ? error.message : String(error));
         continue;
       }
 
@@ -49,7 +60,7 @@ export class GoStackAdapter implements StackAdapter {
         .filter((value): value is string => value !== undefined && value.length > 0);
       const moduleName = modules[0];
       if (modules.length !== 1 || moduleName === undefined || /[\s\0]/.test(moduleName)) {
-        diagnostics.push(invalidModuleDiagnostic(manifest, [`module-directives:${modules.length}`]));
+        invalid(manifest, `module-directives:${modules.length}`);
         continue;
       }
 
@@ -72,19 +83,17 @@ export class GoStackAdapter implements StackAdapter {
     return Object.freeze({
       contributions: Object.freeze(contributions),
       diagnostics: Object.freeze(diagnostics.sort(compareDiagnostics)),
+      ...(unreadable.length === 0 ? {} : { unreadable: Object.freeze(unreadable) }),
     });
   }
 }
 
-/** The innermost module root that owns a file, or null when the Go tool ignores its directory. */
+/** The innermost module root that owns a file, or null when the Go tool ignores its directory in that module. */
 function ownerRoot(file: string, roots: readonly string[]): string | null {
-  const directories = posix.dirname(file).split("/");
-  if (directories.some((segment) => segment === "vendor" || segment === "testdata" || /^[._]./u.test(segment))) {
-    return null;
-  }
-  return roots
-    .filter((root) => root === "." || file.startsWith(`${root}/`))
-    .sort((left, right) => right.length - left.length)[0] ?? null;
+  const owner = innermostRoot(file, roots);
+  if (owner === null) return null;
+  const directories = posix.relative(owner, posix.dirname(file)).split("/");
+  return directories.some((segment) => segment === "vendor" || segment === "testdata" || /^[._]./u.test(segment)) ? null : owner;
 }
 
 function invalidModuleDiagnostic(

@@ -27,6 +27,9 @@ export function recommend(request: RecommendationRequest): RecommendationSet {
     const recommendable =
       component.kind === "skill" || (component.kind === "verification-profile" && component.recommended);
     if (!recommendable) continue;
+    if (request.repositories === true && component.kind === "verification-profile" && component.applies === null) {
+      addReason(reasonsByComponent, component.ref, { kind: "repositories-below" });
+    }
     for (const language of component.applies?.languages ?? []) {
       const matchingUnits = sortedUnique<ProjectUnitId>(
         request.projectUnits
@@ -98,9 +101,11 @@ function compareReasons(left: RecommendationReason, right: RecommendationReason)
 }
 
 function reasonKey(reason: RecommendationReason): string {
-  return reason.kind === "language-match"
-    ? `0\0${reason.language}\0${reason.matchingUnits.join("\0")}`
-    : `1\0${reason.from}\0${reason.reason}`;
+  switch (reason.kind) {
+    case "language-match": return `0\0${reason.language}\0${reason.matchingUnits.join("\0")}`;
+    case "catalog-recommends": return `1\0${reason.from}\0${reason.reason}`;
+    case "repositories-below": return "2";
+  }
 }
 
 function requireComponent(

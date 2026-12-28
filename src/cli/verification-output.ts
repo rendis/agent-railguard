@@ -67,7 +67,7 @@ export function label(result: Pick<CheckResult, "profile" | "check" | "unit">): 
 function scopeLabel(report: VerificationReport): string {
   if (report.mode === "full") return "all project units";
   const what = report.mode === "staged" ? "staged" : "changed";
-  if (report.base === null && report.diagnostics.length) return `${what} files`;
+  if (report.base === null && report.diagnostics.some(({ severity }) => severity !== "info")) return `${what} files`;
   if (report.base === null) return `${what} files (no base commit: every file counts as changed)`;
   return `${report.mode === "staged" ? "staged changes" : "changes"} since ${report.baseRef ?? "base"} (${report.base.slice(0, 12)})`;
 }

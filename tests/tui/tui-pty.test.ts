@@ -17,6 +17,7 @@ describe("interactive wizard in a PTY", () => {
 
   it("quits from the main menu when q is pressed", async () => {
     const repository = await createTempRepository({});
+    await execute("git", ["init", "--quiet", repository.root]);
     const control = await mkdtemp(join(tmpdir(), "railguard-pty-"));
     const session = startPty(control, ["--cwd", repository.root]);
     try {
@@ -30,6 +31,28 @@ describe("interactive wizard in a PTY", () => {
       await Promise.all([repository.cleanup(), rm(control, { recursive: true, force: true })]);
     }
   }, 35_000);
+
+  it("opens at the languages of the repositories below, and says at once when the folder is not a repository", async () => {
+    const repository = await createTempRepository({});
+    const control = await mkdtemp(join(tmpdir(), "railguard-pty-"));
+    const arguments_ = ["--cwd", repository.root, "init", "--repositories"];
+    const outside = startPty(control, arguments_);
+    let inside: ReturnType<typeof startPty> | undefined;
+    try {
+      await outside.answer("Run git init in it", "q");
+      expect((await waitForExit(outside.child, 20_000, outside.output)).code).toBe(0);
+      await execute("git", ["init", "--quiet", repository.root]);
+      inside = startPty(control, arguments_);
+      await inside.answer("Which languages do the repositories below use?", "\u0003");
+      expect((await waitForExit(inside.child, 20_000, inside.output)).code).toBe(0);
+      expect(inside.output()).not.toContain("What do you want to do?");
+      expect(inside.output()).toContain("No repository changes applied.");
+    } finally {
+      outside.stop();
+      inside?.stop();
+      await Promise.all([repository.cleanup(), rm(control, { recursive: true, force: true })]);
+    }
+  }, 60_000);
 
   it("runs the interactive wizard in a real terminal and quits without changes", async () => {
     const repository = await createTempRepository({

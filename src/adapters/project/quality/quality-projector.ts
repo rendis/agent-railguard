@@ -5,6 +5,7 @@ import type {
   CatalogSnapshot,
   CatalogVerificationProfileComponent,
 } from "../../../domain/catalog/model.js";
+import { gitHookArguments } from "../../../domain/review/review-model.js";
 import type { ExecutableProbe } from "../../../domain/harness/model.js";
 import type { HarnessTargetId } from "../../../domain/shared/types.js";
 import type { ArtifactIntent } from "../../../domain/planning/model.js";
@@ -75,12 +76,17 @@ export class QualityProjector implements ProjectArtifactProjector {
     const gates = components.filter(
       (component): component is CatalogGitGateComponent => component.kind === "git-gate",
     );
-    if (profiles.length === 0 && gates.length === 0) {
+    // The repositories below bring the code, and each needs only the tools of its own languages.
+    const below = configuration.state.scope === "repositories";
+    // They keep running these hooks whatever the folder selects later, so it always has them.
+    const hooks = gates.length > 0 || (below && components.length > 0);
+    if (profiles.length === 0 && !hooks) {
       return emptyProjection();
     }
 
     const diagnostics: Diagnostic[] = [];
-    const executables = [...new Set(profiles.flatMap((profile) => profile.executables))].sort(compareUtf8);
+    const own = below ? [] : profiles;
+    const executables = [...new Set(own.flatMap((profile) => profile.executables))].sort(compareUtf8);
     for (const executable of executables) {
       const executableProbe = await this.#executableProbe.probe(executable, []);
       diagnostics.push(...executableProbe.diagnostics);
@@ -93,7 +99,7 @@ export class QualityProjector implements ProjectArtifactProjector {
         );
       }
     }
-    if (gates.length > 0) {
+    if (hooks) {
       try {
         const hiddenHooks = await this.#gitHooks.executableDefaultHooks(snapshot.realRoot);
         if (hiddenHooks.length > 0) {
@@ -115,7 +121,7 @@ export class QualityProjector implements ProjectArtifactProjector {
     ];
     const { selections, projects } = configuration.state;
     const inputs = new Map(selections.map(selection => [selection.ref, selection.inputs]));
-    const plan = planVerification(profiles, assessment.projectUnits, inputs, projects);
+    const plan = planVerification(own, assessment.projectUnits, inputs, below ? undefined : projects);
     const steps = fullSteps(plan, this.#checkProviders);
     const scriptSources = plan.diagnostics.length ? profiles.map(p => p.ref)
       : [...new Set(steps.filter(step => step.full.kind === "script").map(step => step.profile))];
@@ -132,7 +138,9 @@ export class QualityProjector implements ProjectArtifactProjector {
         }),
       );
     }
-    for (const [event, eventGates] of groupGatesByEvent(gates)) {
+    // A connection names both files and outlives the branch it was made on, so one is never missing:
+    // the hook that is turned off says so when it runs.
+    for (const event of hooks ? hookEvents : []) {
       intents.push(
         Object.freeze({
           kind: "file",
@@ -140,13 +148,13 @@ export class QualityProjector implements ProjectArtifactProjector {
           scopeRoot: relativePosixPath(".railguard/hooks"),
           path: relativePosixPath(`.railguard/hooks/${event}`),
           bytes: new ReadonlyBytes(
-            Buffer.from(hookBody(event, eventGates), "utf8"),
+            Buffer.from(hookBody(event, gates.filter((gate) => gate.event === event)), "utf8"),
           ),
           mode: 0o755,
         }),
       );
     }
-    if (gates.length > 0) {
+    if (hooks) {
       intents.push(
         Object.freeze({
           kind: "git-config",
@@ -157,6 +165,7 @@ export class QualityProjector implements ProjectArtifactProjector {
         }),
       );
     }
+    const hookSources = Object.freeze((gates.length > 0 ? gates : components).map((component) => component.ref).sort(compareUtf8));
     intents.sort((left, right) => compareUtf8(left.path, right.path));
     diagnostics.sort(compareDiagnostics);
     const units = intents.map<ProjectedUnit>((intent) => {
@@ -164,7 +173,7 @@ export class QualityProjector implements ProjectArtifactProjector {
         return Object.freeze({
           kind: "local-effect",
           ownershipId: "project.git-gates.activation",
-          sources: Object.freeze(gates.map((gate) => gate.ref)),
+          sources: hookSources,
           intent,
         });
       }
@@ -172,7 +181,7 @@ export class QualityProjector implements ProjectArtifactProjector {
         return Object.freeze({
           kind: "artifact",
           ownershipId: "project.launcher",
-          sources: Object.freeze([...profiles, ...gates].map((component) => component.ref).sort(compareUtf8)),
+          sources: Object.freeze([...new Set([...profiles.map(({ ref }) => ref), ...(hooks ? hookSources : [])])].sort(compareUtf8)),
           intent,
         });
       }
@@ -184,11 +193,12 @@ export class QualityProjector implements ProjectArtifactProjector {
           intent,
         });
       }
-      const sources = intentSources(intent, gates);
+      const event = intent.path.slice(".railguard/hooks/".length);
+      const sources = gates.filter((gate) => gate.event === event).map((gate) => gate.ref);
       return Object.freeze({
         kind: "artifact",
-        ownershipId: `project.git-gate.${intent.path.slice(".railguard/hooks/".length)}`,
-        sources: Object.freeze(sources),
+        ownershipId: `project.git-gate.${event}`,
+        sources: sources.length > 0 ? Object.freeze(sources) : hookSources,
         intent,
       });
     });
@@ -217,38 +227,7 @@ function qualityIdentity() {
   });
 }
 
-function intentSources(
-  intent: Exclude<ArtifactIntent, { readonly kind: "git-config" }>,
-  gates: readonly CatalogGitGateComponent[],
-): readonly ComponentRef[] {
-  if (intent.kind === "file") {
-    const event = intent.path.slice(".railguard/hooks/".length);
-    const sources = gates.filter((gate) => gate.event === event).map((gate) => gate.ref);
-    if (sources.length > 0) return sources;
-  }
-  throw new TypeError(`Projection intent has no component source: ${intent.owner}`);
-}
-
-function groupGatesByEvent(
-  gates: readonly CatalogGitGateComponent[],
-): readonly [CatalogGitGateComponent["event"], readonly CatalogGitGateComponent[]][] {
-  const grouped = new Map<CatalogGitGateComponent["event"], CatalogGitGateComponent[]>();
-  for (const gate of gates) {
-    const values = grouped.get(gate.event) ?? [];
-    values.push(gate);
-    grouped.set(gate.event, values);
-  }
-  return [...grouped.entries()]
-    .sort(([left], [right]) => compareUtf8(left, right))
-    .map(([event, values]) => [
-      event,
-      Object.freeze(
-        values.sort((left, right) =>
-          compareUtf8(`${left.operation}\0${left.ref}`, `${right.operation}\0${right.ref}`),
-        ),
-      ),
-    ] as const);
-}
+const hookEvents = ["pre-commit", "pre-push"] as const;
 
 // Verification runs against this checkout. Refuse to attest a different commit or a dirty tree.
 // Git supplies the previous destination object, even for pushes without a tracking branch.
@@ -313,16 +292,20 @@ function hookBody(
   event: CatalogGitGateComponent["event"],
   gates: readonly CatalogGitGateComponent[],
 ): string {
-  const operation = gates.some((gate) => gate.operation === "verify") ? "verify" : "check";
-  const args = event === "pre-commit" ? "--changed --staged --git-hook pre-commit" : '--git-hook pre-push "$@"';
+  const off = gates.length === 0;
+  const command = `${gitHookArguments(event, gates.map((gate) => gate.operation))}${off ? " --if-enabled" : ""}`;
   return [
     "#!/bin/sh",
     "# Managed by Railguard.",
     "set -u",
     'root=$(git rev-parse --show-toplevel) || exit 1',
+    // A repository below can be connected to this file. Without a policy of its own it runs this
+    // installation, which finds the policy above it.
+    'home=$root',
+    '[ -f "$root/.railguard/project.yaml" ] || home=$(cd "${0%/*}/../.." && pwd) || exit 1',
     'cd "$root" || exit 1',
-    ...(event === "pre-push" ? pushScope : []),
-    `exec ${launcherPath} ${operation} ${args}`,
+    ...(event === "pre-push" && !off ? pushScope : []),
+    `exec "$home"/${launcherPath} ${command}${event === "pre-push" && !off ? ' "$@"' : ""}`,
     "",
   ].join("\n");
 }

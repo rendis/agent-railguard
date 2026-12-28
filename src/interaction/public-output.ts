@@ -86,6 +86,8 @@ export interface PublicRepositoryView {
   readonly root: string;
   readonly fingerprint: Sha256Digest | string;
   readonly languages: readonly string[];
+  /** Present when the configuration is for the repositories below this one. */
+  readonly scope?: "repositories";
   readonly management: "uninitialized" | "managed" | "partial";
   readonly integrity: "clean" | "drifted" | "unknown";
   readonly readiness: "ready" | "blocked" | "unknown";
@@ -118,6 +120,7 @@ export function publicRepository(
     root: repository.root,
     fingerprint: repository.fingerprint,
     languages: repository.languages,
+    ...(repository.scope === "repositories" ? { scope: repository.scope } : {}),
     management: repository.management,
     integrity: repository.integrity,
     readiness: repository.readiness,

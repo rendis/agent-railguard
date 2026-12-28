@@ -3,6 +3,7 @@ import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { portableHarnessAdapters } from "../adapters/harness/portable-adapters.js";
 import { NodeChangeSetReader, withStagedCheckout } from "../adapters/platform/git/node-change-set-reader.js";
+import { NodePolicyReview } from "../adapters/platform/git/policy-review.js";
 import { NodeGitConfig } from "../adapters/platform/git/node-git-config.js";
 import { NodeGitHookInventory } from "../adapters/platform/git/node-git-hook-inventory.js";
 import { NodeExecutableProbe } from "../adapters/platform/process/node-executable-probe.js";
@@ -127,6 +128,8 @@ export async function createDefaultApplication(
         }),
     ),
     projectState: new NodeProjectStateStore(),
+    // Without the variables a hook sets, which name the repository being committed.
+    policyReview: new NodePolicyReview(unitProcessRunner),
     observer: new DefaultProjectObserver(gitConfig),
     reconciler: new DefaultReconciler(),
     ...(options.events === undefined ? {} : { events: options.events }),

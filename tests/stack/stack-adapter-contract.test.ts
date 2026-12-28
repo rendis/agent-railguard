@@ -152,6 +152,68 @@ describe("Stack adapter contract", () => {
     }
   });
 
+  it("does not let a generated copy stand in for the package it was built from", async () => {
+    const lib = '{"name":"lib","devDependencies":{"typescript":"6.0.3"}}\n';
+    const repository = await createTempRepository({
+      "apps/consumer/package.json": '{"name":"consumer","dependencies":{"lib":"*"},"devDependencies":{"typescript":"6.0.3"}}\n',
+      "apps/lib/package.json": lib,
+      "apps/lib/index.ts": "export const a = 1;\n",
+      "dist/lib/package.json": lib,
+      "dist/lib/index.js": "export const a = 1;\n",
+      "dist/lib/index.d.ts": "export declare const a = 1;\n",
+      // One with sources of its own is a project, so what depends on the name depends on both.
+      "old/lib/package.json": lib,
+      "old/lib/index.ts": "export const a = 0;\n",
+      // Without another package of its name, a package needs no TypeScript file to be one.
+      "scripts/package.json": '{"name":"scripts","devDependencies":{"typescript":"6.0.3"}}\n',
+      "py/a/pyproject.toml": "[project]\nname = \"shared\"\n",
+      "py/b/pyproject.toml": "[project]\nname = \"shared\"\n",
+      "py/c/pyproject.toml": "[project]\nname = \"user\"\ndependencies = [\"shared\"]\n",
+    });
+    try {
+      const assessment = await new DefaultRepositoryAssessment(registeredStackAdapters()).assess(await new NodeRepositoryInventory().snapshot(repository.root));
+      expect(Object.fromEntries(assessment.projectUnits.map((unit) => [unit.root, unit.dependsOn ?? []]))).toEqual({
+        "apps/consumer": ["apps/lib", "old/lib"],
+        "apps/lib": [],
+        "old/lib": [],
+        "py/a": [],
+        "py/b": [],
+        "py/c": ["py/a", "py/b"],
+        "scripts": [],
+      });
+    } finally {
+      await repository.cleanup();
+    }
+  });
+
+  it("tells a project it could not read from a broken file that is no project", async () => {
+    const repository = await createTempRepository({
+      "go/go.mod": "go 1.24\n",
+      "go/main.go": "package main\n",
+      "go/testdata/bad/go.mod": "nothing\n",
+      "go/testdata/bad/a.go": "package a\n",
+      "ts/package.json": "{\n",
+      "ts/src/index.ts": "export {};\n",
+      "ts/fixtures/broken/package.json": "{\n",
+      "py/pyproject.toml": "[project\n",
+      "py/app/main.py": "print()\n",
+      // Its own code and tests count, also in a folder that the Go tool skips when it walks a parent.
+      ".tools/go.mod": "module example.com/tools\n\ntool example.com/x\n",
+      ".tools/main.go": "package main\n",
+      "pinned/go.mod": "module example.com/pinned\n\ntool example.com/x\n",
+    });
+    try {
+      const assessment = await new DefaultRepositoryAssessment(registeredStackAdapters()).assess(await new NodeRepositoryInventory().snapshot(repository.root));
+      expect(assessment.unreadable.map(({ language, path }) => [language, path])).toEqual([
+        ["go", "go/go.mod"], ["python", "py/pyproject.toml"], ["typescript", "ts/package.json"],
+      ]);
+      expect(assessment.projectUnits.map(({ root }) => root)).toContain(".tools");
+      expect(assessment.projectUnits.map(({ root }) => root)).not.toContain("pinned");
+    } finally {
+      await repository.cleanup();
+    }
+  });
+
   it("takes a Gradle settings file as a build root, and records the parent POM beside a unit and the builds it includes", async () => {
     const parent = (path?: string) => `<project><parent><artifactId>p</artifactId>${path === undefined ? "" : `<relativePath>${path}</relativePath>`}</parent></project>\n`;
     const repository = await createTempRepository({

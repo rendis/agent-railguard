@@ -213,6 +213,7 @@ describe("production CLI contract", () => {
             { ref: "git-gate:pre-commit-verify", kind: "git-gate" },
             { ref: "git-gate:pre-push-check", kind: "git-gate" },
             { ref: "git-gate:pre-push-verify", kind: "git-gate" },
+            { ref: "git-gate:pre-push-verify-changed", kind: "git-gate" },
           ],
         },
       });

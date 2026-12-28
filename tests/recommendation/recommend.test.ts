@@ -63,6 +63,14 @@ describe("recommend", () => {
     },
   );
 
+  it("recommends the secret check for a folder of repositories, whatever their languages", async () => {
+    const result = recommend({ catalog: await loadCatalog(), activeComponents: [], projectUnits: [], repositories: true });
+
+    expect(result.candidates.map(({ ref, reasons }) => ({ ref, reasons }))).toEqual([
+      { ref: "verification-profile:secret-guard", reasons: [{ kind: "repositories-below" }] },
+    ]);
+  });
+
   it("does not turn portable components into automatic recommendations", async () => {
     const result = recommend({
       catalog: await loadCatalog(),

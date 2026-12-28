@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { Command } from "commander";
 import { engineVersion } from "../application/engine-release.js";
 import { CommandInputError } from "./command-runner.js";
@@ -10,6 +11,7 @@ import {
 } from "./engine-updates.js";
 import { engineVersions, runVersions } from "./engine-versions.js";
 import { addDetailedHelp } from "./help.js";
+import { runConnect, runConnectBelow } from "./connect.js";
 import { direct, invoke, runVerification } from "./invocation.js";
 import {
   addFormat,
@@ -19,14 +21,18 @@ import {
   parseCatalogKind,
   parseComponent,
   parseRefs,
+  parseRepositories,
   parseTargets,
   rootFrom,
   syncAction,
 } from "./options.js";
 import { installedBinary, runSelfUpdate } from "./self-update.js";
 
-/** The railguard command with every subcommand registered; the entrypoint adds the wizard and runs it. */
-export function createProgram(): Command {
+/**
+ * The railguard command with every subcommand registered. The entrypoint adds the wizard, which
+ * `chooseRepositories` opens to configure the repositories below, and runs it.
+ */
+export function createProgram(chooseRepositories: () => Promise<void>): Command {
   const program = new Command()
     .name("railguard")
     .description("Configure an AI-assisted development environment for this repository")
@@ -65,23 +71,31 @@ export function createProgram(): Command {
       .command("init")
       .description("Initialize project-managed Railguard configuration")
       .option("--recommended", "include recommendations from railguard status", false)
+      .option("--repositories [languages...]", "configure the repositories below this one, with what is recommended for these languages")
       .option("--add <components...>", "direct component references")
       .option("--harness <harnesses...>", "harness targets to add (required on first initialization)")
       .option("--set <assignments...>", "component input assignment COMPONENT.INPUT=JSON")
       .option("--plan-only", "review without applying", false)
       .option("--yes", "approve and apply the exact generated plan", false),
-  ).action(async (_options, command) => {
+  ).action(async (given: Readonly<Record<string, unknown>>, command: Command) => {
+    // Alone in a terminal it asks for the rest.
+    if (given.repositories === true && process.stdin.isTTY && process.stdout.isTTY &&
+      ["recommended", "add", "harness", "set", "planOnly", "yes"].every((name) => !given[name])) {
+      return await chooseRepositories();
+    }
     await invoke("init", command, (options) => {
-      const recommended = Boolean(options.recommended);
+      const repositories = parseRepositories(options.repositories);
+      const recommended = Boolean(options.recommended) || (repositories?.length ?? 0) > 0;
       const add = parseRefs(options.add);
       const setInputs = parseAssignments(options.set);
-      if (!recommended && add.length === 0 && setInputs.length === 0) {
-        throw new CommandInputError("init requires --recommended, --add or --set");
+      if (!recommended && repositories === undefined && add.length === 0 && setInputs.length === 0) {
+        throw new CommandInputError("init requires --recommended, --add, --set or --repositories");
       }
       return {
         command: "init",
         root: rootFrom(options),
         recommended,
+        ...(repositories === undefined ? {} : { repositories }),
         add,
         targets: options.harness === undefined ? [] : parseTargets(options.harness),
         setInputs,
@@ -89,6 +103,18 @@ export function createProgram(): Command {
       };
     });
   });
+
+  program
+    .command("connect")
+    .description("Check the commits and pushes of the repositories below with the Railguard above them")
+    .argument("[checkout]", "root of one clone or linked worktree; without it, every one below this folder")
+    .option("--off", "disconnect, before removing the worktree", false)
+    .action(async (checkout: string | undefined, options: { readonly off: boolean }, command: Command) => {
+      await direct(async () => {
+        process.exitCode = checkout === undefined ? await runConnectBelow(rootFrom(command.optsWithGlobals()), options.off)
+          : await runConnect(resolve(rootFrom(command.optsWithGlobals()), checkout), options.off);
+      });
+    });
 
   addFormat(
     program
@@ -168,6 +194,7 @@ export function createProgram(): Command {
         .option("--changed", "judge only what changed relative to the base branch", false)
         .option("--staged", "judge only what is staged for the next commit", false)
         .option("--git-hook <event>", "run profiles enabled for pre-commit or pre-push")
+        .option("--if-enabled", "with --git-hook, pass when the configuration turns that hook off", false)
         .option("--base <ref>", "compare with this ref (defaults to the merge-base with the default branch)")
     ).action(async (_options, command: Command) => {
       await direct(() => runVerification(stage, command));

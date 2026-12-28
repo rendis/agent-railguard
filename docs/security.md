@@ -7,6 +7,14 @@ with your permissions. The local launcher, hooks, generated script, profile
 commands and dependencies all affect what runs. Review skill scripts and any
 checkout you supply with `--source` as well.
 
+A repository without its own policy runs the commands of the nearest
+[shared policy](guardrails.md#share-one-policy-across-repositories) in a directory
+above it. Railguard accepts one only if the directory belongs to the current user
+(not checked on Windows), is not a symbolic link and holds the policy its own repository
+reviewed: committed and, with a remote, in the default branch as last fetched. This
+catches an edit nobody reviewed. It does not stop someone who rewrites that directory's
+Git references. The report names the file it used.
+
 Project setup targets the Git root selected by `--cwd`. Railguard checks the
 worktree, permissions and Git locks. It never writes inside a submodule or to a
 file that Git LFS stores. Inventory
@@ -43,10 +51,12 @@ the pre-push hook reads HEAD from the destination using Git. A write-only remote
 cannot supply that comparison. Updates to existing refs use the previous object
 IDs supplied by Git.
 
-The optional secret guard downloads pinned Betterleaks from GitHub into the
+The secret guard, which is optional in a repository and recommended for a folder of
+repositories, downloads pinned Betterleaks from GitHub into the
 Railguard tools cache. It checks the archive against a pinned SHA-256 digest and
 checks the executable on every use. Scanning runs locally with live validation
-disabled. Reports hide secret values but can identify files and commits.
+disabled. Reports hide secret values but can identify files and commits, and give the
+SHA-256 of each value as its fingerprint.
 Only the base supplies ignore rules. Treat a committed credential as exposed
 even if a later commit removes it.
 

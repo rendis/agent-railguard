@@ -1,3 +1,4 @@
+import { dirname, join } from "node:path";
 import { planVerification } from "../domain/verification/plan.js";
 import type { Catalog } from "../domain/catalog/model.js";
 import type { HarnessAdapter, HarnessInspection } from "../domain/harness/model.js";
@@ -14,11 +15,13 @@ import type { Resolver } from "../domain/resolution/model.js";
 import {
   compareDiagnostics,
   compareUtf8,
+  projectUnitId,
   relativePosixPath,
   sha256,
   type ComponentRef,
   type Diagnostic,
   type HarnessTargetId,
+  type LanguageId,
 } from "../domain/shared/types.js";
 import type {
   DurableMutationEngine,
@@ -32,7 +35,7 @@ import {
   type DesiredSelectionDraft,
   type ProjectOverrides,
 } from "../domain/project-state/desired-state.js";
-import type { ProjectStateReader } from "../domain/project-state/store.js";
+import type { PolicyReview, ProjectStateReader, SharedPolicy } from "../domain/project-state/store.js";
 import type {
   RailguardCases,
   ApplicationEvent,
@@ -59,6 +62,7 @@ export interface RailguardApplicationDependencies {
   readonly planner: DurableProjectPlanning;
   readonly mutationEngine: DurableMutationEngine;
   readonly projectState: ProjectStateReader;
+  readonly policyReview: PolicyReview;
   readonly observer: ProjectObserver;
   readonly reconciler: Reconciler;
   readonly desiredState?: DesiredStateModule;
@@ -77,6 +81,7 @@ export class RailguardApplication implements RailguardCases {
   readonly #planner: DurableProjectPlanning;
   readonly #mutationEngine: DurableMutationEngine;
   readonly #projectState: ProjectStateReader;
+  readonly #policyReview: PolicyReview;
   readonly #observer: ProjectObserver;
   readonly #reconciler: Reconciler;
   readonly #desiredState: DesiredStateModule;
@@ -91,6 +96,7 @@ export class RailguardApplication implements RailguardCases {
     this.#planner = dependencies.planner;
     this.#mutationEngine = dependencies.mutationEngine;
     this.#projectState = dependencies.projectState;
+    this.#policyReview = dependencies.policyReview;
     this.#observer = dependencies.observer;
     this.#reconciler = dependencies.reconciler;
     this.#desiredState = dependencies.desiredState ?? new DesiredStateModule();
@@ -118,24 +124,54 @@ export class RailguardApplication implements RailguardCases {
     return result;
   }
 
-  /** Verification only reads the files needed for stack detection and the selected policy. */
-  public async verificationScan(root: string, staged: boolean): Promise<VerificationScan> {
+  /**
+   * Verification only reads the files needed for stack detection and the selected policy. A `draft`
+   * scan describes what a shared policy will check once it is reviewed; never judge with it.
+   */
+  public async verificationScan(root: string, staged: boolean, draft = false): Promise<VerificationScan> {
     const [snapshot, source] = await Promise.all([this.#inventory.stackSnapshot(root, staged), this.#catalog.load()]);
     if (source.kind === "invalid") return { kind: "blocked", diagnostics: source.diagnostics };
     const { catalog } = source;
-    const [assessment, state] = await Promise.all([
+    const [assessment, own] = await Promise.all([
       this.#assessment.detect(snapshot),
       this.#projectState.loadDesired(snapshot.realRoot, catalog),
     ]);
-    if (state.kind === "invalid") return { kind: "blocked", diagnostics: state.diagnostics };
+    const shared = own.kind === "absent" ? await this.#projectState.loadShared(snapshot.realRoot, catalog) : null;
+    const state = shared?.desired ?? own;
+    if (state.kind === "invalid") {
+      return {
+        kind: "blocked",
+        diagnostics: shared === null ? state.diagnostics
+          : state.diagnostics.map(d => ({ ...d, location: null, action: `Correct ${shared.exception ?? shared.file}.` })),
+      };
+    }
+    if (shared !== null && !draft) {
+      // A nearer directory that governed this repository must not hand it to a farther one unseen.
+      for (const directory of shared.nearer) {
+        const withdrawn = await this.#policyReview.withdrawn(directory);
+        if (withdrawn !== null) return { kind: "blocked", diagnostics: [unreviewedPolicyDiagnostic(join(directory, ".railguard/project.yaml"), withdrawn)] };
+      }
+      const unreviewed = await this.#policyReview.unreviewed(dirname(dirname(shared.directory)));
+      if (unreviewed !== null) return { kind: "blocked", diagnostics: [unreviewedPolicyDiagnostic(shared.file, unreviewed)] };
+    }
     const desired = state.kind === "ready" ? state : null;
+    // Its own changes are judged like those of a repository below it.
+    const above = join(snapshot.realRoot, ".railguard");
+    const policy: Omit<SharedPolicy, "desired" | "nearer"> | null = shared ?? (desired?.state.scope === undefined ? null
+      : { file: join(above, "project.yaml"), directory: join(above, "repositories") });
     const resolution = desired === null ? null
-      : this.#resolve(catalog, assessment, [], selectionRefs(desired.state.selections), []);
+      : this.#resolve(catalog, assessment, [], selectionRefs(desired.state.selections), [], policy !== null);
     const diagnostics = [...source.diagnostics, ...assessment.diagnostics, ...(resolution?.diagnostics ?? [])].sort(compareDiagnostics);
-    return { kind: "ready", snapshot, catalog, assessment, desired, resolution, diagnostics };
+    return {
+      kind: "ready", snapshot, catalog, assessment, desired, resolution, diagnostics,
+      ...(policy === null ? {} : { shared: {
+        file: policy.file, directory: policy.directory,
+        ...(policy.exception === undefined ? {} : { exception: policy.exception }),
+      } }),
+    };
   }
 
-  public async scan(root: string): Promise<ScanResult> {
+  public async scan(root: string, below?: readonly LanguageId[] | null): Promise<ScanResult> {
     this.#emit("scan", "inventory", "started", "Scanning repository inventory");
     this.#emit("scan", "catalog", "started", "Resolving the current project-content manifest");
     const [snapshot, catalogResult] = await Promise.all([
@@ -171,6 +207,7 @@ export class RailguardApplication implements RailguardCases {
       return blockedScan(snapshot, desiredResult.diagnostics);
     }
     const desired = desiredResult.kind === "ready" ? desiredResult : null;
+    const repositories = below !== undefined ? below : desired?.state.scope === undefined ? null : [];
     const resolution = desired === null
       ? null
       : this.#resolve(
@@ -179,6 +216,7 @@ export class RailguardApplication implements RailguardCases {
           harnesses,
           selectionRefs(desired.state.selections),
           desired.state.targets,
+          repositories !== null,
         );
     const { catalog } = catalogResult;
     const lockResult = await this.#projectState.loadLock(snapshot.realRoot, {
@@ -194,10 +232,11 @@ export class RailguardApplication implements RailguardCases {
       : await this.#observer.observe(snapshot, lock.state);
     const active = new Set(resolution?.components.map(component => component.ref));
     const verification = planVerification(
-      catalog.components.filter(component => component.kind === "verification-profile").filter(profile => active.has(profile.ref)),
+      repositories !== null ? []
+        : catalog.components.filter(component => component.kind === "verification-profile").filter(profile => active.has(profile.ref)),
       assessment.projectUnits,
       new Map(desired?.state.selections.map(selection => [selection.ref, selection.inputs])),
-      desired?.state.projects,
+      repositories !== null ? undefined : desired?.state.projects,
     );
     const reconciliation = this.#reconciler.reconcile({
       verificationDiagnostics: verification.diagnostics,
@@ -213,7 +252,7 @@ export class RailguardApplication implements RailguardCases {
       ...harnesses.flatMap(inspection => inspection.diagnostics),
       ...reconciliation.diagnostics,
     ].sort(compareDiagnostics);
-    return Object.freeze({ kind: "ready", snapshot, catalog, assessment, harnesses, desired, resolution, lock, observed, reconciliation, diagnostics });
+    return Object.freeze({ kind: "ready", snapshot, catalog, assessment, harnesses, desired, resolution, lock, observed, reconciliation, diagnostics, repositories });
   }
 
   public async recommendations(scan: ScanResult) {
@@ -221,8 +260,10 @@ export class RailguardApplication implements RailguardCases {
     this.#emit("recommend", "compute", "started", "Computing catalog recommendations");
     const result = recommend({
       catalog: ready.catalog,
-      projectUnits: ready.assessment.projectUnits,
+      projectUnits: ready.repositories === null ? ready.assessment.projectUnits
+        : ready.repositories.map((language) => ({ id: projectUnitId(`below:${language}`), root: relativePosixPath(".", { allowRoot: true }), languages: [language] })),
       activeComponents: ready.lock?.state.components.map((component) => component.ref) ?? [],
+      repositories: ready.repositories !== null,
     });
     this.#emit("recommend", "compute", "completed", "Catalog recommendations computed");
     return result;
@@ -242,6 +283,7 @@ export class RailguardApplication implements RailguardCases {
       ready.harnesses,
       { direct: directSelections, disabled },
       targets,
+      ready.repositories !== null,
     );
     this.#emit(
       "resolve",
@@ -456,6 +498,7 @@ export class RailguardApplication implements RailguardCases {
       : this.#desiredState.evaluate(
           {
             kind: "draft",
+            ...(ready.repositories === null ? {} : { scope: "repositories" }),
             targets: canonicalTargetIds,
             selections,
             ...(projects ? { projects } : {}),
@@ -577,6 +620,7 @@ export class RailguardApplication implements RailguardCases {
     harnesses: readonly HarnessInspection[],
     selections: { readonly direct: readonly ComponentRef[]; readonly disabled: readonly ComponentRef[] },
     targets: readonly HarnessTargetId[],
+    repositories = false,
   ) {
     const targetFacts = canonicalTargets(targets).map((target) => {
       const inspection = harnesses.find((candidate) => candidate.target === target);
@@ -591,6 +635,7 @@ export class RailguardApplication implements RailguardCases {
       disabled: selections.disabled,
       projectUnits: assessment.projectUnits,
       targets: targetFacts,
+      repositories,
     });
   }
 
@@ -645,6 +690,20 @@ function blockedScan(
       Diagnostic,
       ...Diagnostic[],
     ],
+  });
+}
+
+function unreviewedPolicyDiagnostic(file: string, reason: string): Diagnostic {
+  return Object.freeze({
+    code: "verification.policy.unreviewed",
+    severity: "blocked",
+    phase: "verification",
+    subjects: Object.freeze([]),
+    location: null,
+    message: `The shared policy ${file} is not the reviewed one.`,
+    evidence: Object.freeze([file]),
+    impact: "This repository's changes would not show that its checks changed, so no check ran.",
+    action: reason,
   });
 }
 

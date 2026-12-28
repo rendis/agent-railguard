@@ -18,7 +18,8 @@ export const skippedStep = "-- skipped";
 /** The repository's generated verify script, which a full run executes step by step. */
 export interface VerifyScript {
   read(root: string): Promise<string | null>;
-  step(root: string, id: string, signal?: AbortSignal): Promise<ProcessResult>;
+  /** `body` runs instead of the committed script, for a repository judged by a shared policy. */
+  step(root: string, id: string, signal?: AbortSignal, body?: string): Promise<ProcessResult>;
 }
 
 export interface FullStep extends CheckIdentity {
@@ -26,13 +27,18 @@ export interface FullStep extends CheckIdentity {
 }
 
 /** Compile the plan only when writing or checking the shared script. */
-export function fullSteps(plan: VerificationPlan, providers: readonly CheckProvider[]): (PlannedCheck & FullStep)[] {
+export function fullSteps(
+  plan: VerificationPlan, providers: readonly CheckProvider[], sharedConfiguration?: string,
+): (PlannedCheck & FullStep)[] {
   const byKind = new Map(providers.flatMap(provider => provider.kinds.map(kind => [kind, provider] as const)));
   return plan.checks.map(check => {
     const provider = byKind.get(check.kind);
     const full: FullCheck = provider === undefined
       ? { kind: "script", body: `unavailable ${shellQuote(`This railguard version has no provider for ${check.kind}`)}` }
-      : provider.full(check.kind, { params: check.params, inputs: check.inputs, unitRoot: check.unit, nestedUnits: check.nestedUnits });
+      : provider.full(check.kind, {
+          params: check.params, inputs: check.inputs, unitRoot: check.unit, nestedUnits: check.nestedUnits,
+          ...(sharedConfiguration === undefined ? {} : { sharedConfiguration }),
+        });
     return { ...check, full };
   });
 }
@@ -42,6 +48,8 @@ export function renderVerifyScript(
   steps: readonly FullStep[],
   diagnostics: VerificationPlan["diagnostics"] = [],
   configuration?: ReadonlyBytes,
+  /** A shared policy has no committed script: it runs from a temporary file in the repository root. */
+  shared = false,
 ): string | null {
   if (diagnostics.length) {
     return [
@@ -73,7 +81,7 @@ export function renderVerifyScript(
     "  '' | /*) ;;",
     '  *) COVERAGE_PROFILE="$PWD/$COVERAGE_PROFILE" ;;',
     "esac",
-    'cd "$(dirname "$0")/.." || exit 4',
+    ...(shared ? [] : ['cd "$(dirname "$0")/.." || exit 4']),
     "",
     `unavailable() { echo "$*" >&2; exit ${scriptExit.unavailable}; }`,
     ...new Set(scripted.flatMap((step) => step.full.helpers ?? [])),

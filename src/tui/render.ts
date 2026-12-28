@@ -1,5 +1,6 @@
 import { styleText } from "node:util";
 import { harnessSummary } from "../interaction/session-views.js";
+import type { Surroundings } from "../interaction/surroundings.js";
 import type {
   CatalogItemView,
   DiagnosticView,
@@ -32,6 +33,7 @@ export function scanSummary(snapshot: InteractionSnapshot, home = process.env["H
   const harnessGroups = harnessSummary(repository.harnesses, repository.installedTargets, managed);
   const lines = [
     `Path         ${homeRelative(repository.root, home)}`,
+    ...(repository.scope === "repositories" ? ["Checks       the repositories below this folder"] : []),
     `Stack        ${repository.languages.length === 0 ? "none detected" : repository.languages.join(", ")}`,
     `Status       ${projectState(snapshot)}`,
     ...harnessGroups.map((group, index) => `${index === 0 ? "Harnesses" : ""}`.padEnd(13) + group),
@@ -195,4 +197,15 @@ function severityColor(severity: DiagnosticView["severity"]): "red" | "yellow" |
 
 function truncate(text: string, length: number): string {
   return text.length <= length ? text : `${text.slice(0, length - 1)}…`;
+}
+
+/** What is left to do by hand after configuring the repositories below a folder. */
+export function nextSteps(around: Surroundings | null): string {
+  const below = around?.below ?? [];
+  const loose = below.filter(({ ignored }) => !ignored).map(({ path }) => `/${path}/`);
+  return [
+    ...(loose.length === 0 ? [] : [`Add to .gitignore, so that this folder does not commit them: ${loose.join(" ")}`]),
+    "Commit .railguard and the other new files. With a remote, they must reach its default branch.",
+    `After checking out ${below.length === 0 ? "a repository" : "another repository"} below, run here: railguard connect`,
+  ].join("\n");
 }

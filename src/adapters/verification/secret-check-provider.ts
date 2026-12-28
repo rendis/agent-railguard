@@ -16,61 +16,64 @@ import {
 } from "../../domain/verification/checks.js";
 import type { PinnedTool, ToolLocator } from "../platform/tools/pinned-tool.js";
 
-const betterleaksRelease = "https://github.com/betterleaks/betterleaks/releases/download/v1.8.1";
+const betterleaksRelease = "https://github.com/betterleaks/betterleaks/releases/download/v2.0.3";
 
-/** Betterleaks 1.8.1 as published in its GitHub release, with the digests of every platform. */
+/** Betterleaks 2.0.3 as published in its GitHub release, with the digests of every platform. */
 export const betterleaks: PinnedTool = Object.freeze({
   name: "betterleaks",
-  version: "1.8.1",
+  version: "2.0.3",
   releaseUrl: betterleaksRelease,
   assets: Object.freeze({
     "darwin-arm64": {
-      archive: "betterleaks_1.8.1_darwin_arm64.tar.gz",
-      archiveSha256: "8e80f33b5f2a7426b390347b9fd466033723cb94b6bdffa7572632e2eaec964e",
-      executableSha256: "a4808e33f9e9a405198dd7196496a5777023ae1f03eac59ecf24b3e787e344d2",
+      archive: "betterleaks_2.0.3_darwin_arm64.tar.gz",
+      archiveSha256: "66b4ee570aeb0a8183503c89f39c5f619a526756ddc07ceaf67e7903754b7fce",
+      executableSha256: "1da6e503b2355f256c781cbaf74ddc9afb92413acf8c6123710b77b7af324474",
     },
     "darwin-x64": {
-      archive: "betterleaks_1.8.1_darwin_x64.tar.gz",
-      archiveSha256: "6abc37df76f881cffae406aa2cec72bea6e6ae64b4e771b3ed21b4aac472ed10",
-      executableSha256: "d0aa388e456ca3eec1bc2d136fe1ac61e29d0a672dffca9f5dcd0e354fd8b959",
+      archive: "betterleaks_2.0.3_darwin_x64.tar.gz",
+      archiveSha256: "3a6dd8b2ccef0d6afedb5cffa32b5fcdafd19dda249f4df6a7366ab3f3c364a4",
+      executableSha256: "44f29b65d05e2c246322cbe9aa7ee6397719f9e91a3d90155387f716f1a558a5",
     },
     "linux-arm64": {
-      archive: "betterleaks_1.8.1_linux_arm64.tar.gz",
-      archiveSha256: "bbb578b12a2f65d7082ab436abf37724232bc71d8a078e3c41336574420f1b48",
-      executableSha256: "1d5e40e7ea9070393744a34f0334c435edda1a230989974734fda96fe987001b",
+      archive: "betterleaks_2.0.3_linux_arm64.tar.gz",
+      archiveSha256: "8790663ed57553f56aa8b750773c745fc900a5bf88055a224317fea37f096927",
+      executableSha256: "1f1b00e5a4088d0a931f84ed1e784d78299ad736fcecdf45ac83e201bf0db204",
     },
     "linux-x64": {
-      archive: "betterleaks_1.8.1_linux_x64.tar.gz",
-      archiveSha256: "efa407244e1ea8e35f582b8a42becdeac08bdead04f68eb752adda722d583c2a",
-      executableSha256: "380a770d9ea9215e7d3b964246a72d8698b2975496addef2627d0e82b174a1f8",
+      archive: "betterleaks_2.0.3_linux_x64.tar.gz",
+      archiveSha256: "08300905d9c526a19712779ba05084a734ed9fdcc633da72a8ec4a708a6ba2ac",
+      executableSha256: "180e4c18aa5f556b4b8e25c900840370bced8b6775105de9b84b20ef7f96b171",
     },
     "windows-arm64": {
-      archive: "betterleaks_1.8.1_windows_arm64.zip",
-      archiveSha256: "aa12beb9ce1f6a911da91e1d0d8a72d7e68daf56a52a53f930038fd81f10f0ba",
-      executableSha256: "b4b4d88ab5cc3942a10fe85f27c9443a3c6319c2963670d2afb438e36ff915fc",
+      archive: "betterleaks_2.0.3_windows_arm64.zip",
+      archiveSha256: "c53585ba82ebcf6e04a02e9e0fa79b9742038c8d64d0449659c2ab3559aa95be",
+      executableSha256: "e4bcab82a972df1ec9cfebe3117ff4f3a64ede2dcb215574d7799dfbdc03c273",
     },
     "windows-x64": {
-      archive: "betterleaks_1.8.1_windows_x64.zip",
-      archiveSha256: "94310d028285a1bcce7f160bc19eb62f87de6460c95bfd4319151ef5b501ed3f",
-      executableSha256: "727820f1a9f9264319cc50458b99f01acbb93e93df7a39b8eaa2715a7b1aaed5",
+      archive: "betterleaks_2.0.3_windows_x64.zip",
+      archiveSha256: "16a54819cfa171e42f71ff2814ae88c4bd6d29761b53d2c62b0d0b50f059b2f6",
+      executableSha256: "9eb36b93bae80b4b8da45aae107b036837a08e8f2cf2ca9cca517ebb82fdeaf1",
     },
   }),
 });
 
-/** Exceptions a repository may keep on its default branch, in Betterleaks' order of preference. */
-const configFiles = [".betterleaks.toml", ".gitleaks.toml"];
-const ignoreFiles = [".betterleaksignore", ".gitleaksignore"];
+/** Rules and exceptions a repository may keep on its default branch. */
+const configFile = ".betterleaks.toml";
+const ignoreFile = ".betterleaksignore";
 const defaultConfig = "[extend]\nuseDefault = true\n";
 const pathsPerScan = 200;
 const maxPolicyBytes = 8 * 1024 * 1024;
 const scanTimeoutMs = 600_000;
 
 interface Finding {
-  readonly RuleID: string;
-  readonly File: string;
-  readonly StartLine: number;
-  readonly EndLine: number;
-  readonly Fingerprint: string;
+  readonly rule_id: string;
+  readonly match: { readonly fingerprint: string };
+  readonly location: { readonly path: string; readonly start_line: number; readonly end_line: number };
+}
+
+interface Report {
+  readonly findings: readonly Finding[];
+  readonly scan: { readonly state: string };
 }
 
 /**
@@ -111,7 +114,7 @@ export class SecretCheckProvider implements CheckProvider {
     const root = request.repositoryRoot;
     const work = await mkdtemp(join(tmpdir(), "railguard-secrets-"));
     try {
-      const options = await this.#baseExceptions(root, scope.base, work);
+      const options = await this.#options(request, scope.base, work);
       if ("error" in options) return scanFailed(options.error);
       const findings: string[] = [];
       const head = scope.head ?? (scope.base === null ? null : "HEAD");
@@ -128,12 +131,12 @@ export class SecretCheckProvider implements CheckProvider {
       const paths = await regularFiles(scanRoot, [...pending.keys()]);
       for (let start = 0; start < paths.length; start += pathsPerScan) {
         const chunk = paths.slice(start, start + pathsPerScan);
-        const uncommitted = await this.#betterleaks(executable, scanRoot, ["dir", ...options, "--", ...chunk], request.signal);
+        const uncommitted = await this.#betterleaks(executable, scanRoot, ["fs", ...options, "--", ...chunk], request.signal);
         if ("error" in uncommitted) return scanFailed(uncommitted.error);
         for (const finding of uncommitted.findings) {
-          const file = finding.File.replaceAll("\\", "/");
+          const file = finding.location.path.replaceAll("\\", "/");
           if (!touchesChangedLines(pending.get(file), finding)) continue;
-          findings.push(`${file}:${finding.StartLine}: ${finding.RuleID}, not committed (fingerprint ${finding.Fingerprint})`);
+          findings.push(`${file}:${finding.location.start_line}: ${finding.rule_id}, not committed (fingerprint ${finding.match.fingerprint})`);
         }
       }
       if (findings.length === 0) return { status: "passed", summary: "No secret in the change", details: [] };
@@ -143,7 +146,7 @@ export class SecretCheckProvider implements CheckProvider {
         details: [
           ...findings,
           "Remove each secret instead of hiding it: read it from the environment or from a file Git ignores, and rewrite every commit that holds one (git commit --amend or git rebase) before pushing. Treat a real credential as exposed and rotate it.",
-          "Recurring false positives belong in .betterleaks.toml or .betterleaksignore on the default branch; exceptions changed on this branch take effect only once they reach the base.",
+          "A false positive is accepted by its fingerprint, on a line of .betterleaksignore on the default branch; exceptions changed on this branch take effect only once they reach the base.",
         ],
       };
     } finally {
@@ -179,8 +182,8 @@ export class SecretCheckProvider implements CheckProvider {
     work: string,
     signal: AbortSignal | undefined,
   ): Promise<{ readonly findings: readonly string[] } | { readonly error: string }> {
-    // Classify text using Git's defaults. An attribute in this branch could
-    // otherwise hide text with -diff. Closed stdin gives Git an empty tree in
+    // Classify text using Git's defaults. An attribute in this branch, or a lower
+    // core.bigFileThreshold in this clone, could otherwise hide text. Closed stdin gives Git an empty tree in
     // the repository's object format, without writing an object.
     const run = { cwd: root, timeoutMs: scanTimeoutMs, ...(signal === undefined ? {} : { signal }) };
     const tree = await this.process.run("git", ["hash-object", "-t", "tree", "--stdin"], run);
@@ -190,7 +193,7 @@ export class SecretCheckProvider implements CheckProvider {
     const range = base === null ? head : `${base}..${head}`;
     const log = await this.process.run(
       "git",
-      [`--attr-source=${tree.stdout.trim()}`, "-c", "core.quotePath=true", "log", "-p", "--root", "--unified=0", "--diff-merges=combined",
+      [`--attr-source=${tree.stdout.trim()}`, "-c", "core.quotePath=true", "-c", "core.bigFileThreshold=512m", "log", "-p", "--root", "--unified=0", "--diff-merges=combined",
         "--no-renames", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
         "--no-color", "--no-notes", "--format=%x00%H %P", range, "--"],
       run,
@@ -226,14 +229,14 @@ export class SecretCheckProvider implements CheckProvider {
     const findings: string[] = [];
     for (let start = 0; start < paths.length; start += pathsPerScan) {
       const chunk = paths.slice(start, start + pathsPerScan);
-      const scanned = await this.#betterleaks(executable, history, ["dir", ...options, "--", ...chunk], signal);
+      const scanned = await this.#betterleaks(executable, history, ["fs", ...options, "--", ...chunk], signal);
       if ("error" in scanned) return scanned;
       for (const finding of scanned.findings) {
-        const file = finding.File.replaceAll("\\", "/");
+        const file = finding.location.path.replaceAll("\\", "/");
         const separator = file.indexOf("/");
         const commit = file.slice(0, separator);
         const path = file.slice(separator + 1);
-        findings.push(`${path}:${finding.StartLine}: ${finding.RuleID} in commit ${commit.slice(0, 12)} (fingerprint ${commit}:${path}:${finding.RuleID}:${finding.StartLine})`);
+        findings.push(`${path}:${finding.location.start_line}: ${finding.rule_id} in commit ${commit.slice(0, 12)} (fingerprint ${finding.match.fingerprint})`);
       }
     }
     return { findings };
@@ -241,56 +244,58 @@ export class SecretCheckProvider implements CheckProvider {
 
   /**
    * Flags shared by every scan. The configuration and ignore list come from the base, so a change
-   * cannot exempt itself; inline allow comments are ignored for the same reason.
+   * cannot exempt itself; inline allow comments are ignored for the same reason. Every file and
+   * network option is explicit, because Betterleaks also reads them from the environment.
    */
-  async #baseExceptions(root: string, base: string | null, work: string): Promise<readonly string[] | { readonly error: string }> {
+  async #options(request: CheckRequest, base: string | null, work: string): Promise<readonly string[] | { readonly error: string }> {
+    const root = request.repositoryRoot;
+    const policy = await this.#atBase(root, base, configFile);
+    if ("error" in policy) return policy;
+    if (policy.content === null) {
+      const former = await this.#atBase(root, base, ".gitleaks.toml");
+      if ("error" in former) return former;
+      // The change that moves them has to pass, and the default rules judge it.
+      if (former.content !== null && await this.#keeps(request, ".gitleaks.toml")) {
+        return { error: `Betterleaks 2 does not read .gitleaks.toml. Move its rules to ${configFile}, or keep only the default ones there: [extend] useDefault = true.` };
+      }
+    }
+    const ignore = await this.#atBase(root, base, ignoreFile);
+    if ("error" in ignore) return ignore;
     const config = join(work, "config.toml");
     const ignored = join(work, "ignore");
-    await mkdir(ignored);
-    const policy = await this.#firstAtBase(root, base, configFiles);
-    if (policy && "error" in policy) return policy;
-    await writeFile(config, policy?.content ?? defaultConfig);
-    const ignore = await this.#firstAtBase(root, base, ignoreFiles);
-    if (ignore !== null) {
-      if ("error" in ignore) return ignore;
-      // A commit fingerprint `<commit>:<path>:<rule>:<line>` matches the history file `<commit>/<path>`.
-      const history = ignore.content.split("\n").flatMap((line) => {
-        const match = /^([0-9a-f]{40}|[0-9a-f]{64}):(.+)$/u.exec(line.trim());
-        return match === null ? [] : [`${match[1]}/${match[2]}`];
-      });
-      await writeFile(join(ignored, ignore.name), [ignore.content.trimEnd(), ...history, ""].join("\n"));
-    }
+    await writeFile(config, policy.content ?? defaultConfig);
+    await writeFile(ignored, ignore.content ?? "");
     return [
       "--config", config,
-      "--gitleaks-ignore-path", ignored,
-      "--ignore-gitleaks-allow",
-      // Only generic guesses such as generic-password start at low; every provider rule is higher.
-      "--confidence", "medium",
+      "--ignore-file", ignored,
+      "--no-allow-signatures",
+      "--validate=false",
+      "--analyze=false",
+      // Generic guesses such as generic-password are low. In code they are mostly test values. The
+      // notes of a folder that governs repositories are where a real one gets pasted.
+      "--confidence", request.governsRepositories === true ? "low" : "medium",
       "--redact",
-      "--no-banner",
+      "--silent",
       "--no-color",
       "--log-level", "error",
-      "--report-format", "json",
-      "--report-path", "-",
+      "--output", "-",
       "--exit-code", "0",
     ];
   }
 
-  async #firstAtBase(
-    root: string,
-    base: string | null,
-    names: readonly string[],
-  ): Promise<{ readonly name: string; readonly content: string } | { readonly error: string } | null> {
-    if (base === null) return null;
-    for (const name of names) {
-      try {
-        const content = await this.changeSets.show(root, base, name, maxPolicyBytes);
-        if (content !== null) return { name, content };
-      } catch {
-        return { error: `Cannot read ${name} at ${base.slice(0, 12)}. Check that its Git blob is available and at most ${maxPolicyBytes / 1024 / 1024} MiB.` };
-      }
+  async #keeps({ repositoryRoot, changes }: CheckRequest, name: string): Promise<boolean> {
+    const content = changes.push ? await this.changeSets.show(repositoryRoot, changes.head ?? "HEAD", name, maxPolicyBytes)
+      : await this.changeSets.content(repositoryRoot, name, changes.staged);
+    return content !== null;
+  }
+
+  async #atBase(root: string, base: string | null, name: string): Promise<{ readonly content: string | null } | { readonly error: string }> {
+    if (base === null) return { content: null };
+    try {
+      return { content: await this.changeSets.show(root, base, name, maxPolicyBytes) };
+    } catch {
+      return { error: `Cannot read ${name} at ${base.slice(0, 12)}. Check that its Git blob is available and at most ${maxPolicyBytes / 1024 / 1024} MiB.` };
     }
-    return null;
   }
 
   async #betterleaks(
@@ -308,8 +313,9 @@ export class SecretCheckProvider implements CheckProvider {
     if (result.exitCode !== 0) return { error: result.stderr.trim() || `Betterleaks exited with ${result.exitCode}` };
     const output = completeStdout(result, "The Betterleaks report");
     try {
-      const report = JSON.parse(output) as Finding[] | null;
-      return { findings: report ?? [] };
+      const { findings, scan } = JSON.parse(output) as Report;
+      if (scan.state !== "complete") return { error: result.stderr.trim() || "Betterleaks did not finish the scan" };
+      return { findings };
     } catch {
       return { error: "Betterleaks did not produce a JSON report" };
     }
@@ -320,7 +326,8 @@ export class SecretCheckProvider implements CheckProvider {
 function touchesChangedLines(lines: ChangedLines | undefined, finding: Finding): boolean {
   if (lines === undefined) return false;
   if (lines === "all") return true;
-  for (let line = finding.StartLine; line <= Math.max(finding.StartLine, finding.EndLine); line += 1) {
+  const { start_line: first, end_line: last } = finding.location;
+  for (let line = first; line <= Math.max(first, last); line += 1) {
     if (lines.has(line)) return true;
   }
   return false;

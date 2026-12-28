@@ -7,8 +7,9 @@ Interactive use:
   With a TTY and no subcommand, opens the TUI and scans before enabling actions.
 
 Machine-readable operation:
-  Every subcommand is non-interactive. Use --format json for one parseable result.
-  Mutations require --plan-only or --yes and no prompt is opened.
+  Subcommands open no prompt, except init --repositories without languages in a terminal.
+  Use --format json for one parseable result. init, sync and remove need --plan-only or --yes.
+  connect changes only the Git settings of the checkouts, and --off undoes it.
 
 Content source precedence:
   1. --source <path> for this invocation
@@ -55,9 +56,26 @@ cursor, vscode and gemini. Set --harness on first use. Later runs keep the exist
 Examples:
   railguard init --recommended --harness codex --plan-only --format json
   railguard init --add skill:testing --harness codex claude-code --yes
+  railguard init --repositories go typescript --harness codex claude-code --yes
+
+--repositories configures the repositories checked out below this one, each checked with
+the profiles it has code for, and connects them. Run railguard connect after checking out
+another one. Alone in a terminal, railguard init --repositories asks for everything else.
 
 Effect: adds selections and harnesses, keeping existing settings unless changed by --set.
 No prompt is opened; use --plan-only for Review or --yes for the exact approved plan.`));
+  command(root, "connect").addHelpText("after", `
+Examples:
+  railguard connect
+  railguard connect .work/case/payments
+  railguard connect --off .work/case/payments
+
+Effect: the commits and pushes of that checkout alone, or of this folder and every one below it, run the
+Railguard of the nearest directory above configured with init --repositories. Its clone, other worktrees and other hooks keep
+working as before. A repository with its own Railguard runs that one instead. Needs Git 2.54.
+Exit codes: 0 connected, disconnected or already checked by its own; 2 not a checkout; 4 nothing will
+check its commits.
+Output: text.`);
   command(root, "remove").addHelpText("after", mutationHelp(`
 Examples:
   railguard remove skill:testing --plan-only --format json

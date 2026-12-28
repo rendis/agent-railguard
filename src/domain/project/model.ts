@@ -7,7 +7,7 @@ import type { ReadyResolution } from "../resolution/model.js";
 import type { Diagnostic, HarnessTargetId, ReadonlyBytes } from "../shared/types.js";
 
 export interface ProjectConfiguration {
-  readonly state: Pick<DesiredState, "selections" | "projects">;
+  readonly state: Pick<DesiredState, "selections" | "projects" | "scope">;
   readonly bytes: ReadonlyBytes;
 }
 

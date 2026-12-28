@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
   LockStateModule,
   type LockDecodeContext,
@@ -13,6 +13,7 @@ import {
 import type { CatalogSnapshot } from "../../../domain/catalog/model.js";
 import type {
   ProjectStateReader,
+  SharedPolicy,
   StoredDesiredResult,
   StoredLockResult,
 } from "../../../domain/project-state/store.js";
@@ -23,7 +24,9 @@ import {
   type Diagnostic,
 } from "../../../domain/shared/types.js";
 import { errorMessage } from "../../../shared/error-message.js";
+import { parseSafeYaml } from "../../../shared/safe-yaml.js";
 
+const projectFile = "project.yaml";
 const maximumLockBytes = 8 * 1024 * 1024;
 
 export class NodeProjectStateStore implements ProjectStateReader {
@@ -39,7 +42,7 @@ export class NodeProjectStateStore implements ProjectStateReader {
     root: string,
     catalog: CatalogSnapshot,
   ): Promise<StoredDesiredResult> {
-    const stored = await readStateFile(root, "project.yaml");
+    const stored = await readProjectFile(root, "project.yaml");
     if (stored.kind === "absent") return stored;
     if (stored.kind === "unsafe") return unsafeDesired(stored.evidence);
     const desired = this.#desired.evaluate({ kind: "yaml", source: stored.source }, catalog);
@@ -48,12 +51,63 @@ export class NodeProjectStateStore implements ProjectStateReader {
     return Object.freeze({ ...desired, bytes: new ReadonlyBytes(Buffer.from(stored.source)) });
   }
 
+  /**
+   * Repositories below a directory whose policy has `scope: repositories` share it. There,
+   * `.railguard/repositories/<repository directory name>.yaml` holds what changes for one of them.
+   */
+  public async loadShared(root: string, catalog: CatalogSnapshot): Promise<SharedPolicy | null> {
+    const sharing = await sharingDirectory(root);
+    if (sharing === null) return null;
+    const { nearer } = sharing;
+    const directory = join(sharing.path, ".railguard", "repositories");
+    const file = join(sharing.path, ".railguard", projectFile);
+    if (sharing.policy.kind === "unsafe") return { directory, file, nearer, desired: unsafeDesired(sharing.policy.evidence) };
+    const { source } = sharing.policy;
+    const desired = this.#desired.evaluate({ kind: "yaml", source }, catalog);
+    const name = `${basename(await realpath(root))}.yaml`;
+    const own = await readStateFile(directory, name, process.getuid?.());
+    // An error in the folder's policy is not the exception's.
+    if (own.kind === "absent" || desired.kind === "invalid") return { directory, file, nearer, desired };
+    return {
+      directory, file, nearer, exception: join(directory, name),
+      desired: own.kind === "unsafe" ? unsafeDesired(own.evidence)
+        : this.#desired.evaluate({ kind: "yaml", source, exception: own.source }, catalog),
+    };
+  }
+
   public async loadLock(root: string, context: LockDecodeContext): Promise<StoredLockResult> {
-    const stored = await readStateFile(root, "lock.json");
+    const stored = await readProjectFile(root, "lock.json");
     if (stored.kind === "absent") return stored;
     if (stored.kind === "unsafe") return unsafeLock(stored.evidence);
     return this.#locks.decode(stored.source, context);
   }
+}
+
+/**
+ * The nearest directory above a repository that configures the repositories below it. One whose
+ * policy cannot be read counts too, so that its checks stop instead of disappearing.
+ */
+export async function sharingDirectory(
+  root: string,
+): Promise<{
+  readonly path: string;
+  readonly policy: Exclude<StoredSource, { readonly kind: "absent" }>;
+  readonly nearer: readonly string[];
+} | null> {
+  const nearer: string[] = [];
+  for (let below = await realpath(root), path = dirname(below); path !== below; below = path, path = dirname(path)) {
+    // A policy names commands to run, and a directory above the repository may be someone else's.
+    const policy = await readStateFile(join(path, ".railguard"), projectFile, process.getuid?.());
+    if (policy.kind === "unsafe" || (policy.kind === "ready" && sharesPolicy(policy.source))) return { path, policy, nearer };
+    if (await lstat(join(path, ".git")).then(() => true, () => false)) nearer.push(path);
+  }
+  return null;
+}
+
+/** A policy that cannot be read counts as shared. */
+export function sharesPolicy(source: string): boolean {
+  const parsed = parseSafeYaml(source);
+  return parsed.kind !== "ready" || parsed.value["scope"] !== undefined;
 }
 
 type StoredSource =
@@ -61,14 +115,15 @@ type StoredSource =
   | { readonly kind: "unsafe"; readonly evidence: string }
   | { readonly kind: "ready"; readonly source: string };
 
-async function readStateFile(root: string, fileName: "project.yaml" | "lock.json"): Promise<StoredSource> {
-  let rootRealPath: string;
+async function readProjectFile(root: string, fileName: "project.yaml" | "lock.json"): Promise<StoredSource> {
   try {
-    rootRealPath = await realpath(root);
+    return await readStateFile(join(await realpath(root), ".railguard"), fileName);
   } catch (error) {
     return { kind: "unsafe", evidence: errorMessage(error) };
   }
-  const stateDirectory = join(rootRealPath, ".railguard");
+}
+
+async function readStateFile(stateDirectory: string, fileName: string, owner?: number): Promise<StoredSource> {
   let directoryStat;
   try {
     directoryStat = await lstat(stateDirectory);
@@ -79,7 +134,10 @@ async function readStateFile(root: string, fileName: "project.yaml" | "lock.json
   }
   try {
     if (!directoryStat.isDirectory() || (await realpath(stateDirectory)) !== stateDirectory) {
-      return { kind: "unsafe", evidence: ".railguard must be a real repository directory" };
+      return { kind: "unsafe", evidence: `${basename(stateDirectory)} must be a real directory` };
+    }
+    if (owner !== undefined && directoryStat.uid !== owner) {
+      return { kind: "unsafe", evidence: `${basename(stateDirectory)} must belong to the current user` };
     }
   } catch (error) {
     return { kind: "unsafe", evidence: errorMessage(error) };

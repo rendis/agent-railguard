@@ -1,10 +1,11 @@
+import { basename, join } from "node:path";
 import type { CatalogSnapshot, CatalogVerificationProfileComponent } from "../domain/catalog/model.js";
 import { changeScope } from "../domain/verification/change-scope.js";
 import { changedSources } from "../domain/verification/coverage.js";
-import { checksForStage, planVerification, type CheckIdentity, type PlannedCheck } from "../domain/verification/plan.js";
+import { checksForStage, matchingRoots, planVerification, type CheckIdentity, type PlannedCheck } from "../domain/verification/plan.js";
 import { DefaultResolver } from "../domain/resolution/resolver.js";
 import { componentRef, relativePosixPath, type ComponentRef, type Diagnostic } from "../domain/shared/types.js";
-import { DesiredStateModule, selectionRefs, type DesiredSelection } from "../domain/project-state/desired-state.js";
+import { DesiredStateModule, selectionRefs, type DesiredSelection, type ProjectOverrides } from "../domain/project-state/desired-state.js";
 import {
   changedFilesInUnit,
   processDetails,
@@ -24,6 +25,7 @@ import {
   verifyScriptPath,
   type VerifyScript,
 } from "../domain/verification/verify-script.js";
+import type { UnreadableProject } from "../domain/repository/model.js";
 import type { VerificationScan } from "./model.js";
 
 const guardProfiles = [componentRef("verification-profile:change-guard"), componentRef("verification-profile:secret-guard")];
@@ -37,6 +39,8 @@ export interface VerificationRequest {
   readonly staged?: boolean;
   readonly base?: string;
   readonly gitHook?: GitHook;
+  /** Pass without judging anything when the policy turns `gitHook` off. */
+  readonly ifEnabled?: boolean;
   readonly signal?: AbortSignal;
 }
 export type GitHook = "pre-commit" | "pre-push";
@@ -116,6 +120,12 @@ export class VerificationService {
     const selected = new Map(selections.map(selection => [selection.ref, selection.inputs]));
     const active = new Set(scan.resolution?.components.map(component => component.ref) ?? selectionRefs(selections).direct);
     const units = scan.assessment.projectUnits;
+    if (request.ifEnabled === true && request.gitHook !== undefined && !await this.#enabled(request.gitHook, active, scan)) {
+      return {
+        stage: request.stage, mode, base: null, baseRef: null, verdict: "passed", results: [],
+        diagnostics: [hookOffDiagnostic(request.gitHook, scan.shared?.file ?? join(root, ".railguard/project.yaml"))],
+      };
+    }
     let changes: ChangeSet;
     let dirty: readonly string[] = [];
     try {
@@ -127,37 +137,54 @@ export class VerificationService {
       if (dirty.includes(".railguard/project.yaml")) throw new Error("The project configuration differs from the index.");
       // A change cannot weaken the guard that judges it, even by dropping its pack.
       const base = await this.#baseSelections(root, changes.base, scan.catalog);
-      const refs = selectionRefs(base);
-      if (refs.direct.length) {
-        const prior = new DefaultResolver().resolve({
-          catalog: scan.catalog, directSelections: refs.direct, disabled: refs.disabled, projectUnits: units, targets: [],
-        });
-        if (prior.kind !== "ready") throw new Error("Cannot resolve the base policy in .railguard/project.yaml");
-        for (const ref of guardProfiles) {
-          if (!prior.components.some(c => c.ref === ref)) continue;
-          active.add(ref);
-          selected.set(ref, base.find(s => s.ref === ref)?.inputs ?? {});
-        }
+      const prior = resolved(base, scan);
+      for (const ref of guardProfiles) {
+        if (!prior.has(ref)) continue;
+        active.add(ref);
+        selected.set(ref, base.find(s => s.ref === ref)?.inputs ?? {});
       }
     } catch (error) {
       return blocked(request.stage, mode, [changeSetDiagnostic(error)]);
     }
 
-    const profiles = scan.catalog.components.filter(
+    const { shared } = scan;
+    const judged = scan.catalog.components.filter(
       (c): c is CatalogVerificationProfileComponent => c.kind === "verification-profile" && active.has(c.ref),
     );
-    const plan = planVerification(profiles, units, selected, projects);
-    if (plan.diagnostics.length) return blocked(request.stage, mode, plan.diagnostics);
+    // Without its manifest a project looks like one that is not there.
+    const unreadable = scan.assessment.unreadable.filter(({ language }) => judged.some(({ applies }) => applies?.languages?.includes(language)));
+    if (unreadable.length > 0) return blocked(request.stage, mode, unreadable.map(unreadableProjectDiagnostic));
+    // One shared policy serves repositories of several stacks. Each runs the profiles it has code for.
+    const profiles = shared === undefined ? judged : judged.filter(profile => matchingRoots(profile, units).length > 0);
+    const { applied, unmatched } = shared === undefined ? { applied: projects, unmatched: [] } : matchingOverrides(projects, profiles, units);
+    const plan = planVerification(profiles, units, selected, applied);
+    if (plan.diagnostics.length) {
+      return blocked(request.stage, mode, shared === undefined ? plan.diagnostics
+        : plan.diagnostics.map(d => ({ ...d, action: `Set it in ${shared.file}, or for this repository alone in ${
+          join(shared.directory, `${basename(root)}.yaml`)}.` })));
+    }
+    const notes = shared === undefined ? [] : [sharedPolicyDiagnostic(shared, judged.filter(profile => !profiles.includes(profile)), unmatched)];
+    if (shared !== undefined && judged.length > 0 && profiles.length === 0) {
+      return {
+        stage: request.stage, mode, base: changes.base, baseRef: changes.baseRef, verdict: "passed", diagnostics: notes,
+        results: judged.map(({ ref: profile }) => ({
+          profile, check: "scope", kind: "scope", unit: ".",
+          outcome: { status: "skipped", summary: "No matching project in this repository", details: [] },
+        })),
+      };
+    }
     if (!profiles.length) return blocked(request.stage, mode, [{
       code: "readiness.scope", severity: "blocked", phase: "verification", subjects: [], location: null,
       message: "No verification profile is selected.", evidence: [], impact: "No check can run.",
       action: "Run railguard status and use railguard init to select a verification profile.",
     }]);
 
+    let body: string | undefined;
     let candidates: readonly (PlannedCheck & { full?: FullCheck })[] = plan.checks;
     if (!request.changed) {
-      const steps = fullSteps(plan, this.#dependencies.providers);
-      const expected = renderVerifyScript(steps, plan.diagnostics, scan.desired.bytes);
+      const steps = fullSteps(plan, this.#dependencies.providers, shared?.directory);
+      if (shared !== undefined) body = renderVerifyScript(steps, plan.diagnostics, undefined, true) ?? undefined;
+      const expected = shared !== undefined ? null : renderVerifyScript(steps, plan.diagnostics, scan.desired.bytes);
       if (expected !== null) {
         const actual = await this.#dependencies.script.read(root);
         if (actual !== expected) return blocked(request.stage, mode, [staleScriptDiagnostic(actual === null)]);
@@ -203,12 +230,14 @@ export class VerificationService {
         run: async directory => {
           if (skip) return { status: "skipped", summary: skip, details: [] };
           if (full?.kind === "script") {
-            return stepOutcome(check, await this.#dependencies.script.step(root, check.id, request.signal));
+            return stepOutcome(check, await this.#dependencies.script.step(root, check.id, request.signal, body));
           }
           const impact = scope(check);
           return this.#run(kind, {
             repositoryRoot: directory, unitRoot: unit, nestedUnits: check.nestedUnits, inputs, params, changes: impact.changes,
             ...(impact.inherited ? { inheritedChange: true } : {}),
+            ...(shared === undefined ? {} : { sharedConfiguration: shared.directory }),
+            ...(shared?.directory === join(root, ".railguard", "repositories") ? { governsRepositories: true } : {}),
             ...(request.signal === undefined ? {} : { signal: request.signal }),
           });
         },
@@ -236,7 +265,19 @@ export class VerificationService {
     } catch (error) {
       return blocked(request.stage, mode, [changeSetDiagnostic(error)]);
     }
-    return { stage: request.stage, mode, base: changes.base, baseRef: changes.baseRef, verdict: verdict(results), results, diagnostics: [] };
+    return { stage: request.stage, mode, base: changes.base, baseRef: changes.baseRef, verdict: verdict(results), results, diagnostics: notes };
+  }
+
+  /** A commit cannot turn off the hook that judges it: the last one decides too. */
+  async #enabled(event: GitHook, active: ReadonlySet<ComponentRef>, scan: VerificationScan & { kind: "ready" }): Promise<boolean> {
+    const selects = (refs: ReadonlySet<ComponentRef>) =>
+      scan.catalog.components.some(component => component.kind === "git-gate" && component.event === event && refs.has(component.ref));
+    if (selects(active) || scan.shared !== undefined && scan.shared.file !== join(scan.snapshot.realRoot, ".railguard/project.yaml")) return selects(active);
+    try {
+      return selects(resolved(await this.#baseSelections(scan.snapshot.realRoot, "HEAD", scan.catalog), scan));
+    } catch {
+      return true; // Whatever is wrong with it, the checks report it.
+    }
   }
 
   async #baseSelections(
@@ -267,6 +308,33 @@ export class VerificationService {
       };
     }
   }
+}
+
+function resolved(selections: readonly DesiredSelection[], scan: VerificationScan & { kind: "ready" }): ReadonlySet<ComponentRef> {
+  const { direct, disabled } = selectionRefs(selections);
+  if (direct.length === 0) return new Set();
+  const resolution = new DefaultResolver().resolve({
+    catalog: scan.catalog, directSelections: direct, disabled, projectUnits: scan.assessment.projectUnits, targets: [],
+    // The defaults are those of the installation.
+    repositories: scan.shared !== undefined,
+  });
+  if (resolution.kind !== "ready") throw new Error("Cannot resolve the base policy in .railguard/project.yaml");
+  return new Set(resolution.components.map(({ ref }) => ref));
+}
+
+function hookOffDiagnostic(event: GitHook, file: string): Diagnostic {
+  return Object.freeze({
+    code: "verification.hook.off", severity: "info", phase: "verification", subjects: Object.freeze([]), location: null,
+    message: `The ${event} hook is turned off in ${file}.`, evidence: Object.freeze([event, file]), impact: "Nothing was checked.", action: null,
+  });
+}
+
+function unreadableProjectDiagnostic({ path, reason }: UnreadableProject): Diagnostic {
+  return Object.freeze({
+    code: "readiness.manifest", severity: "blocked", phase: "verification", subjects: Object.freeze([]), location: Object.freeze({ path }),
+    message: `${path} cannot be read, so its project would not be checked: ${reason}.`, evidence: Object.freeze([path]),
+    impact: "Its checks cannot run.", action: `Correct ${path}.`,
+  });
 }
 
 function stepOutcome(step: CheckIdentity, result: ProcessResult): CheckOutcome {
@@ -324,6 +392,35 @@ function notInitializedDiagnostic(): Diagnostic {
     evidence: Object.freeze([".railguard/project.yaml"]),
     impact: "No check can run.",
     action: "Run railguard init with a verification profile, for example pack:go-service-foundation.",
+  });
+}
+
+/** The project inputs of a shared policy that this repository has a project for, and the roots left out. */
+function matchingOverrides(
+  projects: ProjectOverrides | undefined, profiles: readonly CatalogVerificationProfileComponent[], units: Parameters<typeof matchingRoots>[1],
+): { readonly applied: ProjectOverrides; readonly unmatched: readonly string[] } {
+  const applied = Object.entries(projects ?? {}).map(([root, { inputs }]) => [root, {
+    inputs: Object.fromEntries(Object.entries(inputs).filter(([ref]) => profiles.some(profile => profile.ref === ref && matchingRoots(profile, units).includes(root)))),
+  }] as const);
+  return { applied: Object.fromEntries(applied), unmatched: applied.filter(([, { inputs }]) => Object.keys(inputs).length === 0).map(([root]) => root) };
+}
+
+function sharedPolicyDiagnostic(
+  { file, exception }: { readonly file: string; readonly exception?: string },
+  inapplicable: readonly CatalogVerificationProfileComponent[],
+  unmatched: readonly string[],
+): Diagnostic {
+  const names = [...inapplicable.map(profile => profile.ref.slice("verification-profile:".length)), ...unmatched.map(root => `project ${root}`)].join(", ");
+  return Object.freeze({
+    code: "verification.policy.shared",
+    severity: "info",
+    phase: "verification",
+    subjects: Object.freeze([]),
+    location: null,
+    message: `Judged by ${file}${exception === undefined ? "" : `, with the exceptions of ${exception}`}.${names === "" ? "" : ` Nothing to check here for ${names}.`}`,
+    evidence: Object.freeze(exception === undefined ? [file] : [file, exception]),
+    impact: "One policy serves several repositories.",
+    action: null,
   });
 }
 

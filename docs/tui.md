@@ -6,6 +6,10 @@ and shows detected languages, agent tools and current selections.
 ## Flow
 
 1. Choose **Configure this repository** or **Change components or harnesses**.
+   The menu offers what fits the folder. In one that holds other repositories, choose
+   **Configure the repositories below this folder** and the languages they use, with the
+   ones found already selected. See
+   [Share one policy across repositories](guardrails.md#share-one-policy-across-repositories).
 2. Pick components by family. The first setup starts with the recommended ones checked. Packs group related skills and checks. Review
    the selection, search for more components or inspect their details.
    Excluded components stay disabled until you select them again.

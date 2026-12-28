@@ -38,6 +38,7 @@ export function repositoryView(
         compareUtf8,
       ),
     ),
+    scope: scan.repositories === null ? "repository" : "repositories",
     management: scan.reconciliation.management,
     integrity: scan.reconciliation.integrity,
     readiness: scan.reconciliation.readiness,
@@ -97,6 +98,7 @@ export function blockedRepositoryView(
     root: scan.snapshot.realRoot,
     fingerprint: scan.snapshot.fingerprint,
     languages: Object.freeze([]),
+    scope: "repository",
     management: "uninitialized",
     integrity: "unknown",
     readiness: "blocked",
@@ -120,7 +122,7 @@ export function recommendationViews(
           candidate.reasons.map((reason) =>
             reason.kind === "language-match"
               ? `language:${reason.language}`
-              : `${reason.kind}:${reason.from}`,
+              : reason.kind === "repositories-below" ? reason.kind : `${reason.kind}:${reason.from}`,
           ),
         ),
       }),
@@ -149,6 +151,7 @@ export function catalogItemViews(
         impact: componentImpact(component),
         trust: component.trust,
         recommended: recommended.has(component.ref),
+        languages: component.applies?.languages ?? Object.freeze([]),
         ...(component.kind === "git-gate" && provider !== undefined
           ? {
               gitGate: Object.freeze({

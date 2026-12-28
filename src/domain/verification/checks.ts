@@ -55,6 +55,10 @@ export interface CheckRequest {
    * Checks that run the unit's tools whole run anyway.
    */
   readonly inheritedChange?: boolean;
+  /** Directory with the tool configuration of a shared policy, for a unit that has none. */
+  readonly sharedConfiguration?: string;
+  /** The repository is the folder whose configuration is for the repositories below it. */
+  readonly governsRepositories?: boolean;
   readonly signal?: AbortSignal;
 }
 
@@ -75,6 +79,7 @@ export interface FullCheckRequest {
   readonly nestedUnits?: readonly string[];
   readonly params: CheckParams;
   readonly inputs: Readonly<Record<string, readonly string[]>>;
+  readonly sharedConfiguration?: string;
 }
 
 /**

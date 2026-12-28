@@ -64,6 +64,10 @@
         "schema": {
           "const": "railguard/project/v1"
         },
+        "scope": {
+          "description": "The checks are for the repositories checked out below this one.",
+          "const": "repositories"
+        },
         "targets": {
           "type": "array",
           "uniqueItems": true,

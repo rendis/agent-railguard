@@ -139,6 +139,7 @@
           "uniqueItems": true,
           "items": { "$ref": "#/$defs/stableId" }
         },
+        "scope": { "const": "repositories" },
         "management": { "enum": ["uninitialized", "managed", "partial"] },
         "integrity": { "enum": ["clean", "drifted", "unknown"] },
         "readiness": { "enum": ["ready", "blocked", "unknown"] },

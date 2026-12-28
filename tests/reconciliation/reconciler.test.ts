@@ -250,5 +250,6 @@ function assessment(): RepositoryAssessmentResult {
     snapshotFingerprint: fingerprint,
     projectUnits: Object.freeze([]),
     diagnostics: Object.freeze([]),
+    unreadable: Object.freeze([]),
   });
 }

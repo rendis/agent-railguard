@@ -1,4 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ProcessResult, ProcessRunner } from "../../domain/verification/checks.js";
 import { verifyScriptPath, type VerifyScript } from "../../domain/verification/verify-script.js";
@@ -19,11 +20,20 @@ export class NodeVerifyScript implements VerifyScript {
     }
   }
 
-  public async step(root: string, id: string, signal?: AbortSignal): Promise<ProcessResult> {
-    return await this.process.run(posixShell(), [verifyScriptPath, "--step", id], {
+  public async step(root: string, id: string, signal?: AbortSignal, body?: string): Promise<ProcessResult> {
+    const run = (script: string) => this.process.run(posixShell(), [script, "--step", id], {
       cwd: root,
       timeoutMs: stepTimeoutMs,
       ...(signal === undefined ? {} : { signal }),
     });
+    if (body === undefined) return await run(verifyScriptPath);
+    const directory = await mkdtemp(join(tmpdir(), "railguard-verify-"));
+    try {
+      const script = join(directory, "verify.sh");
+      await writeFile(script, body);
+      return await run(script);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
   }
 }

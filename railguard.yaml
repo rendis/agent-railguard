@@ -312,7 +312,7 @@ catalog:
     typescript-quality:
       version: 0.2.0
       description: "Run `railguard check --changed` while developing and `railguard verify` before delivery for TypeScript changes."
-      details: "Run the project's own formatter, linter, type checker and test runner, each judged by its exit status: Prettier (`prettier --check .`), ESLint (`eslint .`, or `oxlint` in a unit that has .oxlintrc.json and no eslint.config), the TypeScript compiler in build mode (`tsc -b --noEmit`, which also checks the projects a solution tsconfig references) and Vitest (`vitest run`, which fails when no test runs). Tools are found in node_modules/.bin of the unit or of any directory above it up to the repository root, so a workspace package uses the versions its lockfile pins and CI runs the same tools without Railguard. A tool that is not installed makes its check unavailable, never a pass. Each command can be replaced by the project's own (`--set 'verification-profile:typescript-quality.test_command=[\"jest --ci\"]'`) or set to disabled. With --changed a check runs when the change touches the unit or a workspace package it depends on (by name in its package.json); without it every TypeScript unit is checked through .railguard/verify.sh."
+      details: "Run the project's own formatter, linter, type checker and test runner, each judged by its exit status: Prettier (`prettier --check .`), ESLint (`eslint .`, or `oxlint` in a unit that has .oxlintrc.json and no eslint.config), the TypeScript compiler (`tsc --noEmit`, or `tsc -b --noEmit` when tsconfig.json references other projects, to check them too) and Vitest (`vitest run`, which fails when no test runs). Tools are found in node_modules/.bin of the unit or of any directory above it up to the repository root, so a workspace package uses the versions its lockfile pins and CI runs the same tools without Railguard. A tool that is not installed makes its check unavailable, never a pass. Each command can be replaced by the project's own (`--set 'verification-profile:typescript-quality.test_command=[\"jest --ci\"]'`) or set to disabled. With --changed a check runs when the change touches the unit or a workspace package it depends on (by name in its package.json); without it every TypeScript unit is checked through .railguard/verify.sh."
       applies:
         languages: [typescript]
       recommended: true
@@ -333,7 +333,8 @@ catalog:
           item_pattern: '^(?=.*\S)[^\r\n]+$'
         typecheck_command:
           type: string-list
-          default: ["tsc -b --noEmit"]
+          # Build mode is only for solution files: it leaves a tsconfig.tsbuildinfo in the project.
+          default: ["if grep -q '\"references\"' tsconfig.json; then tsc -b --noEmit; else tsc --noEmit; fi"]
           max_items: 1
           item_pattern: '^(?=.*\S)[^\r\n]+$'
         test_command:
@@ -1192,9 +1193,10 @@ catalog:
           stage: verify
 
     secret-guard:
-      version: 0.1.0
+      version: 0.2.0
       description: Scan new and modified lines and branch commits locally for exposed secrets.
-      details: Use pinned Betterleaks with live validation disabled. Only the base can supply ignore rules.
+      details: Use pinned Betterleaks with live validation disabled. Only the base can supply ignore rules. In a folder of repositories it also counts generic guesses in the folder's own notes.
+      recommended: true
       executables: [git]
       checks:
         - id: secrets
@@ -1229,6 +1231,13 @@ catalog:
       details: Run complete local verification on a clean HEAD. Change checks use the previous destination commit when updating a branch.
       event: pre-push
       operation: verify
+
+    pre-push-verify-changed:
+      version: 0.1.0
+      description: Run `railguard verify --changed` before a local push.
+      details: Run both stages, with coverage of the changed lines, on the outgoing change of a clean HEAD. Failures that the repository already had elsewhere do not stop it. For updates, Git supplies the previous destination commit as the base.
+      event: pre-push
+      operation: verify-changed
   packs:
     go-service-foundation:
       version: 0.1.0

@@ -1,6 +1,7 @@
 import type { CatalogSnapshot } from "../../../domain/catalog/model.js";
 import type {
   ProjectArtifactProjector,
+  ProjectConfiguration,
   ProjectProjection,
 } from "../../../domain/project/model.js";
 import type { RepositoryAssessmentResult, RepositorySnapshot } from "../../../domain/repository/model.js";
@@ -23,6 +24,7 @@ export class InstructionProjector implements ProjectArtifactProjector {
     snapshot: RepositorySnapshot,
     assessment: RepositoryAssessmentResult,
     targets: readonly HarnessTargetId[],
+    { state }: Pick<ProjectConfiguration, "state">,
   ): Promise<ProjectProjection> {
     const sources = resolution.components.map(({ ref }) => ref).sort(compareUtf8);
     const diagnostics = instructionDiagnostics(snapshot);
@@ -40,7 +42,9 @@ export class InstructionProjector implements ProjectArtifactProjector {
     }
     if (sources.some((ref) => ref.startsWith("verification-profile:"))) {
       lines.push(
-        "- Use the project’s verification steps. If none are defined, run `.railguard/bin/railguard check --changed` as you work and `.railguard/bin/railguard verify` before delivery.",
+        state.scope === "repositories"
+          ? "- Use the verification steps of the repository you change. If it defines none, run `.railguard/bin/railguard --cwd <repository> check --changed` as you work and before delivery."
+          : "- Use the project’s verification steps. If none are defined, run `.railguard/bin/railguard check --changed` as you work and `.railguard/bin/railguard verify` before delivery.",
         "- Reuse passes only for the same revision and scope with unchanged inputs.",
         "- Fix failures at their source. Never bypass hooks or loosen checks.",
       );

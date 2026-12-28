@@ -34,11 +34,13 @@ export type ProjectOverrides = Readonly<Record<string, {
 }>>;
 
 export type DesiredStateInput =
-  | { readonly kind: "yaml"; readonly source: string }
+  /** With an `exception`, what it names replaces the same thing in the source, and the rest is inherited. */
+  | { readonly kind: "yaml"; readonly source: string; readonly exception?: string }
   /** A committed policy, valid for the version that wrote it: whatever this version no longer defines is ignored. */
   | { readonly kind: "base"; readonly source: string; readonly guards: readonly ComponentRef[] }
   | {
       readonly kind: "draft";
+      readonly scope?: DesiredState["scope"];
       readonly projects?: ProjectOverrides;
       readonly targets: readonly string[];
       readonly selections: readonly DesiredSelectionDraft[];
@@ -67,6 +69,8 @@ export function selectionRefs(selections: readonly { readonly ref: string; reado
 
 export interface DesiredState {
   readonly schema: "railguard/project/v1";
+  /** The checks are for the repositories checked out below this one, each with the profiles it has code for. */
+  readonly scope?: "repositories";
   readonly projects?: ProjectOverrides;
   readonly targets: readonly HarnessTargetId[];
   readonly selections: readonly DesiredSelection[];
@@ -87,6 +91,7 @@ export type DesiredStateResult =
 
 interface ProjectEnvelope {
   readonly schema: "railguard/project/v1";
+  readonly scope?: DesiredState["scope"];
   readonly projects?: ProjectOverrides;
   readonly targets: readonly string[];
   readonly selections: readonly DesiredSelectionDraft[];
@@ -104,14 +109,20 @@ export class DesiredStateModule {
     if (!validateEnvelope(decoded.value) || decoded.value.schema !== "railguard/project/v1") {
       return invalid([schemaDiagnostic(validateEnvelope.errors)]);
     }
+    let envelope = decoded.value;
+    if (input.kind === "yaml" && input.exception !== undefined) {
+      const exception = decodeException(input.exception);
+      if (exception.kind === "invalid") return exception;
+      envelope = withException(envelope, exception.value);
+    }
 
     const diagnostics: Diagnostic[] = [];
-    const targets = normalizeTargets(decoded.value.targets, diagnostics);
+    const targets = normalizeTargets(envelope.targets, diagnostics);
     const components = new Map(catalog.components.map((entry) => [entry.ref, entry]));
     const seenRefs = new Set<string>();
     const selections: DesiredSelection[] = [];
 
-    for (const candidate of decoded.value.selections) {
+    for (const candidate of envelope.selections) {
       let ref: ComponentRef;
       try {
         ref = componentRef(candidate.ref);
@@ -149,7 +160,7 @@ export class DesiredStateModule {
     }
 
     const projects: [string, ProjectOverrides[string]][] = [];
-    const overrides = input.kind === "base" ? undefined : decoded.value.projects;
+    const overrides = input.kind === "base" ? undefined : envelope.projects;
     for (const [root, project] of Object.entries(overrides ?? {}).sort(([a], [b]) => compareUtf8(a, b))) {
       const inputs: [string, DesiredSelection["inputs"]][] = [];
       for (const [key, values] of Object.entries(project.inputs).sort(([a], [b]) => compareUtf8(a, b))) {
@@ -172,6 +183,7 @@ export class DesiredStateModule {
     selections.sort((left, right) => compareUtf8(left.ref, right.ref));
     const state: DesiredState = Object.freeze({
       schema: "railguard/project/v1",
+      ...(envelope.scope === undefined ? {} : { scope: envelope.scope }),
       targets: Object.freeze(targets),
       ...(projects.length === 0 ? {} : { projects: Object.freeze(Object.fromEntries(projects)) }),
       selections: Object.freeze(selections),
@@ -193,13 +205,67 @@ function decodeInput(input: DesiredStateInput):
   if (input.kind === "draft") {
     return {
       kind: "ready",
-      value: { schema: "railguard/project/v1", targets: input.targets, selections: input.selections, projects: input.projects },
+      value: {
+        schema: "railguard/project/v1", scope: input.scope,
+        targets: input.targets, selections: input.selections, projects: input.projects,
+      },
     };
   }
   const parsed = parseSafeYaml(input.source);
   return parsed.kind === "ready"
     ? { kind: "ready", value: parsed.value }
     : invalid([projectDiagnostic("project-state.yaml-invalid", "Desired state YAML is unsafe or malformed.", parsed.errors)]);
+}
+
+/** One repository can change how its code is checked. Agents, skills and hooks belong to the whole folder. */
+function decodeException(source: string):
+  | { readonly kind: "ready"; readonly value: ProjectEnvelope }
+  | Extract<DesiredStateResult, { readonly kind: "invalid" }> {
+  const decoded = decodeInput({ kind: "yaml", source });
+  if (decoded.kind === "invalid") return decoded;
+  const value = decoded.value as Readonly<Record<string, unknown>>;
+  const foreign = ["scope", "targets"].filter((key) => Object.hasOwn(value, key));
+  if (foreign.length > 0) {
+    return invalid([projectDiagnostic("project-state.exception-scope", `An exception cannot set ${foreign.join(" or ")}: that belongs to the folder's project.yaml.`, foreign)]);
+  }
+  const envelope: unknown = { selections: [], ...value, targets: [] };
+  const validateEnvelope = envelopeValidator();
+  if (!validateEnvelope(envelope)) return invalid([schemaDiagnostic(validateEnvelope.errors)]);
+  const inert = envelope.selections.map(({ ref }) => ref).filter((ref) => !/^(?:verification-profile|pack):/u.test(ref));
+  if (inert.length > 0) {
+    return invalid(inert.map((ref) => projectDiagnostic("project-state.exception-scope", `An exception cannot select ${ref}: it belongs to the folder's project.yaml.`, [ref])));
+  }
+  return { kind: "ready", value: envelope };
+}
+
+function withException(base: ProjectEnvelope, exception: ProjectEnvelope): ProjectEnvelope {
+  const changes = new Map(exception.selections.map((selection) => [selection.ref, selection]));
+  const inherited = new Map(base.selections.map((selection) => [selection.ref, selection]));
+  const projects = new Map<string, Record<string, DesiredSelection["inputs"]>>();
+  for (const [root, { inputs }] of Object.entries(base.projects ?? {})) {
+    const kept = Object.entries(inputs).flatMap(([ref, values]) => {
+      const change = changes.get(ref);
+      // What the exception says for the whole repository is closer to it than the folder's value for a root.
+      const left = change?.disabled === true ? []
+        : Object.entries(values).filter(([id]) => !Object.hasOwn(change?.inputs ?? {}, id));
+      return left.length === 0 ? [] : [[ref, Object.fromEntries(left)] as const];
+    });
+    if (kept.length > 0) projects.set(root, Object.fromEntries(kept));
+  }
+  for (const [root, { inputs }] of Object.entries(exception.projects ?? {})) {
+    const merged = { ...projects.get(root) };
+    for (const [ref, values] of Object.entries(inputs)) merged[ref] = { ...merged[ref], ...values };
+    projects.set(root, merged);
+  }
+  return {
+    ...base,
+    selections: [
+      ...base.selections.filter(({ ref }) => !changes.has(ref)),
+      ...exception.selections.map((selection) => selection.disabled === true ? selection
+        : { ...selection, inputs: { ...inherited.get(selection.ref)?.inputs, ...selection.inputs } }),
+    ],
+    projects: Object.fromEntries([...projects].map(([root, inputs]) => [root, { inputs }])),
+  };
 }
 
 function normalizeTargets(values: readonly string[], diagnostics: Diagnostic[]): HarnessTargetId[] {
@@ -259,9 +325,10 @@ function normalizeInputs(
 }
 
 function render(state: DesiredState): string {
-  const lines = ["schema: railguard/project/v1", "targets:"];
+  const lines = ["schema: railguard/project/v1"];
+  if (state.scope !== undefined) lines.push(`scope: ${state.scope}`);
+  lines.push(state.targets.length === 0 ? "targets: []" : "targets:");
   for (const target of state.targets) lines.push(`  - ${target}`);
-  if (state.targets.length === 0) lines[1] = "targets: []";
   lines.push("selections:");
   for (const selection of state.selections) {
     lines.push(`  - ref: ${selection.ref}`);

@@ -7,7 +7,8 @@ export interface GitGateDefinition {
   readonly description: string;
   readonly details: string;
   readonly event: "pre-commit" | "pre-push";
-  readonly operation: "check" | "verify";
+  /** At pre-push, `verify` judges the whole repository and `verify-changed` only the change. */
+  readonly operation: "check" | "verify" | "verify-changed";
   readonly relations?: readonly RelationDefinition[];
 }
 

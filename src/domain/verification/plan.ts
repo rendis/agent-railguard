@@ -28,6 +28,16 @@ export interface VerificationPlan {
   readonly diagnostics: readonly Diagnostic[];
 }
 
+/** The units a profile judges. A profile without languages judges the repository as a whole. */
+export function matchingRoots(profile: CatalogVerificationProfileComponent, units: readonly ProjectUnit[]): readonly string[] {
+  const languages = profile.applies?.languages ?? [];
+  if (languages.length === 0) return ["."];
+  return units
+    .filter(unit => unit.languages.some(language => languages.includes(language)))
+    .map(unit => unit.root)
+    .sort(compareUtf8);
+}
+
 /** Resolve scope and prerequisites before choosing a runner. The same plan drives CI and local checks. */
 export function planVerification(
   profiles: readonly CatalogVerificationProfileComponent[],
@@ -48,10 +58,7 @@ export function planVerification(
   };
   for (const profile of [...profiles].sort((a, b) => compareUtf8(a.ref, b.ref))) {
     const languages = profile.applies?.languages ?? [];
-    const roots: string[] = languages.length === 0 ? [] : projectUnits
-      .filter(unit => unit.languages.some(language => languages.includes(language)))
-      .map(unit => unit.root)
-      .sort(compareUtf8);
+    const roots = languages.length === 0 ? [] : matchingRoots(profile, projectUnits);
     rootsByProfile.set(profile.ref, roots);
     if (languages.length && !roots.length) {
       diagnostics.push({
