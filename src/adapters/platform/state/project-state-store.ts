@@ -58,17 +58,18 @@ export class NodeProjectStateStore implements ProjectStateReader {
   public async loadShared(root: string, catalog: CatalogSnapshot): Promise<SharedPolicy | null> {
     const sharing = await sharingDirectory(root);
     if (sharing === null) return null;
+    const { nearer } = sharing;
     const directory = join(sharing.path, ".railguard", "repositories");
     const file = join(sharing.path, ".railguard", projectFile);
-    if (sharing.policy.kind === "unsafe") return { directory, file, desired: unsafeDesired(sharing.policy.evidence) };
+    if (sharing.policy.kind === "unsafe") return { directory, file, nearer, desired: unsafeDesired(sharing.policy.evidence) };
     const { source } = sharing.policy;
     const desired = this.#desired.evaluate({ kind: "yaml", source }, catalog);
     const name = `${basename(await realpath(root))}.yaml`;
     const own = await readStateFile(directory, name, process.getuid?.());
     // An error in the folder's policy is not the exception's.
-    if (own.kind === "absent" || desired.kind === "invalid") return { directory, file, desired };
+    if (own.kind === "absent" || desired.kind === "invalid") return { directory, file, nearer, desired };
     return {
-      directory, file, exception: join(directory, name),
+      directory, file, nearer, exception: join(directory, name),
       desired: own.kind === "unsafe" ? unsafeDesired(own.evidence)
         : this.#desired.evaluate({ kind: "yaml", source, exception: own.source }, catalog),
     };
@@ -88,18 +89,25 @@ export class NodeProjectStateStore implements ProjectStateReader {
  */
 export async function sharingDirectory(
   root: string,
-): Promise<{ readonly path: string; readonly policy: Exclude<StoredSource, { readonly kind: "absent" }> } | null> {
+): Promise<{
+  readonly path: string;
+  readonly policy: Exclude<StoredSource, { readonly kind: "absent" }>;
+  readonly nearer: readonly string[];
+} | null> {
+  const nearer: string[] = [];
   for (let below = await realpath(root), path = dirname(below); path !== below; below = path, path = dirname(path)) {
     // A policy names commands to run, and a directory above the repository may be someone else's.
     const policy = await readStateFile(join(path, ".railguard"), projectFile, process.getuid?.());
-    if (policy.kind === "absent") continue;
-    if (policy.kind === "ready") {
-      const parsed = parseSafeYaml(policy.source);
-      if (parsed.kind === "ready" && parsed.value["scope"] === undefined) continue;
-    }
-    return { path, policy };
+    if (policy.kind === "unsafe" || (policy.kind === "ready" && sharesPolicy(policy.source))) return { path, policy, nearer };
+    if (await lstat(join(path, ".git")).then(() => true, () => false)) nearer.push(path);
   }
   return null;
+}
+
+/** A policy that cannot be read counts as shared. */
+export function sharesPolicy(source: string): boolean {
+  const parsed = parseSafeYaml(source);
+  return parsed.kind !== "ready" || parsed.value["scope"] !== undefined;
 }
 
 type StoredSource =

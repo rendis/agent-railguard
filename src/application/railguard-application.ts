@@ -145,14 +145,19 @@ export class RailguardApplication implements RailguardCases {
           : state.diagnostics.map(d => ({ ...d, location: null, action: `Correct ${shared.exception ?? shared.file}.` })),
       };
     }
-    const unreviewed = shared === null || draft ? null : await this.#policyReview.unreviewed(dirname(dirname(shared.directory)));
-    if (shared !== null && unreviewed !== null) {
-      return { kind: "blocked", diagnostics: [unreviewedPolicyDiagnostic(shared.file, unreviewed)] };
+    if (shared !== null && !draft) {
+      // A nearer directory that governed this repository must not hand it to a farther one unseen.
+      for (const directory of shared.nearer) {
+        const withdrawn = await this.#policyReview.withdrawn(directory);
+        if (withdrawn !== null) return { kind: "blocked", diagnostics: [unreviewedPolicyDiagnostic(join(directory, ".railguard/project.yaml"), withdrawn)] };
+      }
+      const unreviewed = await this.#policyReview.unreviewed(dirname(dirname(shared.directory)));
+      if (unreviewed !== null) return { kind: "blocked", diagnostics: [unreviewedPolicyDiagnostic(shared.file, unreviewed)] };
     }
     const desired = state.kind === "ready" ? state : null;
     // Its own changes are judged like those of a repository below it.
     const above = join(snapshot.realRoot, ".railguard");
-    const policy: Omit<SharedPolicy, "desired"> | null = shared ?? (desired?.state.scope === undefined ? null
+    const policy: Omit<SharedPolicy, "desired" | "nearer"> | null = shared ?? (desired?.state.scope === undefined ? null
       : { file: join(above, "project.yaml"), directory: join(above, "repositories") });
     const resolution = desired === null ? null
       : this.#resolve(catalog, assessment, [], selectionRefs(desired.state.selections), []);
@@ -255,10 +260,8 @@ export class RailguardApplication implements RailguardCases {
     this.#emit("recommend", "compute", "started", "Computing catalog recommendations");
     const result = recommend({
       catalog: ready.catalog,
-      projectUnits: [
-        ...ready.assessment.projectUnits,
-        ...(ready.repositories ?? []).map((language) => ({ id: projectUnitId(`below:${language}`), root: relativePosixPath(".", { allowRoot: true }), languages: [language] })),
-      ],
+      projectUnits: ready.repositories === null ? ready.assessment.projectUnits
+        : ready.repositories.map((language) => ({ id: projectUnitId(`below:${language}`), root: relativePosixPath(".", { allowRoot: true }), languages: [language] })),
       activeComponents: ready.lock?.state.components.map((component) => component.ref) ?? [],
       repositories: ready.repositories !== null,
     });

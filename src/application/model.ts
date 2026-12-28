@@ -76,7 +76,7 @@ export type VerificationScan =
       readonly snapshot: Pick<RepositorySnapshot, "realRoot">;
       readonly assessment: StackDiscovery;
       /** Set when the policy serves several repositories: the ones below a directory, or that directory itself. */
-      readonly shared?: Omit<SharedPolicy, "desired">;
+      readonly shared?: Omit<SharedPolicy, "desired" | "nearer">;
     })
   | { readonly kind: "blocked"; readonly diagnostics: readonly Diagnostic[] };
 

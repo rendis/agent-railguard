@@ -92,8 +92,9 @@ selections:
   - ref: verification-profile:typescript-quality
 ```
 
-Applying it connects the repositories already checked out below, so that their commits and
-pushes run the checks. Commit the configuration: until then those commits are blocked.
+Applying it connects the repositories already checked out below, at any depth, so that their
+commits and pushes run the checks. If one cannot be connected, the command says which and
+exits 4. Commit the configuration: until then those commits are blocked.
 After checking out another one, connect it:
 
 ```bash
@@ -103,8 +104,8 @@ railguard connect --off work/payments    # before removing the worktree
 ```
 
 `connect` warns about languages of the repository that no selected check covers. It
-needs Git 2.54 or later. It affects only that clone or linked worktree and
-runs besides the hooks it already has. If the folder's hook is later missing, Git stops
+needs Git 2.54 or later and does not cover submodules. It affects only that clone or linked
+worktree and runs besides the hooks it already has. If the folder's hook is later missing, Git stops
 the commit. `railguard remove --all` disconnects the repositories below. Git does not share
 hooks, so run `railguard connect` once in each new clone of the folder.
 
@@ -119,7 +120,8 @@ hooks, so run `railguard connect` once in each new clone of the folder.
   `git-gate:pre-push-verify` to check them whole.
 - When one repository needs another value, name only that in
   `.railguard/repositories/<directory name of the repository>.yaml`. It inherits the rest,
-  also what you add to the folder later:
+  also what you add to the folder later. It applies to every checkout with that directory
+  name, so a repository checked out for several cases needs only one:
 
   ```yaml
   schema: railguard/project/v1

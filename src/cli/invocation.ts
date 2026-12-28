@@ -5,6 +5,7 @@ import type { CommandName } from "../interaction/public-output.js";
 import { errorMessage } from "../shared/error-message.js";
 import type { CommandResultEnvelope } from "./command-result.js";
 import { followConfiguration } from "./connect.js";
+import { exitCodeForVerdict } from "./exit-codes.js";
 import {
   CommandInputError,
   runProductCommand,
@@ -85,16 +86,32 @@ async function executeProduct(
   });
   try {
     const result = await runProductCommand(runtime, request);
-    writeResult(result, format);
-    // The repositories below follow the folder that governs them, or did until now.
-    if (governed && "root" in request && result.receipt !== null && result.exit_code === 0) {
-      const lines = await followConfiguration(request.root);
-      if (lines.length > 0) (format === "text" ? process.stdout : process.stderr).write(`${lines.join("\n")}\n`);
-    }
+    const { lines, failed } = "root" in request && result.receipt !== null && result.exit_code === 0
+      ? await followConfiguration(request.root, governed) : { lines: [], failed: [] };
+    writeResult(failed.length === 0 ? result : withoutConnection(result, failed), format);
+    const others = lines.filter((line) => !failed.includes(line));
+    if (others.length > 0) (format === "text" ? process.stdout : process.stderr).write(`${others.join("\n")}\n`);
   } finally {
     unsubscribe();
     await runtime.dispose();
   }
+}
+
+/** The configuration was applied, but Git does not run it everywhere it should. */
+function withoutConnection(result: CommandResultEnvelope, failed: readonly string[]): CommandResultEnvelope {
+  const verdict = "READINESS_BLOCKED";
+  return {
+    ...result, verdict, exit_code: exitCodeForVerdict(verdict),
+    diagnostics: [...result.diagnostics, {
+      code: "connection.incomplete",
+      severity: "blocked",
+      location: null,
+      message: "The configuration was applied, but the hooks of some repositories could not follow it.",
+      evidence: failed,
+      impact: "Their commits and pushes keep the hooks they had, or have none.",
+      action: "Solve what each one says and run railguard connect in this folder.",
+    }],
+  };
 }
 
 function writeResult(result: CommandResultEnvelope, format: OutputFormat): void {

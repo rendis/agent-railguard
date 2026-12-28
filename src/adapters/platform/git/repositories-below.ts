@@ -3,7 +3,7 @@ import { join, relative, sep } from "node:path";
 import { completeStdout, type ProcessRunner } from "../../../domain/verification/checks.js";
 import { compareUtf8 } from "../../../shared/compare-utf8.js";
 
-const maximumDepth = 4;
+const simultaneousReads = 32;
 
 export interface FoundRepositories {
   /** Root of the worktree that holds the folder, or null outside Git. */
@@ -13,7 +13,10 @@ export interface FoundRepositories {
   readonly ignored: ReadonlySet<string>;
 }
 
-/** The repositories checked out below a folder, without its submodules and its own other worktrees. */
+/**
+ * The repositories checked out below a folder at any depth, also inside another one, without submodules
+ * and the folder's own other worktrees.
+ */
 export async function findRepositoriesBelow(process: ProcessRunner, folder: string): Promise<FoundRepositories> {
   const root = await realpath(folder);
   const git = async (cwd: string, ...args: string[]) => {
@@ -23,29 +26,32 @@ export async function findRepositoriesBelow(process: ProcessRunner, folder: stri
   const commonDirectory = (cwd: string) => git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
   const worktree = await git(root, "rev-parse", "--show-toplevel");
   const own = worktree === null ? null : await commonDirectory(root);
-  const paths: string[] = [];
-  const visit = async (directory: string, depth: number): Promise<void> => {
-    const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
-    if (depth > 0 && entries.some((entry) => entry.name === ".git")) {
-      // A bare repository or a broken link is not a checkout, but checkouts can be below it.
-      const [top, common] = await Promise.all([git(directory, "rev-parse", "--show-toplevel"), commonDirectory(directory)]);
-      if (top !== null && common !== null && await realpath(top) === directory) {
-        if (own === null || (common !== own && !common.startsWith(`${own}/`))) {
-          paths.push(relative(root, directory).split(sep).join("/"));
-        }
-        return;
-      }
-    }
-    if (depth === maximumDepth) return;
-    for (const entry of entries) {
-      if (entry.isDirectory() && entry.name !== ".git" && entry.name !== "node_modules") {
-        await visit(join(directory, entry.name), depth + 1);
-      }
-    }
+  const isCheckout = async (directory: string): Promise<boolean> => {
+    // A bare repository or a broken link is not a checkout, but checkouts can be below it.
+    const [top, common, container] = await Promise.all([
+      git(directory, "rev-parse", "--show-toplevel"), commonDirectory(directory),
+      git(directory, "rev-parse", "--show-superproject-working-tree"),
+    ]);
+    return top !== null && common !== null && common !== own && container === "" && await realpath(top) === directory;
   };
-  await visit(root, 0);
+  const paths: string[] = [];
+  const pending = [root];
+  while (pending.length > 0) {
+    await Promise.all(pending.splice(-simultaneousReads).map(async (directory) => {
+      const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
+      if (directory !== root && entries.some(({ name }) => name === ".git") && await isCheckout(directory)) {
+        paths.push(relative(root, directory).split(sep).join("/"));
+      }
+      for (const entry of entries) {
+        if (entry.isDirectory() && entry.name !== ".git" && entry.name !== "node_modules") pending.push(join(directory, entry.name));
+      }
+    }));
+  }
   paths.sort(compareUtf8);
-  const ignored = worktree === null || paths.length === 0 ? null
-    : await git(root, "-c", "core.quotePath=false", "check-ignore", "--", ...paths);
-  return { worktree, paths, ignored: new Set(ignored?.split("\n") ?? []) };
+  // Git answers for its own worktree only: what is inside another checkout is ignored with it.
+  const holders = paths.filter((path) => !paths.some((other) => path.startsWith(`${other}/`)));
+  const ignored = worktree === null || holders.length === 0 ? null
+    : await git(root, "-c", "core.quotePath=false", "check-ignore", "--", ...holders);
+  const ignoredHolders = ignored?.split("\n") ?? [];
+  return { worktree, paths, ignored: new Set(paths.filter((path) => ignoredHolders.some((holder) => path === holder || path.startsWith(`${holder}/`)))) };
 }

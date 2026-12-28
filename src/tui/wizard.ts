@@ -93,8 +93,8 @@ export interface WizardOptions {
   readonly surroundings?: () => Promise<Surroundings>;
   /** Goes straight to configuring the repositories below the folder, and ends when that is done. */
   readonly repositories?: boolean;
-  /** Makes the repositories below follow what was applied, and says what checks each. */
-  readonly connect?: () => Promise<readonly string[]>;
+  /** Makes the hooks follow what was applied, also below a folder that governs or did until now, and says what checks each. */
+  readonly connect?: (governs: boolean) => Promise<readonly string[]>;
 }
 
 /**
@@ -127,9 +127,9 @@ export async function runWizard(
   };
   let snapshot = await look();
   let lastReceipt: InteractionSnapshot["receipt"] = null;
-  const connect = async () => {
-    const lines = await options.connect?.() ?? [];
-    if (lines.length > 0) ui.note(lines.join("\n"), "Repositories below");
+  const connect = async (governs: boolean) => {
+    const lines = await options.connect?.(governs) ?? [];
+    if (lines.length > 0) ui.note(lines.join("\n"), governs ? "Repositories below" : "Git hooks");
   };
   for (;;) {
     const obstacle = snapshot.phase === "blocked" ? "The repository cannot be configured yet." : around?.obstacle ?? null;
@@ -155,7 +155,7 @@ export async function runWizard(
         lastReceipt = removed.receipt;
         const governed = snapshot.repository?.scope === "repositories";
         snapshot = await look();
-        if (governed && removed.receipt.result === "succeeded") await connect();
+        if (removed.receipt.result === "succeeded") await connect(governed);
       }
     } else {
       const switched = action !== "configure";
@@ -178,7 +178,7 @@ export async function runWizard(
       const done = guided && applied?.receipt != null;
       // A choice that was not applied leaves the configuration, and what the menu offers, as it was.
       if (!done && (switched || applied?.receipt)) snapshot = await look();
-      if (succeeded && (governed || ready)) await connect();
+      if (succeeded) await connect(governed || ready);
       if (ready) ui.note(nextSteps(around), "Next steps");
       if (done) break;
     }

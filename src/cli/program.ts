@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { Command } from "commander";
 import { engineVersion } from "../application/engine-release.js";
 import { CommandInputError } from "./command-runner.js";
@@ -111,7 +112,7 @@ export function createProgram(chooseRepositories: () => Promise<void>): Command 
     .action(async (checkout: string | undefined, options: { readonly off: boolean }, command: Command) => {
       await direct(async () => {
         process.exitCode = checkout === undefined ? await runConnectBelow(rootFrom(command.optsWithGlobals()), options.off)
-          : await runConnect(checkout, options.off);
+          : await runConnect(resolve(rootFrom(command.optsWithGlobals()), checkout), options.off);
       });
     });
 

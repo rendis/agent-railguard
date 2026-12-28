@@ -72,7 +72,7 @@ async function rejectWrongScope(
   const languageOf = (ref: ComponentRef) => snapshot.catalog.find((item) => item.ref === ref)?.languages ?? [];
   const empty = request.repositories !== undefined && !request.recommended && request.add.length === 0;
   const own = request.repositories === undefined &&
-    (request.recommended || request.add.some((ref) => languageOf(ref).length > 0));
+    (request.recommended || [...request.add, ...request.setInputs.map(({ ref }) => ref)].some((ref) => languageOf(ref).length > 0));
   if (!empty && !own) return;
   const { below } = await surroundingsOf(request.root);
   if (own && below.length === 0) return;

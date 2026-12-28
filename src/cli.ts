@@ -30,7 +30,7 @@ async function openWizard(repositories: boolean): Promise<void> {
   try {
     await runWizard(runtime.session, root, clackUi(), engineVersion, {
       engines: engineVersions(root), surroundings: () => surroundingsOf(root), repositories,
-      connect: () => followConfiguration(root),
+      connect: async (governs) => (await followConfiguration(root, governs)).lines,
     });
   } finally {
     await runtime.dispose();

@@ -32,6 +32,8 @@ export interface ConnectionsBelow {
   /** One line for each repository, then what stops all of them. */
   readonly lines: readonly string[];
   readonly complete: boolean;
+  /** The lines of those that should be connected and are not, whatever the configuration says. */
+  readonly failed: readonly string[];
 }
 
 /**
@@ -43,6 +45,7 @@ export async function connectBelow(folder: string, off = false): Promise<Connect
   const runner = new NodeProcessRunner(() => withoutGitRepository(process.env));
   const connections = new HookConnections(runner);
   const lines: string[] = [];
+  const failed: string[] = [];
   const stopped = new Set<string>();
   let complete = true;
   for (const path of (await findRepositoriesBelow(runner, folder)).paths) {
@@ -53,6 +56,7 @@ export async function connectBelow(folder: string, off = false): Promise<Connect
       if (connection.kind === "unavailable") complete = false;
       if (connection.kind !== "connected") {
         lines.push(`${path}: ${described(connection)}`);
+        if (connection.kind === "unavailable" && connection.unsupported) failed.push(lines.at(-1)!);
         continue;
       }
       const here = relative(await realpath(folder), connection.directory) === "";
@@ -64,15 +68,34 @@ export async function connectBelow(folder: string, off = false): Promise<Connect
       // One that cannot be connected must not leave the others unchecked.
       complete = false;
       lines.push(`${path}: NOT connected, ${errorMessage(error)}`);
+      failed.push(lines.at(-1)!);
     }
   }
-  return { lines: [...lines, ...stopped], complete };
+  return { lines: [...lines, ...stopped], complete, failed };
 }
 
-/** After a change of configuration: the folder's own commits and the repositories below follow it. */
-export async function followConfiguration(folder: string): Promise<readonly string[]> {
+/**
+ * After a change of configuration, the folder's own commits follow it, and when it governs the repositories
+ * below or did until now, so do they.
+ */
+export async function followConfiguration(folder: string, governs: boolean): Promise<Pick<ConnectionsBelow, "lines" | "failed">> {
+  if (!governs) return await reconnect(folder);
   const own = await connectFolder(folder);
-  return [...(own.complete ? own.lines : []), ...(await connectBelow(folder)).lines];
+  const below = await connectBelow(folder);
+  return { lines: [...(own.complete ? own.lines : own.failed), ...below.lines], failed: [...own.failed, ...below.failed] };
+}
+
+/** A repository that a folder above was checking stops being checked by both once it has its own hooks. */
+async function reconnect(root: string): Promise<Pick<ConnectionsBelow, "lines" | "failed">> {
+  const connections = new HookConnections(new NodeProcessRunner(() => withoutGitRepository(process.env)));
+  try {
+    if (!await connections.isConnected(root)) return { lines: [], failed: [] };
+    return { lines: [`This repository: ${described(await connections.connect(root))}`], failed: [] };
+  } catch (error) {
+    if (error instanceof NotACheckoutError) return { lines: [], failed: [] };
+    const line = `This repository: its hooks did not change, ${errorMessage(error)}`;
+    return { lines: [line], failed: [line] };
+  }
 }
 
 /**
@@ -83,11 +106,15 @@ async function connectFolder(folder: string): Promise<ConnectionsBelow> {
   const connections = new HookConnections(new NodeProcessRunner(() => withoutGitRepository(process.env)));
   try {
     const connection = await (await isConfigured(folder) ? connections.connect(folder) : connections.disconnect(folder));
-    if (connection.kind === "unavailable") return { lines: [`This folder: ${described(connection)}`], complete: false };
-    return { lines: connection.kind === "connected" ? [`This folder: checked on ${connection.events.join(" and ")}.`] : [], complete: true };
+    if (connection.kind === "unavailable") return { lines: [`This folder: ${described(connection)}`], complete: false, failed: [] };
+    if (connection.kind === "disconnected") return { lines: [], complete: true, failed: [] };
+    const unchecked = (await gaps(folder, folder)).unchecked.map((gap) => `  ${gap}`);
+    const checked = connection.kind === "connected" ? [`This folder: checked on ${connection.events.join(" and ")}.`]
+      : unchecked.length > 0 ? [`This folder: ${described(connection)}`] : [];
+    return { lines: [...checked, ...unchecked], complete: true, failed: [] };
   } catch (error) {
-    if (!(error instanceof NotACheckoutError)) throw error;
-    return { lines: [`This folder: NOT connected, ${error.message}`], complete: false };
+    const lines = [`This folder: NOT connected, ${errorMessage(error)}`];
+    return { lines, complete: false, failed: error instanceof NotACheckoutError ? [] : lines };
   }
 }
 

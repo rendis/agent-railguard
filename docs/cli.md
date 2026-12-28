@@ -52,9 +52,10 @@ railguard init --harness codex --plan-only \
   --set 'verification-profile:go-quality.test_packages=["./cmd/...","./internal/..."]'
 ```
 
-Exit 4 after apply can mean Railguard saved the selection but still needs an input.
-Run `railguard doctor`, then supply it with `init --set` or edit
-`.railguard/project.yaml` and sync.
+Exit 4 after apply can mean Railguard saved the selection but still needs an input, or that it
+could not connect a repository below. The diagnostics say which. For an input, run
+`railguard doctor`, then supply it with `init --set` or edit `.railguard/project.yaml`
+and sync.
 
 To exclude a pack member or a default Git hook, set `disabled: true` without inputs
 in the project file. For example, use `ref: git-gate:pre-push-verify` to opt out
