@@ -565,9 +565,9 @@ func TestPrice(t *testing.T) {
       await writeFile(config, "version: '2'\n");
       const lint = await provider.run("golangci-lint", request({ changes, sharedConfiguration: shared }));
       expect(lint).toMatchObject({ status: "failed" });
-      expect(lint.details.join("\n")).toContain(config);
+      expect(lint.details.join("\n")).toContain(`--allow-serial-runners --config ${config}`);
       const full = await runFullCheck(root, provider, "golangci-lint", { sharedConfiguration: shared });
-      expect(full).toMatchObject({ code: 1, output: expect.stringContaining(config) });
+      expect(full).toMatchObject({ code: 1, output: expect.stringContaining(`--allow-serial-runners --config ${config}`) });
     } finally {
       await rm(shared, { recursive: true, force: true });
     }

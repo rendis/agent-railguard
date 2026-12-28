@@ -1,7 +1,7 @@
 import { posix } from "node:path";
 import type { FullCheck, FullCheckRequest } from "../../../domain/verification/checks.js";
 import { coverageLimits } from "../../../domain/verification/coverage.js";
-import { shellQuote } from "../../../domain/verification/verify-script.js";
+import { shellQuote, skippedStep } from "../../../domain/verification/verify-script.js";
 import coverageFiles from "./coverage-files.sh";
 import gremlinsReport from "./gremlins/main.go";
 import importsSource from "./imports/main.go";
@@ -78,7 +78,7 @@ export function goFullCheck(kind: string, request: FullCheckRequest): FullCheck 
         "done",
         '[ -n "$config" ] || unavailable "No golangci-lint configuration in the module root; create .golangci.yml (the configure-go-quality skill provides the default)."',
         tool("golangci-lint"),
-        `${run("golangci-lint")} run --config "$config" ./... || exit 1`,
+        `${run("golangci-lint")} run ${golangciWait} --config "$config" ./... || exit 1`,
       );
     case "go-coverage":
       return coverage(request, words, input);
@@ -92,8 +92,20 @@ export function goFullCheck(kind: string, request: FullCheckRequest): FullCheck 
         return `go test -run='^$' -fuzz=${shellQuote(`^${target}$`)} -fuzztime=${shellQuote(duration)} ${shellQuote(pkg)} || exit 1`;
       }));
     }
-    case "go-mutation":
+    case "go-mutation": {
+      const packages = input("packages", ["./..."]);
+      const skip = (reason: string) => `{ echo ${shellQuote(reason)}; echo "${skippedStep}"; exit 0; }`;
       return script(
+        "set --",
+        ...packages.map(pattern => {
+          const [here, ...others] = goScopeDirectories(pattern, request);
+          const add = `set -- "$@" ${shellQuote(pattern)}`;
+          if (here === undefined) return add;
+          const elsewhere = request.sharedConfiguration !== undefined ? ":"
+            : [...others.map(directory => `[ -d ${shellQuote(directory)} ]`), `unavailable ${shellQuote(goScopeMissing(pattern))}`].join(" || ");
+          return `if [ -d ${shellQuote(here)} ]; then ${add}; else ${elsewhere}; fi`;
+        }),
+        `[ "$#" -gt 0 ] || ${skip(goScopeElsewhere(packages))}`,
         tool("gremlins"),
         // Every mutant is new code that Go caches and never reuses, and Go's cache has no size
         // limit. Mutants build in a cache of their own, removed on exit.
@@ -102,8 +114,8 @@ export function goFullCheck(kind: string, request: FullCheckRequest): FullCheck 
         moduleIdentity,
         `version=$(GOWORK=off go ${gremlinsVersion(modfile).map(word => word.startsWith("-modfile=") ? `-modfile=${selected}` : shellQuote(word)).join(" ")}) || exit 1`,
         `case "$version" in v0.[0-8].*|v0.9.0|v0.9.0-*) unavailable ${shellQuote(gremlinsTooOld)} ;; esac`,
-        `packages=$(go list -f '{{.ImportPath}}' ${words(input("packages", ["./..."]))}) || exit 1`,
-        '[ -n "$packages" ] || { echo "No package in the mutation scope"; exit 0; }',
+        `packages=$(go list -f '{{.ImportPath}}' "$@") || exit 1`,
+        `[ -n "$packages" ] || ${skip("No package in the mutation scope")}`,
         "index=0",
         // Import paths have no whitespace and stay stable across worktree aliases.
         "set -f",
@@ -121,6 +133,7 @@ export function goFullCheck(kind: string, request: FullCheckRequest): FullCheck 
         `printf '%s' ${shellQuote(gremlinsReport.replace(/^\t+/gm, tabs => "  ".repeat(tabs.length)))} > "$scratch/main.go" || exit 1`,
         'go run "$scratch/main.go" "$@" || exit 1',
       );
+    }
     case "go-e2e": {
       const packages = input("packages", ["disabled"]).filter((value) => value !== "disabled");
       if (packages.length === 0) return skipped("No end-to-end package configured");
@@ -148,6 +161,22 @@ export function goFullCheck(kind: string, request: FullCheckRequest): FullCheck 
       return script(`unavailable ${shellQuote(`Unknown Go check kind ${kind}`)}`);
   }
 }
+
+/**
+ * One set of inputs serves every module of the profile, and a folder it names may be in only some
+ * of them. Where the pattern's folder would be: in this module first, then in the others. Empty
+ * for the module's root and for an import path, which Go resolves.
+ */
+export function goScopeDirectories(pattern: string, { unitRoot = ".", roots = [] }: Pick<FullCheckRequest, "unitRoot" | "roots">): string[] {
+  const wildcard = pattern.indexOf("...");
+  const directory = wildcard < 0 ? pattern : pattern.slice(0, pattern.lastIndexOf("/", wildcard) + 1);
+  if (!/^\.\/+[^/]/u.test(directory)) return [];
+  return [".", ...roots.filter(root => root !== unitRoot).map(root => posix.relative(unitRoot, root))]
+    .map(root => `./${posix.join(root, directory)}`);
+}
+
+export const goScopeMissing = (pattern: string) => `No Go module here has ${pattern}; correct it in the profile's inputs`;
+export const goScopeElsewhere = (patterns: readonly string[]) => `This module has none of ${patterns.join(", ")}`;
 
 /** go list reports .Match after cleaning paths, preserving the ./ marker for local patterns. */
 export function cleanGoPattern(pattern: string): string {
@@ -285,6 +314,9 @@ function skipped(reason: string): FullCheck {
 export function sharedToolModfile(directory: string): string {
   return `${directory}/go.mod`;
 }
+
+/** Another worktree may be linting: wait for its lock instead of failing. */
+export const golangciWait = "--allow-serial-runners";
 
 /** The module's own configuration first, then the one a shared policy keeps for its repositories. */
 function golangciCandidates(shared: string | undefined): string {

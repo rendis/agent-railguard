@@ -228,6 +228,67 @@ describe("go-mutation in a repository whose path holds a space", () => {
   });
 });
 
+describe("go-mutation with one scope for several modules", () => {
+  const scoped = async (packages: string[], options: { unitRoot?: string; roots?: string[]; sharedConfiguration?: string } = {}) => {
+    const { root, environment } = await module(0);
+    await mkdir(join(root, "acceptance/system"), { recursive: true });
+    await writeFile(join(root, "acceptance/go.mod"), "module example.com/svc/acceptance\n\ngo 1.26\n" + gremlins091);
+    await writeFile(join(root, "acceptance/system/system.go"), "package system\n\ntype Session int\n");
+    const request = { unitRoot: "acceptance", roots: [".", "acceptance"], params: {}, inputs: { packages }, ...options };
+    const provider = new GoCheckProvider(new NodeProcessRunner());
+    const full = await runFullCheck(join(root, request.unitRoot), provider, "go-mutation", request, environment);
+    vi.stubEnv("PATH", environment.PATH);
+    const changed = await provider.run("go-mutation", {
+      ...request, repositoryRoot: root,
+      changes: { base: null, baseRef: null, deleted: [], staged: false,
+        files: new Map([["acceptance/system/system.go", "all"], ["internal/port/port.go", "all"]]) },
+    });
+    return { full, changed };
+  };
+
+  it("skips the module that does not have the folder and says so", async () => {
+    expect(await scoped(["./internal/..."])).toMatchObject({
+      full: { code: 0, output: expect.stringMatching(/This module has none of \.\/internal\/\.\.\.\n-- skipped\n$/) },
+      changed: { status: "skipped", summary: "This module has none of ./internal/..." },
+    });
+  });
+
+  it("judges the folders the module does have", async () => {
+    expect(await scoped(["./internal/...", "./system"])).toMatchObject({
+      full: { code: 0 }, changed: { status: "passed", summary: "0 mutant(s) killed on changed lines" },
+    });
+    expect(await scoped(["./internal/...", "./system"], { unitRoot: "." })).toMatchObject({
+      full: { code: 0 }, changed: { status: "passed" },
+    });
+  });
+
+  it("blocks a folder that no module has", async () => {
+    for (const packages of [["./internl/..."], ["./system", "./internl/..."]]) {
+      expect(await scoped(packages)).toMatchObject({
+        full: { code: 4, output: expect.stringContaining("No Go module here has ./internl/...") },
+        changed: { status: "unavailable", summary: expect.stringContaining("No Go module here has ./internl/...") },
+      });
+    }
+    expect(await scoped(["./internl/..."], { unitRoot: ".", roots: ["."] })).toMatchObject({
+      full: { code: 4 }, changed: { status: "unavailable" },
+    });
+  });
+
+  it("skips a repository without the folder of a shared policy", async () => {
+    expect(await scoped(["./internl/..."], { sharedConfiguration: cacheHome })).toMatchObject({
+      full: { code: 0, output: expect.stringContaining("-- skipped") }, changed: { status: "skipped" },
+    });
+  });
+
+  it("still blocks a package that Go cannot load", async () => {
+    const { root, environment } = await module(0);
+    await writeFile(join(root, "internal/port/other.go"), "package other\n");
+    const request = { unitRoot: ".", roots: ["."], params: {}, inputs: { packages: ["./internal/..."] } };
+    const provider = new GoCheckProvider(new NodeProcessRunner());
+    expect(await runFullCheck(root, provider, "go-mutation", request, environment)).toMatchObject({ code: 1 });
+  });
+});
+
 async function twoPackageModule() {
   const root = await realpath(await mkdtemp(join(tmpdir(), "railguard-mutation-")));
   cleanups.push(() => rm(root, { recursive: true, force: true }));

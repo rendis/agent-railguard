@@ -334,6 +334,9 @@ the counters against the entire file.
 Optional mutation profiles check whether tests catch edits on changed lines.
 Go uses Gremlins, TypeScript uses StrykerJS, Java uses PIT and Rust uses
 cargo-mutants. Go also supports whole-package mutation in full verification.
+In a repository with several Go modules, `packages` applies to each one. A module
+without the folder is skipped, and a folder that no module has blocks the check.
+A shared policy skips it, because another repository may have it.
 Python has no mutation profile: the maintained tools either pass with surviving
 mutants or edit the project's files in place.
 Go needs Gremlins v0.9.1 or later pinned as a tool, which requires Go 1.27. Each mutation run uses a temporary
