@@ -141,6 +141,25 @@ func main() {
   output.check = await railguard(["check"]);
   output.verify = await railguard(["verify"]);
   output.ci = (await run("sh", [".railguard/verify.sh", "verify"])).stdout;
+  // The guide's folder with several repositories.
+  const platform = await createTempRepository({ ".gitignore": "/work/\n" });
+  const alone = cleanup;
+  cleanup = async () => { await platform.cleanup(); await alone(); };
+  await execute("git", ["init", "--quiet", "--initial-branch=main"], { cwd: platform.root });
+  for (const name of ["orders", "payments"]) {
+    const checkout = join(platform.root, "work", name);
+    await mkdir(checkout, { recursive: true });
+    await writeFile(join(checkout, "go.mod"), `module example.com/${name}\n\ngo 1.24\n`);
+    await writeFile(join(checkout, "main.go"), "package main\n\nfunc main()   {}\n");
+    await execute("git", ["init", "--quiet", "--initial-branch=main"], { cwd: checkout });
+    await execute("git", ["add", "-A"], { cwd: checkout });
+  }
+  const shared = await cli(["init", "--repositories", "go", "--harness", "codex", "--yes", "--cwd", platform.root], git);
+  output.repositories = shared.stdout + shared.stderr;
+  await execute("git", ["add", "-A"], { cwd: platform.root });
+  await execute("git", ["-c", "core.hooksPath=/dev/null", "commit", "--quiet", "-m", "chore: configure Railguard"], { cwd: platform.root, env: { ...process.env, ...git } });
+  const below = await cli(["check", "--changed", "--staged", "--git-hook", "pre-commit", "--cwd", join(platform.root, "work/orders")], git);
+  output.below = below.stdout + below.stderr;
   output.files = [".railguard/hooks/pre-commit", ".railguard/hooks/pre-push"]
     .map((file) => readFileSync(join(root, file), "utf8")).join("\n");
 }, 240_000);
@@ -157,6 +176,8 @@ const quoted: readonly { readonly from: string; readonly in: readonly ("guide" |
   { from: "blocked", in: ["guide", "readme"], text: ".golangci.yml: protected path changed (protected-config)" },
   { from: "check", in: ["guide"], text: "ok change-guard/integrity 0 blocking change(s), 0 warning(s)" },
   { from: "verify", in: ["guide"], text: "Result: PASSED" },
+  { from: "repositories", in: ["guide"], text: "work/orders: checked on pre-commit and pre-push." },
+  { from: "below", in: ["guide"], text: "FAIL go-quality/format 1 Go file(s) need gofmt" },
   { from: "files", in: ["guide"], text: "railguard check" },
   { from: "files", in: ["guide"], text: "railguard verify" },
 ];

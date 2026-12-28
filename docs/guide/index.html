@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#fff4e2">
   <link rel="icon" href="assets/railguard.svg" type="image/svg+xml">
   <link rel="preload" href="assets/geist-pixel-square.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?express">
+  <link rel="stylesheet" href="style.css?repositories">
   <script src="guide.js?express" defer></script>
 </head>
 <body id="top">
@@ -19,7 +19,8 @@
       <button id="menu" aria-expanded="false" aria-controls="links" aria-label="Menu">☰</button>
       <nav id="links">
         <a href="#workflow" data-es="Recorrido">Tour</a>
-        <a href="#scope" data-es="Garantías">Guarantees</a>
+        <a href="#checks" data-es="Controles">Checks</a>
+        <a href="#repositories" data-es="Varios repos">Many repos</a>
         <a href="#compatibility" data-es="Compatibilidad">Compatibility</a>
         <a href="#quickstart" data-es="Instalación">Quickstart</a>
         <a href="https://github.com/rendis/agent-railguard#documentation">Docs <span aria-hidden="true">↗</span></a>
@@ -269,14 +270,44 @@ Result: PASSED</code></pre>
         </details>
     </dialog>
 
-    <section id="scope" class="route">
+    <section id="checks" class="route">
       <div class="wrap">
+        <h2 data-es="Qué puede revisar">What it can check</h2>
+        <dl>
+          <div><dt data-es="Calidad">Quality</dt><dd data-es="Formato, lint, tipos y pruebas, con las herramientas de tu proyecto.">Format, lint, types and tests, with your project’s own tools.</dd></div>
+          <div><dt data-es="Cobertura">Coverage</dt><dd data-es="Líneas cambiadas sin probar y dependencias con vulnerabilidades conocidas.">Changed lines without tests and dependencies with known vulnerabilities.</dd></div>
+          <div><dt data-es="Mutación">Mutation</dt><dd data-es="Líneas que pueden romperse sin que ninguna prueba lo note. En Go, TypeScript, Java y Rust.">Lines that can break without a test noticing. For Go, TypeScript, Java and Rust.</dd></div>
+          <div><dt data-es="Arquitectura">Architecture</dt><dd data-es="Imports que cruzan una capa.">Imports that cross a layer.</dd></div>
+          <div><dt>Change Guard</dt><dd data-es="Bloquea cambios en archivos protegidos. Avisa de pruebas borradas y cambios grandes.">Blocks edits to protected files. Warns of deleted tests and large changes.</dd></div>
+          <div><dt>Secret Guard</dt><dd data-es="Claves y tokens antes de que entren en un commit. Revisa en tu equipo y no envía nada.">Keys and tokens before they enter a commit. It scans on your machine and sends nothing.</dd></div>
+        </dl>
+        <div id="scope"></div>
         <h2 data-es="Qué demuestra un resultado en verde">What a pass means</h2>
         <dl>
           <div><dt>railguard check</dt><dd data-es="Pasaron los controles configurados para los cambios, como las pruebas del paquete afectado.">The configured checks for your changes passed, including any selected tests for affected packages.</dd></div>
           <div><dt>railguard verify</dt><dd data-es="Pasaron los controles del proyecto, los umbrales elegidos y las pruebas de servicio o ecosistema que configuraste.">The project passed its configured checks, thresholds and any service or ecosystem tests you selected.</dd></div>
           <div><dt data-es="Tu criterio">Your judgment</dt><dd data-es="Tú decides si los casos cubren lo que pediste. Railguard no supervisa al agente ni puede detectar un requisito que nadie probó.">You decide whether the tests cover what you asked for. Railguard doesn’t supervise agents or prove untested requirements.</dd></div>
         </dl>
+      </div>
+    </section>
+    <section class="wrap split" id="repositories" aria-labelledby="repositories-title">
+      <div>
+        <h2 id="repositories-title" data-es="Varios repos, una configuración">Many repos, one setup</h2>
+        <p data-es="Si trabajas con varios repositorios dentro de una carpeta, configura Railguard una sola vez en ella. Cada commit y cada push de esos repositorios ejecuta los controles de los lenguajes que tiene y busca secretos, sin escribir nada en sus archivos.">If you work with several repositories inside one folder, configure Railguard there once. Each commit and push in those repositories runs the checks for the languages it has and looks for secrets. Nothing is written to their files.</p>
+        <p data-es="Un repositorio con su propio Railguard conserva sus reglas. Puedes cambiar un valor, como la cobertura, para uno solo.">A repository with its own Railguard keeps its own rules. You can change a value, such as coverage, for just one of them.</p>
+        <p><span data-es="Después de clonar otro, ejecuta">After cloning another one, run</span> <code>railguard connect</code>. <span data-es="Necesita Git 2.54 o posterior.">It needs Git 2.54 or later.</span>
+          <a href="https://github.com/rendis/agent-railguard/blob/main/docs/guardrails.md#share-one-policy-across-repositories" data-es="Cómo funciona">How it works</a></p>
+      </div>
+      <div class="terminal"><div class="bar"><i></i>platform / terminal</div>
+        <pre><code><b>$</b> railguard init --repositories go \
+    --harness codex --yes
+<span class="success">work/orders: checked on pre-commit and pre-push.</span>
+<span class="success">work/payments: checked on pre-commit and pre-push.</span>
+
+<b>$</b> cd work/orders
+<b>$</b> git commit -am "feat: add refunds"
+<span class="failure">FAIL go-quality/format  1 Go file(s) need gofmt</span>
+<em>Result:</em> FAILED</code></pre>
       </div>
     </section>
     <section id="compatibility" class="wrap">
@@ -296,7 +327,7 @@ Result: PASSED</code></pre>
       <div>
         <h2 id="setup-title" data-es="Añade Railguard a tu repositorio">Add Railguard to your repo</h2>
         <p data-es="Instala el CLI con Bash en macOS o Linux, o con Git Bash en Windows.">Install the CLI with Bash on macOS or Linux, or Git Bash on Windows.</p>
-        <p data-es="Para seguir el recorrido en un servicio Go, elige el pack de Go. Incluye skills, Change Guard y hooks de Git.">For the tour setup in a Go service, choose the Go pack. It includes skills, Change Guard and Git hooks.</p>
+        <p data-es="Para seguir el recorrido en un servicio Go, elige el pack de Go. Incluye skills, Change Guard, el control de secretos y hooks de Git.">For the tour setup in a Go service, choose the Go pack. It includes skills, Change Guard, the secret check and Git hooks.</p>
         <p data-es="Las recomendaciones dependen del stack y de lo que ya instalaste. Revisa el plan cada vez. Puede incluir perfiles de verificación que activan hooks de Git.">Recommendations depend on your stack and installed components. Review the plan each time. It may include verification profiles that enable Git hooks.</p>
         <p><span data-es="¿Otro stack? Ejecuta">Using another stack? Run</span> <code>railguard</code> <span data-es="para elegir los perfiles de verificación de cada proyecto.">to choose verification profiles for each project.</span></p>
       </div>

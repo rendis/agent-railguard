@@ -86,13 +86,17 @@ video { display: block; width: 100%; height: auto; min-height: 150px; background
 summary { cursor: pointer; font-weight: 550; margin: 16px auto }
 details pre { margin-top: 1rem; background: var(--navy); color: white; border-radius: 8px }
 .route { padding: 5vw 0 }
-.route dl { display: grid; grid-template-columns: repeat(3,1fr); margin-top: 3rem }
+.route dl { display: grid; grid-template-columns: repeat(3,1fr); margin-top: 3rem; row-gap: 2.4rem }
+#scope { padding-top: 5vw }
 .route dl div { border-top: 2px solid #576278; position: relative; padding: 24px 20px 0 0 }
 .route dl div::before { content:""; background: #ff722a; width: 13px; height: 13px; position: absolute; top: -8px }
 dt { font: 1.26rem var(--pixel); color: #ffab6d }
 dd { margin-top: .7em; color: #d5dfeb }
 #quickstart { align-items: start }
-#quickstart p + p { margin-top: 1rem; color: #384152 }
+#repositories { border-bottom: 1px solid #b6ac9b }
+#repositories .terminal { align-self: center }
+.split p + p { margin-top: 1rem; color: #384152 }
+.split p a { text-decoration: underline }
 .setup { margin-block: 1.5rem 1rem; justify-content: space-between }
 select { padding: 8px 12px; border: 1px solid; border-radius: 5px; font-weight: 550 }
 .command { justify-content: space-between; padding: 18px 20px; gap: 10px }
@@ -105,7 +109,6 @@ select { padding: 8px 12px; border: 1px solid; border-radius: 5px; font-weight: 
 .copy.copied::before { color: #89eac4; width: 8px; height: 16px; border-width: 0 2px 2px 0; rotate: 45deg; border-radius: 0 }
 .copy.copied::after { display: none }
 .hint { margin-top: 1.4rem; overflow-wrap: anywhere; font-size: .94rem; color: #394557 }
-.hint a { text-decoration: underline }
 footer { border-top: 1px solid; padding-block: 30px }
 footer .brand { margin-right: auto; font-size: 1.4rem }
 :root { --header: clamp(70px, 5.7vw, 94px); scroll-padding-top: calc(var(--header) + 1px) }
@@ -195,7 +198,8 @@ body:has(dialog[open]) { overflow: hidden }
 #compatibility li + li { border-color: #cabead }
 
 header .wrap { font-weight: 600 }
-@media (max-width: 1030px) {
+nav a, .github { white-space: nowrap }
+@media (max-width: 1180px) {
   #menu { display: block; order: 2; font: 1.4rem var(--mono); padding: 8px }
   .languages { margin-left: auto }
   nav { display: none; position: absolute; top: 100%; left: 0; right: 0; background: var(--paper); border-block: 1px solid }
