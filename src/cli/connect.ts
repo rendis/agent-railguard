@@ -38,12 +38,15 @@ export interface ConnectionsBelow {
   readonly failed: readonly string[];
 }
 
-/**
- * Makes every repository checked out below a folder follow what the folder configures now: connected
- * while it governs them, disconnected when `off` or when it no longer does. One with its own Railguard
- * keeps it.
- */
-export async function connectBelow(folder: string, off = false): Promise<ConnectionsBelow> {
+/** After a change that was applied, unlike a missing file, a checkout that nothing configures is let go. */
+async function follow(connections: HookConnections, root: string): Promise<HookConnection> {
+  const configured = await isConfigured(root) || await sharingDirectory(root) !== null;
+  return await (configured ? connections.connect(root) : connections.disconnect(root));
+}
+
+/** Connects every repository checked out below a folder, lets go of them, or makes them follow a change. */
+export async function connectBelow(folder: string, how: "connect" | "off" | "follow"): Promise<ConnectionsBelow> {
+  const off = how === "off";
   const runner = new NodeProcessRunner(() => withoutGitRepository(process.env));
   const connections = new HookConnections(runner);
   const lines: string[] = [];
@@ -55,7 +58,7 @@ export async function connectBelow(folder: string, off = false): Promise<Connect
     const root = join(folder, path);
     if (off && await isConfigured(root)) continue;
     try {
-      const connection = await (off ? connections.disconnect(root) : connections.connect(root));
+      const connection = await (off ? connections.disconnect(root) : how === "follow" ? follow(connections, root) : connections.connect(root));
       if (connection.kind === "unavailable") complete = false;
       if (connection.kind !== "connected") {
         lines.push(`${path}: ${described(connection)}`);
@@ -84,8 +87,8 @@ export async function connectBelow(folder: string, off = false): Promise<Connect
  */
 export async function followConfiguration(folder: string, governs: boolean): Promise<Pick<ConnectionsBelow, "lines" | "failed">> {
   if (!governs) return await reconnect(folder);
-  const own = await connectFolder(folder);
-  const below = await connectBelow(folder);
+  const own = await isConfigured(folder) ? await connectFolder(folder) : { ...await reconnect(folder), complete: true };
+  const below = await connectBelow(folder, "follow");
   return { lines: [...(own.complete ? own.lines : own.failed), ...below.lines], failed: [...own.failed, ...below.failed] };
 }
 
@@ -98,7 +101,8 @@ async function reconnect(root: string): Promise<Pick<ConnectionsBelow, "lines" |
   try {
     const governed = !await isConfigured(root) && await sharingDirectory(root) !== null;
     if (!governed && !await connections.isConnected(root)) return { lines: [], failed: [] };
-    return { lines: [`This repository: ${described(await connections.connect(root))}`], failed: [] };
+    const connection = await follow(connections, root);
+    return { lines: connection.kind === "disconnected" ? [] : [`This repository: ${described(connection)}`], failed: [] };
   } catch (error) {
     if (error instanceof NotACheckoutError) return { lines: [], failed: [] };
     const line = `This repository: its hooks did not change, ${errorMessage(error)}`;
@@ -106,16 +110,12 @@ async function reconnect(root: string): Promise<Pick<ConnectionsBelow, "lines" |
   }
 }
 
-/**
- * Makes the folder's own commits run its Railguard, or stops it once the folder has none. Git does not
- * share hooks, so a new clone of the folder starts without them.
- */
+/** Makes the folder's own commits run its Railguard: Git does not share hooks, so a new clone has none. */
 async function connectFolder(folder: string): Promise<ConnectionsBelow> {
   const connections = new HookConnections(new NodeProcessRunner(() => withoutGitRepository(process.env)));
   try {
-    const connection = await (await isConfigured(folder) ? connections.connect(folder) : connections.disconnect(folder));
+    const connection = await connections.connect(folder);
     if (connection.kind === "unavailable") return { lines: [`This folder: ${described(connection)}`], complete: false, failed: [] };
-    if (connection.kind === "disconnected") return { lines: [], complete: true, failed: [] };
     const unchecked = (await gaps(folder, folder)).unchecked.map((gap) => `  ${gap}`);
     const checked = connection.kind === "connected" ? [`This folder: checked on ${connection.events.join(" and ")}.`]
       : unchecked.length > 0 ? [`This folder: ${described(connection)}`] : [];
@@ -132,7 +132,7 @@ const isConfigured = async (root: string): Promise<boolean> =>
 /** `railguard connect` without a checkout. */
 export async function runConnectBelow(folder: string, off: boolean): Promise<number> {
   const own = off || !await isConfigured(folder) ? { lines: [], complete: true } : await connectFolder(folder);
-  const below = await connectBelow(folder, off);
+  const below = await connectBelow(folder, off ? "off" : "connect");
   const lines = [...own.lines, ...below.lines];
   const complete = own.complete && below.complete;
   process.stdout.write(`${lines.length === 0 ? `No repository is checked out below ${folder}` : lines.join("\n")}\n`);

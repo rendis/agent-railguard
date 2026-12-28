@@ -115,6 +115,34 @@ describe.concurrent("production CLI contract: connection of the repositories bel
     expect(await readFile(join(root, ".git/config"), "utf8")).toBe(before);
   }, 60_000);
 
+  it("never leaves a repository unchecked because the configuration went missing", async () => {
+    const { govern, repository } = await workspace();
+    const hub = await govern("hub");
+    const root = await repository("hub/work/app");
+    const file = join(hub, ".railguard/project.yaml");
+    const policy = await readFile(file, "utf8");
+    expect((await run(hub, "connect")).code).toBe(0);
+
+    await rename(file, `${file}.away`);
+    expect(await run(hub, "connect")).toMatchObject({ code: 4, stdout: expect.stringMatching(/work\/app: NOT connected, .*connect --off/u) as string });
+    expect((await commit(root)).blocked).toBe(true);
+    await rename(`${file}.away`, file);
+    expect((await commit(root)).blocked).toBe(true);
+
+    await writeFile(file, policy.replace("scope:", "scop:"));
+    expect((await run(hub, "connect")).code).toBe(4);
+    await writeFile(file, policy);
+    expect((await commit(root)).blocked).toBe(true);
+
+    await git(hub, "switch", "-qc", "without");
+    await git(hub, "rm", "-rq", ".railguard");
+    await git(hub, "commit", "-qm", "without", "--no-verify");
+    expect((await run(hub, "connect")).code).toBe(4);
+    expect((await commit(root)).blocked).toBe(true);
+    expect((await run(hub, "connect", "--off")).code).toBe(0);
+    expect((await commit(root)).blocked).toBe(false);
+  }, 60_000);
+
   it("does not take a mention of Railguard for its hooks", async () => {
     const { folder, repository } = await workspace();
     const origin = await repository("origin");
@@ -151,6 +179,9 @@ describe.concurrent("production CLI contract: connection of the repositories bel
     expect(connect).toMatchObject({ code: 4, stdout: expect.stringContaining("work/app: NOT connected, Git does not run its pre-commit check") as string });
     expect((await run(hub, "sync", "--yes")).code).toBe(4);
     await git(root, "config", "--unset", "hook.railguard-pre-commit.enabled");
+    await git(root, "config", "hook.railguard-pre-commit.command", "true");
+    expect(await run(hub, "connect")).toMatchObject({ code: 4, stdout: expect.stringContaining("work/app: NOT connected, Git does not run its pre-commit check") as string });
+    await git(root, "config", "--unset", "hook.railguard-pre-commit.command");
     expect((await run(hub, "connect")).code).toBe(0);
 
     // Without the file Git stops the commit, so the connection there was must stay.
@@ -187,6 +218,14 @@ describe.concurrent("production CLI contract: connection of the repositories bel
     const remove = await run(root, "remove", "--all", "--yes");
     expect(remove).toMatchObject({ code: 0, stdout: expect.stringContaining("This repository: checked on pre-commit and pre-push by the Railguard of") as string });
     expect(await commit(root)).toMatchObject({ blocked: true, runs: 1 });
+
+    // Also when that configuration was for the repositories below it.
+    const inner = await govern("hub/work/inner");
+    const deep = await repository("hub/work/inner/work/deep");
+    expect((await run(inner, "connect")).code).toBe(0);
+    const removed = await run(inner, "remove", "--all", "--yes");
+    expect(removed).toMatchObject({ code: 0, stdout: expect.stringContaining("This repository: checked on") as string });
+    for (const checkout of [inner, deep]) expect(await commit(checkout)).toMatchObject({ blocked: true, runs: 1 });
   }, 60_000);
 
   // Root reads every directory, and Windows has neither these permissions nor names that end in a space.

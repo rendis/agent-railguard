@@ -441,8 +441,7 @@ describe("production CLI contract: shared policy", () => {
       expect(await connected(clone)).toContain(join(clone, ".railguard/hooks/pre-commit"));
       expect((await git(clone, "commit", "-q", "--allow-empty", "-m", "own")).output).toContain("Railguard check");
       expect((await cli(["remove", "--all", "--yes", "--cwd", clone], environment)).code).toBe(0);
-      expect(await connected(clone)).toBe("");
-      expect((await git(clone, "commit", "-q", "--allow-empty", "-m", "free")).code).toBe(0);
+      expect(await connected(clone)).toContain(join(folder, ".railguard/hooks/pre-commit"));
       await rm(clone, { recursive: true, force: true });
 
       // One checked out later joins with the same command, whatever its case is called.
@@ -459,7 +458,7 @@ describe("production CLI contract: shared policy", () => {
       expect(await connected(first)).not.toBe("");
       const removed = await run("remove", "--all", "--yes");
       expect(removed.code, removed.stdout).toBe(0);
-      expect(await connected(first) + await connected(later)).toBe("");
+      expect(await connected(folder) + await connected(first) + await connected(later)).toBe("");
       expect((await git(first, "commit", "-qam", "break")).code).toBe(0);
       expect((await git(own, "config", "core.hooksPath")).output.trim()).toBe(".railguard/hooks");
     } finally {

@@ -104,12 +104,14 @@ railguard connect --off work/payments    # before removing the worktree
 ```
 
 `connect` asks Git whether it will run each hook, and says `NOT connected` when a setting of
-yours turns one off. It warns about languages of the repository that no selected check covers
+yours turns one off or replaces its command. It warns about languages of the repository that no selected check covers
 and names the folders it could not read. It does not look inside `node_modules`: name such a
 repository to connect it. It keeps its settings in `.git/railguard-hooks` of each checkout. It
 needs Git 2.54 or later and does not cover submodules. It affects only that clone or linked
 worktree and runs besides the hooks it already has. If the folder's hook is later missing, Git stops
-the commit. `railguard remove --all` disconnects the repositories below. Git does not share
+the commit. `connect` only connects: when the folder's configuration is
+missing, for example on another branch, the repositories keep their hooks, which block the commits
+until it is back. `connect --off` and `railguard remove --all` disconnect them. Git does not share
 hooks, so run `railguard connect` once in each new clone of the folder.
 
 - `railguard check` and `railguard verify` use this policy in any repository below that

@@ -34,7 +34,8 @@ const minimumGit = [2, 54] as const;
  * clone and its other worktrees keep the hooks they have. Git 2.54 runs these besides any other hook, and
  * stops the commit when the hook they name is gone. An error leaves the connection there was: the new
  * settings replace the old ones in one step, and only the include that names them is ever changed. A
- * checkout is connected only when Git says that it runs the hooks.
+ * checkout is connected only when Git says that it runs the hooks. Connecting never leaves unchecked a
+ * checkout that was: a missing configuration may be a mistake, so letting go of it is asked for.
  */
 export class HookConnections {
   public constructor(private readonly process: ProcessRunner) {}
@@ -53,7 +54,8 @@ export class HookConnections {
     const own = await exists(join(checkout.root, ".railguard", "project.yaml"));
     const above = own ? null : await sharingDirectory(checkout.root);
     if (!own && above === null) {
-      return await this.#without(checkout, { kind: "unavailable", reason: "no directory above it configures the repositories below. Run railguard init --repositories in the folder that holds them." });
+      const kept = await this.#includes(checkout) ? " It keeps the hooks it had: if nothing should check it any more, run railguard connect --off for it." : "";
+      return { kind: "unavailable", reason: `no directory above it configures the repositories below. Run railguard init --repositories in the folder that holds them.${kept}` };
     }
     if (above?.policy.kind === "unsafe") {
       throw new Error(`the configuration in ${join(above.path, ".railguard")} cannot be trusted: ${above.policy.evidence}`);
@@ -70,12 +72,12 @@ export class HookConnections {
     if (major < minimumGit[0] || (major === minimumGit[0] && minor < minimumGit[1])) {
       return { kind: "unavailable", unsupported: true, reason: `it needs Git ${minimumGit.join(".")} or later. Run railguard check there before each commit.` };
     }
+    const command = (event: string) => `'${hookFile(directory, event).replaceAll("\\", "/").replaceAll("'", "'\\''")}'`;
     const next = `${checkout.settings}.${randomUUID()}`;
     try {
       for (const event of events) {
-        const command = `'${hookFile(directory, event).replaceAll("\\", "/").replaceAll("'", "'\\''")}'`;
         await this.#set(checkout.root, ["--file", next, `hook.railguard-${event}.event`, event]);
-        await this.#set(checkout.root, ["--file", next, `hook.railguard-${event}.command`, command]);
+        await this.#set(checkout.root, ["--file", next, `hook.railguard-${event}.command`, command(event)]);
       }
       await rename(next, checkout.settings);
     } finally {
@@ -84,8 +86,9 @@ export class HookConnections {
     if (!await this.#includes(checkout)) await this.#set(checkout.root, ["--local", "--add", checkout.key, checkout.include]);
     for (const event of events) {
       // Only Git knows what the rest of its configuration does to them.
-      const runs = (await this.#git(checkout.root, ["hook", "list", event]))?.split("\n").includes(`railguard-${event}`);
-      if (!runs) throw new Error(`Git does not run its ${event} check, because another setting turns it off. Look for it with git config --show-origin --get-regexp "^hook\\."`);
+      const runs = (await this.#git(checkout.root, ["hook", "list", event]))?.split("\n").includes(`railguard-${event}`)
+        && await this.#git(checkout.root, ["config", "--get", `hook.railguard-${event}.command`]) === command(event);
+      if (!runs) throw new Error(`Git does not run its ${event} check, because another setting turns it off or replaces it. Look for it with git config --show-origin --get-regexp "^hook\\."`);
     }
     return { kind: "connected", directory, events };
   }
