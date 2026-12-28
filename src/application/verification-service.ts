@@ -234,7 +234,7 @@ export class VerificationService {
           }
           const impact = scope(check);
           return this.#run(kind, {
-            repositoryRoot: directory, unitRoot: unit, nestedUnits: check.nestedUnits, inputs, params, changes: impact.changes,
+            repositoryRoot: directory, unitRoot: unit, nestedUnits: check.nestedUnits, roots: check.roots, inputs, params, changes: impact.changes,
             ...(impact.inherited ? { inheritedChange: true } : {}),
             ...(shared === undefined ? {} : { sharedConfiguration: shared.directory }),
             ...(shared?.directory === join(root, ".railguard", "repositories") ? { governsRepositories: true } : {}),

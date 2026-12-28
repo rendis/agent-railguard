@@ -36,7 +36,7 @@ export function fullSteps(
     const full: FullCheck = provider === undefined
       ? { kind: "script", body: `unavailable ${shellQuote(`This railguard version has no provider for ${check.kind}`)}` }
       : provider.full(check.kind, {
-          params: check.params, inputs: check.inputs, unitRoot: check.unit, nestedUnits: check.nestedUnits,
+          params: check.params, inputs: check.inputs, unitRoot: check.unit, nestedUnits: check.nestedUnits, roots: check.roots,
           ...(sharedConfiguration === undefined ? {} : { sharedConfiguration }),
         });
     return { ...check, full };

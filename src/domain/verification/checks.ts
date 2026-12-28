@@ -46,6 +46,8 @@ export interface CheckRequest {
   /** Repository-relative root of the project unit being checked (`.` for the repository root). */
   readonly unitRoot: string;
   readonly nestedUnits?: readonly string[];
+  /** Every unit the profile judges, this one included. */
+  readonly roots?: readonly string[];
   readonly params: CheckParams;
   readonly inputs: Readonly<Record<string, readonly string[]>>;
   readonly changes: ChangeSet;
@@ -77,6 +79,7 @@ export interface CheckOutcome {
 export interface FullCheckRequest {
   readonly unitRoot?: string;
   readonly nestedUnits?: readonly string[];
+  readonly roots?: readonly string[];
   readonly params: CheckParams;
   readonly inputs: Readonly<Record<string, readonly string[]>>;
   readonly sharedConfiguration?: string;

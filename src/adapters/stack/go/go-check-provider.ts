@@ -28,7 +28,10 @@ import {
 import { runShell } from "../../platform/process/posix-shell.js";
 import coverageFiles from "./coverage-files.sh";
 import { coverProfileLines, isGeneratedGoSource, parseCoverProfile } from "./go-coverage.js";
-import { cleanGoPattern, deadcodeModule, goE2eRunner, goFullCheck, goImportsCheck, gremlinsTooOld, gremlinsVersion, oldGremlins, sharedToolModfile, noGoBranches, noProgram } from "./go-full-checks.js";
+import {
+  cleanGoPattern, deadcodeModule, goE2eRunner, goFullCheck, goImportsCheck, golangciWait, goScopeDirectories, goScopeElsewhere,
+  goScopeMissing, gremlinsTooOld, gremlinsVersion, oldGremlins, sharedToolModfile, noGoBranches, noProgram,
+} from "./go-full-checks.js";
 
 const minute = 60_000;
 const golangciConfigs = [".golangci.yml", ".golangci.yaml", ".golangci.toml", ".golangci.json"];
@@ -171,7 +174,7 @@ class GoUnit {
     if (tool.status !== "ready") return tool.outcome;
     const base = this.#request.changes.base;
     const newOnly = base === null ? [] : [`--new-from-rev=${base}`];
-    const result = await this.#run("go", [...tool.prefix, "golangci-lint", "run", "--config", config, ...newOnly, "./..."], 15 * minute);
+    const result = await this.#run("go", [...tool.prefix, "golangci-lint", "run", golangciWait, "--config", config, ...newOnly, "./..."], 15 * minute);
     if (result.exitCode === 0) {
       return passed(newOnly.length === 0 ? "golangci-lint found no issue" : "golangci-lint found no new issue");
     }
@@ -404,7 +407,14 @@ class GoUnit {
     const scope = this.#input("packages", ["./..."]);
     const changed = new Set(this.#changedGoFiles().filter(isProductionGoFile).map(packageDirectory));
     if (!changed.size) return skipped("No production Go file changed");
-    const packages = (await this.#listPackages(scope)).filter(dir => changed.has(dir));
+    const present: string[] = [];
+    for (const pattern of scope) {
+      const directories = goScopeDirectories(pattern, this.#request).map(directory => existsSync(join(this.#dir, directory)));
+      if (!directories.length || directories[0]) present.push(pattern);
+      else if (this.#request.sharedConfiguration === undefined && !directories.includes(true)) return unavailable(goScopeMissing(pattern));
+    }
+    if (present.length === 0) return skipped(goScopeElsewhere(scope));
+    const packages = (await this.#listPackages(present)).filter(dir => changed.has(dir));
     if (packages.length === 0) return skipped("No production package in the mutation scope changed");
     const tool = await this.#tool("gremlins");
     if (tool.status !== "ready") return tool.outcome;
