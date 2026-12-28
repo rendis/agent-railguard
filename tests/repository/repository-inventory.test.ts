@@ -187,6 +187,29 @@ describe("NodeRepositoryInventory", () => {
     );
   });
 
+  it("takes what Git has for code, whatever its folder is called", async () => {
+    const module = "module example.com/tool\n\ngo 1.24\n";
+    const repository = await createTempRepository({
+      ".gitignore": "/dist/\n",
+      "build/go.mod": module,
+      "services/target/go.mod": module,
+      "coverage/index.html": "a report nobody added\n",
+      "dist/go.mod": module,
+      "vendor/other/go.mod": module,
+      "node_modules/other/package.json": "{}\n",
+    });
+    cleanups.push(repository.cleanup);
+    const git = async (...args: string[]) => await promisify(execFile)("git", ["-C", repository.root, ...args]);
+    await git("init", "--quiet");
+    const modules = async (staged: boolean) => (await new NodeRepositoryInventory().stackSnapshot(repository.root, staged))
+      .entries.map(({ path }) => path).filter((path) => !path.startsWith(".")).sort();
+
+    expect(await modules(false)).toEqual([]);
+    await git("add", "build", "services", "vendor", "-f", "node_modules");
+    expect(await modules(false)).toEqual(["build/go.mod", "services/target/go.mod"]);
+    expect(await modules(true)).toEqual(["build/go.mod", "services/target/go.mod"]);
+  });
+
   it("skips ignored hidden output and vendor settings without deleting reports", async () => {
     const report = "x".repeat(256);
     const repository = await createTempRepository({

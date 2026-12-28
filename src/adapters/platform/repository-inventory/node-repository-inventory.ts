@@ -30,23 +30,15 @@ export interface RepositoryInventoryOptions {
   readonly maxDepth?: number;
   readonly maxFileBytes?: number;
   readonly maxTotalBytes?: number;
-  readonly excludedDirectories?: readonly string[];
   /** Loads what Git ignores under a root; the default asks Git. */
   readonly loadIgnoreIndex?: (root: string) => Promise<GitIgnoreIndex>;
 }
 
-const defaultExcludedDirectories = Object.freeze([
-  ".git",
-  ".next",
-  ".pnpm-store",
-  "__pycache__",
-  "build",
-  "coverage",
-  "dist",
-  "node_modules",
-  "target",
-  "vendor",
-]);
+/** Third-party code: Go and npm themselves leave these out of the project's own, also when Git has them. */
+const dependencyDirectories: ReadonlySet<string> = new Set([".pnpm-store", "node_modules", "vendor"]);
+
+/** Usual names of output. They decide only while Git has nothing inside: what it has is the project's. */
+const outputDirectories: ReadonlySet<string> = new Set([".next", "__pycache__", "build", "coverage", "dist", "target"]);
 
 /** Keep managed roots visible even when Git ignores the surrounding directory. */
 export const inventoriedConfigurationPaths = Object.freeze([
@@ -163,7 +155,6 @@ export class NodeRepositoryInventory implements RepositoryInventory {
   readonly #maxDepth: number;
   readonly #maxFileBytes: number;
   readonly #maxTotalBytes: number;
-  readonly #excludedDirectories: ReadonlySet<string>;
   readonly #loadIgnoreIndex: (root: string) => Promise<GitIgnoreIndex>;
 
   public constructor(options: RepositoryInventoryOptions = {}) {
@@ -171,9 +162,6 @@ export class NodeRepositoryInventory implements RepositoryInventory {
     this.#maxDepth = options.maxDepth ?? 64;
     this.#maxFileBytes = options.maxFileBytes ?? Number.MAX_SAFE_INTEGER;
     this.#maxTotalBytes = options.maxTotalBytes ?? Number.MAX_SAFE_INTEGER;
-    this.#excludedDirectories = new Set(
-      options.excludedDirectories ?? defaultExcludedDirectories,
-    );
     this.#loadIgnoreIndex = options.loadIgnoreIndex ?? loadGitIgnoreIndex;
 
     for (const [name, value] of [
@@ -198,7 +186,7 @@ export class NodeRepositoryInventory implements RepositoryInventory {
         if (!entry.mode.startsWith("100")) continue;
         const path = relativePosixPath(entry.path);
         const directories = path.split("/").slice(0, -1);
-        if (directories.some(dir => this.#excludedDirectories.has(dir))) continue;
+        if (directories.some(dir => dependencyDirectories.has(dir))) continue;
         if (entries.length >= this.#maxEntries || directories.length > this.#maxDepth) {
           throw new Error("Git index exceeds repository inventory limits");
         }
@@ -307,7 +295,7 @@ export class NodeRepositoryInventory implements RepositoryInventory {
         ? new Set<string>()
         : await input.ignoreIndex.ignoredDirectories(
             directoryEntries
-              .filter((entry) => entry.isDirectory() && entry.name !== ".git" && !this.#excludedDirectories.has(entry.name))
+              .filter((entry) => entry.isDirectory() && entry.name !== ".git" && !dependencyDirectories.has(entry.name))
               .map((entry) => childPath(entry.name)),
           );
 
@@ -316,7 +304,8 @@ export class NodeRepositoryInventory implements RepositoryInventory {
       const ignored = input.ignored === true || ignoredChildren.has(relativeValue);
       if (
         directoryEntry.name === ".git" ||
-        (directoryEntry.isDirectory() && this.#excludedDirectories.has(directoryEntry.name)) ||
+        (directoryEntry.isDirectory() && (dependencyDirectories.has(directoryEntry.name) ||
+          (outputDirectories.has(directoryEntry.name) && !input.ignoreIndex.isVersioned(relativeValue)))) ||
         (ignored && !keptWhenIgnored(relativeValue))
       ) {
         continue;
@@ -400,6 +389,8 @@ export class NodeRepositoryInventory implements RepositoryInventory {
 export interface GitIgnoreIndex {
   /** The subset of `paths` (root-relative directories) that Git ignores. */
   ignoredDirectories(paths: readonly string[]): Promise<ReadonlySet<string>>;
+  /** Whether Git has a file inside this root-relative directory. */
+  isVersioned(path: string): boolean;
 }
 
 /**
@@ -413,28 +404,32 @@ export interface GitIgnoreIndex {
 export async function loadGitIgnoreIndex(root: string): Promise<GitIgnoreIndex> {
   let ignored: Set<string>;
   const known = new Set<string>();
+  const versioned = new Set<string>();
   try {
     const ignoredListing = await gitLines(root, [
       "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z",
     ]);
     ignored = new Set(ignoredListing.filter((path) => path.endsWith("/")).map((path) => path.slice(0, -1)));
-    for (const path of await gitLines(root, ["ls-files", "--cached", "--others", "--exclude-standard", "-z"])) {
-      for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
-        known.add(path.slice(0, slash));
+    for (const [option, directories] of [["--cached", versioned], ["--others", known]] as const) {
+      for (const path of await gitLines(root, ["ls-files", option, "--exclude-standard", "-z"])) {
+        for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
+          directories.add(path.slice(0, slash));
+        }
       }
     }
   } catch {
-    return Object.freeze({ ignoredDirectories: async () => new Set<string>() });
+    return Object.freeze({ ignoredDirectories: async () => new Set<string>(), isVersioned: () => false });
   }
   return Object.freeze({
     async ignoredDirectories(paths: readonly string[]): Promise<ReadonlySet<string>> {
       const result = new Set(paths.filter((path) => ignored.has(path)));
-      const unseen = paths.filter((path) => !ignored.has(path) && !known.has(path));
+      const unseen = paths.filter((path) => !ignored.has(path) && !known.has(path) && !versioned.has(path));
       if (unseen.length > 0) {
         for (const path of await checkIgnore(root, unseen)) result.add(path);
       }
       return result;
     },
+    isVersioned: (path: string) => versioned.has(path),
   });
 }
 
