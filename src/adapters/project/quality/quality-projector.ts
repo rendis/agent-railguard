@@ -82,7 +82,8 @@ export class QualityProjector implements ProjectArtifactProjector {
 
     const diagnostics: Diagnostic[] = [];
     // The repositories below bring the code, and each needs only the tools of its own languages.
-    const own = configuration.state.scope === "repositories" ? [] : profiles;
+    const below = configuration.state.scope === "repositories";
+    const own = below ? [] : profiles;
     const executables = [...new Set(own.flatMap((profile) => profile.executables))].sort(compareUtf8);
     for (const executable of executables) {
       const executableProbe = await this.#executableProbe.probe(executable, []);
@@ -118,7 +119,7 @@ export class QualityProjector implements ProjectArtifactProjector {
     ];
     const { selections, projects } = configuration.state;
     const inputs = new Map(selections.map(selection => [selection.ref, selection.inputs]));
-    const plan = planVerification(own, assessment.projectUnits, inputs, projects);
+    const plan = planVerification(own, assessment.projectUnits, inputs, below ? undefined : projects);
     const steps = fullSteps(plan, this.#checkProviders);
     const scriptSources = plan.diagnostics.length ? profiles.map(p => p.ref)
       : [...new Set(steps.filter(step => step.full.kind === "script").map(step => step.profile))];

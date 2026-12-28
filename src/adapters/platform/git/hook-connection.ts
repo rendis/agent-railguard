@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstat, realpath, rename, rm } from "node:fs/promises";
+import { access, constants, lstat, readFile, realpath, rename, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { completeStdout, type ProcessRunner } from "../../../domain/verification/checks.js";
 import { sharingDirectory } from "../state/project-state-store.js";
@@ -33,7 +33,8 @@ const minimumGit = [2, 54] as const;
  * The settings live in the checkout's own Git directory and its clone includes them only there, so the
  * clone and its other worktrees keep the hooks they have. Git 2.54 runs these besides any other hook, and
  * stops the commit when the hook they name is gone. An error leaves the connection there was: the new
- * settings replace the old ones in one step, and only the include that names them is ever changed.
+ * settings replace the old ones in one step, and only the include that names them is ever changed. A
+ * checkout is connected only when Git says that it runs the hooks.
  */
 export class HookConnections {
   public constructor(private readonly process: ProcessRunner) {}
@@ -50,20 +51,20 @@ export class HookConnections {
   public async connect(path: string): Promise<HookConnection> {
     const checkout = await this.#locate(path);
     const own = await exists(join(checkout.root, ".railguard", "project.yaml"));
-    // Hooks are local to a clone, and sync does not change the ones a clone shares with its worktrees.
-    if (own && await this.#runsItsOwn(checkout.root)) return await this.#without(checkout, { kind: "own" });
-    const directory = own ? checkout.root : (await sharingDirectory(checkout.root))?.path;
-    if (directory === undefined) {
+    const above = own ? null : await sharingDirectory(checkout.root);
+    if (!own && above === null) {
       return await this.#without(checkout, { kind: "unavailable", reason: "no directory above it configures the repositories below. Run railguard init --repositories in the folder that holds them." });
     }
-    const hooks: { readonly event: string; readonly command: string }[] = [];
-    for (const event of hookEvents) {
-      const hook = join(directory, ".railguard", "hooks", event);
-      if (await exists(hook)) hooks.push({ event, command: `'${hook.replaceAll("\\", "/").replaceAll("'", "'\\''")}'` });
+    if (above?.policy.kind === "unsafe") {
+      throw new Error(`the configuration in ${join(above.path, ".railguard")} cannot be trusted: ${above.policy.evidence}`);
     }
-    if (hooks.length === 0) {
-      return await this.#without(checkout, { kind: "unavailable", reason: `Railguard in ${directory} has no Git hooks. Run railguard sync --yes there, or select a git-gate.` });
+    const directory = above?.path ?? checkout.root;
+    const events = await installedHooks(directory);
+    if (events.length === 0) {
+      return await this.#without(checkout, { kind: "unavailable", reason: `the configuration in ${directory} turns its Git hooks off.` });
     }
+    // Hooks are local to a clone, and sync does not change the ones a clone shares with its worktrees.
+    if (own && await this.#runsItsOwn(checkout.root)) return await this.#without(checkout, { kind: "own" });
     const version = (await this.#git(checkout.root, ["version"]) ?? "").match(/(\d+)\.(\d+)/u);
     const [major, minor] = [Number(version?.[1] ?? 0), Number(version?.[2] ?? 0)];
     if (major < minimumGit[0] || (major === minimumGit[0] && minor < minimumGit[1])) {
@@ -71,7 +72,8 @@ export class HookConnections {
     }
     const next = `${checkout.settings}.${randomUUID()}`;
     try {
-      for (const { event, command } of hooks) {
+      for (const event of events) {
+        const command = `'${hookFile(directory, event).replaceAll("\\", "/").replaceAll("'", "'\\''")}'`;
         await this.#set(checkout.root, ["--file", next, `hook.railguard-${event}.event`, event]);
         await this.#set(checkout.root, ["--file", next, `hook.railguard-${event}.command`, command]);
       }
@@ -80,12 +82,17 @@ export class HookConnections {
       await rm(next, { force: true });
     }
     if (!await this.#includes(checkout)) await this.#set(checkout.root, ["--local", "--add", checkout.key, checkout.include]);
-    return { kind: "connected", directory, events: hooks.map(({ event }) => event) };
+    for (const event of events) {
+      // Only Git knows what the rest of its configuration does to them.
+      const runs = (await this.#git(checkout.root, ["hook", "list", event]))?.split("\n").includes(`railguard-${event}`);
+      if (!runs) throw new Error(`Git does not run its ${event} check, because another setting turns it off. Look for it with git config --show-origin --get-regexp "^hook\\."`);
+    }
+    return { kind: "connected", directory, events };
   }
 
   /** The include names the settings relative to the clone's configuration, so the clone can move. */
   async #locate(path: string): Promise<Checkout> {
-    const root = await realpath(path);
+    const root = await realpath(path).catch(() => { throw new NotACheckoutError(`${path} does not exist or cannot be read`); });
     const [top, directory, common] = await Promise.all([
       this.#git(root, ["rev-parse", "--show-toplevel"]),
       this.#git(root, ["rev-parse", "--absolute-git-dir"]),
@@ -124,8 +131,7 @@ export class HookConnections {
   async #runsItsOwn(root: string): Promise<boolean> {
     const hooks = await this.#git(root, ["rev-parse", "--path-format=absolute", "--git-path", "hooks"]);
     const own = await realpath(join(root, ".railguard", "hooks")).catch(() => null);
-    if (hooks === null || own === null || await realpath(hooks).catch(() => null) !== own) return false;
-    return (await Promise.all(hookEvents.map((event) => exists(join(own, event))))).includes(true);
+    return hooks !== null && own !== null && await realpath(hooks).catch(() => null) === own;
   }
 
   async #set(root: string, args: readonly string[]): Promise<void> {
@@ -135,8 +141,25 @@ export class HookConnections {
 
   async #git(root: string, args: readonly string[]): Promise<string | null> {
     const result = await this.process.run("git", args, { cwd: root, timeoutMs: 60_000 });
-    return result.exitCode === 0 ? completeStdout(result, "Git output").trimEnd() : null;
+    return result.exitCode === 0 ? completeStdout(result, "Git output").replace(/\r?\n$/u, "") : null;
   }
+}
+
+const hookFile = (directory: string, event: string) => join(directory, ".railguard", "hooks", event);
+
+/** The events that a Railguard configuration checks. One that is not installed, or lost a file, is an error. */
+async function installedHooks(directory: string): Promise<readonly string[]> {
+  const lock = await readFile(join(directory, ".railguard", "lock.json"), "utf8").catch(() => null);
+  if (lock === null) throw new Error(`Railguard is configured in ${directory} but not installed. Run railguard sync --yes there.`);
+  const { artifacts } = JSON.parse(lock) as { artifacts: readonly { path: string }[] };
+  const events = hookEvents.filter((event) => artifacts.some(({ path }) => path === `.railguard/hooks/${event}`));
+  for (const event of events) {
+    const file = hookFile(directory, event);
+    if (!await access(file, constants.X_OK).then(() => true, () => false)) {
+      throw new Error(`${file} is missing or cannot run. Restore it, or run railguard sync --yes there.`);
+    }
+  }
+  return events;
 }
 
 async function exists(path: string): Promise<boolean> {

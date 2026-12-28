@@ -11,6 +11,7 @@ import {
   type LanguageId,
 } from "../domain/shared/types.js";
 import { compareUtf8 } from "../shared/compare-utf8.js";
+import { errorMessage } from "../shared/error-message.js";
 import { CommandInputError, type InputAssignment } from "./command-runner.js";
 import type { OutputFormat } from "./output.js";
 
@@ -90,7 +91,11 @@ export function parseTargets(value: unknown): readonly HarnessTargetId[] {
 /** `--repositories` alone gives no language, and leaving it out keeps the scope the project has. */
 export function parseRepositories(value: unknown): readonly LanguageId[] | undefined {
   if (value === undefined) return undefined;
-  return value === true ? [] : canonicalStrings(asStringArray(value).map(languageId));
+  try {
+    return value === true ? [] : canonicalStrings(asStringArray(value).map((name) => languageId(name.toLowerCase())));
+  } catch (error) {
+    throw new CommandInputError(errorMessage(error), "Name languages, for example --repositories go typescript.");
+  }
 }
 
 export function parseAssignments(value: unknown): readonly InputAssignment[] {

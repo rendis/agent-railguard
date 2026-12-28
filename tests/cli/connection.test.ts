@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -142,6 +142,89 @@ describe.concurrent("production CLI contract: connection of the repositories bel
     expect((await git(root, "config", "--local", "--get-regexp", "^includeif")).output).toBe("");
   }, 60_000);
 
+  it("says that a checkout is checked only when Git runs its hooks", async () => {
+    const { govern, repository } = await workspace();
+    const hub = await govern("hub");
+    const root = await repository("hub/work/app");
+    await git(root, "config", "hook.railguard-pre-commit.enabled", "false");
+    const connect = await run(hub, "connect");
+    expect(connect).toMatchObject({ code: 4, stdout: expect.stringContaining("work/app: NOT connected, Git does not run its pre-commit check") as string });
+    expect((await run(hub, "sync", "--yes")).code).toBe(4);
+    await git(root, "config", "--unset", "hook.railguard-pre-commit.enabled");
+    expect((await run(hub, "connect")).code).toBe(0);
+
+    // Without the file Git stops the commit, so the connection there was must stay.
+    const hook = join(hub, ".railguard/hooks/pre-commit");
+    await rename(hook, `${hook}.away`);
+    expect(await run(hub, "connect")).toMatchObject({ code: 4, stdout: expect.stringContaining("hooks/pre-commit is missing") as string });
+    expect((await commit(root)).blocked).toBe(true);
+    await rename(`${hook}.away`, hook);
+
+    const own = await repository("hub/work/own");
+    expect((await run(own, "init", "--add", "verification-profile:change-guard", "--harness", "codex", "--yes")).code).toBe(0);
+    expect((await run(hub, "connect")).code).toBe(0);
+    await rm(join(own, ".railguard/hooks/pre-commit"));
+    expect(await run(hub, "connect")).toMatchObject({ code: 4, stdout: expect.stringContaining("work/own: NOT connected") as string });
+  }, 60_000);
+
+  it("runs no hook of a configuration it cannot trust", async () => {
+    const { folder, govern, repository } = await workspace();
+    const hub = await govern("hub");
+    await write(folder, { "elsewhere/project.yaml": "scope: repositories\n", "elsewhere/hooks/pre-commit": "#!/bin/sh\necho ELSEWHERE\n" });
+    await chmod(join(folder, "elsewhere/hooks/pre-commit"), 0o755);
+    const root = await repository("hub/work/middle/app");
+    expect((await run(hub, "connect")).code).toBe(0);
+    await symlink(join(folder, "elsewhere"), join(hub, "work/middle/.railguard"));
+    expect(await run(hub, "connect")).toMatchObject({ code: 4, stdout: expect.stringContaining("work/middle/app: NOT connected") as string });
+    expect(await commit(root)).toMatchObject({ blocked: true, output: expect.not.stringContaining("ELSEWHERE") as string });
+  }, 60_000);
+
+  it("goes back to the folder above when a repository drops its own configuration", async () => {
+    const { govern, repository } = await workspace();
+    await govern("hub");
+    const root = await repository("hub/work/app");
+    expect((await run(root, "init", "--add", "verification-profile:change-guard", "--harness", "codex", "--yes")).code).toBe(0);
+    const remove = await run(root, "remove", "--all", "--yes");
+    expect(remove).toMatchObject({ code: 0, stdout: expect.stringContaining("This repository: checked on pre-commit and pre-push by the Railguard of") as string });
+    expect(await commit(root)).toMatchObject({ blocked: true, runs: 1 });
+  }, 60_000);
+
+  // Root reads every directory, and Windows has neither these permissions nor names that end in a space.
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("names the folders it could not look into, and takes any name", async () => {
+    const { govern, repository } = await workspace();
+    const hub = await govern("hub");
+    await repository("hub/work/closed/app");
+    const spaced = await repository("hub/work/app ");
+    await chmod(join(hub, "work/closed"), 0o311);
+    try {
+      const connect = await run(hub, "connect");
+      expect(connect).toMatchObject({ code: 0, stdout: expect.stringContaining("WARNING: work/closed cannot be read") as string });
+      expect((await commit(spaced)).blocked).toBe(true);
+    } finally {
+      await chmod(join(hub, "work/closed"), 0o755);
+    }
+  }, 60_000);
+
+  it("takes the inputs of one project for the repositories that have it", async () => {
+    const { govern, repository } = await workspace();
+    const hub = await govern("hub", "verification-profile:go-quality");
+    const policy = join(hub, ".railguard/project.yaml");
+    const inputs = "projects:\n  api:\n    inputs:\n      verification-profile:go-quality:\n        test_packages: [\"./api-only/...\"]\n";
+    await writeFile(policy, `${await readFile(policy, "utf8")}${inputs}`);
+    const sync = await run(hub, "sync", "--yes");
+    expect(sync.code, sync.stdout + sync.stderr).toBe(0);
+    await expect(readFile(join(hub, ".railguard/verify.sh"))).rejects.toThrow();
+    await git(hub, "add", ".");
+    await git(hub, "commit", "-qm", "inputs", "--no-verify");
+    const several = await repository("hub/work/several", { "api/go.mod": goModule["go.mod"], "api/tool.go": goModule["tool.go"] });
+    const single = await repository("hub/work/single", goModule);
+    const report = async (root: string) => (await run(root, "verify", "--format", "json")).stdout;
+    expect(await report(several)).toContain("./api-only/...");
+    const other = await report(single);
+    expect(other).not.toContain("readiness.project");
+    expect(other).toContain("Nothing to check here for project api");
+  }, 90_000);
+
   it("finds every checkout below, however deep or inside another one", async () => {
     const { govern, repository } = await workspace();
     const hub = await govern("hub");
@@ -205,6 +288,11 @@ describe.concurrent("production CLI contract: connection of the repositories bel
     const set = await run(hub, "init", "--set", 'verification-profile:go-assurance.other_min=["50"]', "--harness", "codex", "--yes");
     expect(set).toMatchObject({ code: 2, stdout: expect.stringContaining("Run railguard init --repositories go --harness codex --yes.") as string });
     expect((await git(hub, "status", "--porcelain")).output).toBe("");
+
+    const direct = await run(hub, "init", "--repositories", "--set", 'verification-profile:go-assurance.other_min=["50"]', "--harness", "codex", "--plan-only");
+    expect(direct.code, direct.stdout + direct.stderr).toBe(0);
+    expect((await run(hub, "init", "--repositories", "Go", "--harness", "codex", "--plan-only")).code).toBe(0);
+    expect((await run(hub, "init", "--repositories", "c++", "--harness", "codex", "--plan-only")).code).toBe(2);
 
     // Code of the folder itself is not a language the user named, and is not left unchecked in silence.
     await write(hub, goModule);

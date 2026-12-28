@@ -103,7 +103,10 @@ railguard connect work/payments          # only this one
 railguard connect --off work/payments    # before removing the worktree
 ```
 
-`connect` warns about languages of the repository that no selected check covers. It
+`connect` asks Git whether it will run each hook, and says `NOT connected` when a setting of
+yours turns one off. It warns about languages of the repository that no selected check covers
+and names the folders it could not read. It does not look inside `node_modules`: name such a
+repository to connect it. It keeps its settings in `.git/railguard-hooks` of each checkout. It
 needs Git 2.54 or later and does not cover submodules. It affects only that clone or linked
 worktree and runs besides the hooks it already has. If the folder's hook is later missing, Git stops
 the commit. `railguard remove --all` disconnects the repositories below. Git does not share
@@ -133,7 +136,8 @@ hooks, so run `railguard connect` once in each new clone of the folder.
       disabled: true
   ```
 
-  `projects` does the same for one root of a monorepo. Agents, skills and hooks belong to
+  `projects` does the same for one root of a monorepo. In the folder's own configuration it
+  applies to every repository that has that root. Agents, skills and hooks belong to
   the whole folder, so an exception cannot name them. If the value must also hold outside
   this folder, configure Railguard in the repository instead.
 - For Go modules that have none, `.golangci.yml` and a `go.mod` that pins the tools can
@@ -395,7 +399,8 @@ Incomplete history or truncated output blocks the scan. See [Security](security.
   `.betterleaksignore` on the default branch. It covers that value in any file.
 - Extra rules go in `.betterleaks.toml`, in the
   [Betterleaks 2 format](https://github.com/betterleaks/betterleaks/blob/v2.0.3/docs/v2_migration.md).
-  A `.gitleaks.toml` alone blocks the check until its rules are moved. Exceptions by
+  A `.gitleaks.toml` alone blocks the check until its rules are moved. The default rules judge
+  the change that renames or removes it. Exceptions by
   commit, file and line, and `.gitleaksignore`, no longer count.
 - It recognizes the shape of a secret. A password written in a sentence can pass.
 

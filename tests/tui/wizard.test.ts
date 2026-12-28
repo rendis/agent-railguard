@@ -230,7 +230,7 @@ describe("interactive wizard", () => {
     let connections = 0;
     const options = { surroundings: () => surroundingsOf(root), connect: async () => {
       connections += 1;
-      return Promise.resolve(["web: checked on pre-commit."]);
+      return Promise.resolve({ lines: ["web: checked on pre-commit.", "app: NOT connected"], failed: ["app: NOT connected"] });
     } };
     try {
       await runWizard(runtime.session, root, script.ui, "test", options);
@@ -263,6 +263,7 @@ describe("interactive wizard", () => {
       expect(steps).toContain("Add to .gitignore, so that this folder does not commit them: /web/\n");
       expect(steps).toContain("After checking out another repository below, run here: railguard connect");
       expect(correction.shown).toContain("Repositories below\nweb: checked on pre-commit.");
+      expect(correction.shown.some((text) => text.includes("NOT checked") && text.includes("app: NOT connected"))).toBe(true);
       expect(connections).toBe(1);
     } finally {
       await Promise.all([runtime.dispose(), repository.cleanup()]);

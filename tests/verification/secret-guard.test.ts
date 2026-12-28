@@ -429,6 +429,25 @@ describe("secret-exposure", () => {
 
     expect(outcome.status).toBe("unavailable");
     expect(outcome.details.join("\n")).toContain(".betterleaks.toml");
+
+    // The change that moves them has to pass.
+    await repo.git("mv", ".gitleaks.toml", ".betterleaks.toml");
+    expect((await check(repo.root, fake.locator, true)).status).toBe("passed");
+    await repo.git("commit", "-qm", "migrate");
+    expect((await check(repo.root, fake.locator)).status).toBe("passed");
+  });
+
+  it("reads the history of a file that the clone's Git takes for a big one", async () => {
+    const fake = await scanner();
+    const repo = await repository();
+    await repo.git("config", "core.bigFileThreshold", "10");
+    const added = await repo.commit("add", { "notes.txt": "a line longer than the threshold\n" });
+    await repo.git("rm", "-q", "notes.txt");
+    await repo.git("commit", "-qm", "delete");
+
+    await check(repo.root, fake.locator);
+
+    expect(await fake.read("history-files.txt")).toContain(`${added}/notes.txt`);
   });
 
   it("is unavailable, never passed, when Betterleaks reports an incomplete scan", async () => {

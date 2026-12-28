@@ -7,8 +7,9 @@ Interactive use:
   With a TTY and no subcommand, opens the TUI and scans before enabling actions.
 
 Machine-readable operation:
-  Every subcommand is non-interactive. Use --format json for one parseable result.
-  Mutations require --plan-only or --yes and no prompt is opened.
+  Subcommands open no prompt, except init --repositories without languages in a terminal.
+  Use --format json for one parseable result. init, sync and remove need --plan-only or --yes.
+  connect changes only the Git settings of the checkouts, and --off undoes it.
 
 Content source precedence:
   1. --source <path> for this invocation

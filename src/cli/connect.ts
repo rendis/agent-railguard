@@ -3,6 +3,7 @@ import { join, relative } from "node:path";
 import { findRepositoriesBelow } from "../adapters/platform/git/repositories-below.js";
 import { NodeProcessRunner, withoutGitRepository } from "../adapters/platform/process/node-process-runner.js";
 import { HookConnections, NotACheckoutError, type HookConnection } from "../adapters/platform/git/hook-connection.js";
+import { sharingDirectory } from "../adapters/platform/state/project-state-store.js";
 import { createDefaultApplication } from "../application/composition-root.js";
 import { errorMessage } from "../shared/error-message.js";
 import { CommandInputError } from "./command-runner.js";
@@ -18,7 +19,8 @@ export async function runConnect(path: string, off: boolean): Promise<number> {
     if (error instanceof NotACheckoutError) {
       throw new CommandInputError(error.message, "Name the root of a clone or of a linked worktree.");
     }
-    throw error;
+    process.stdout.write(`${path}: NOT ${off ? "disconnected" : "connected"}, ${errorMessage(error)}\n`);
+    return 4;
   }
   process.stdout.write(`${path}: ${described(connection)}\n`);
   if (connection.kind === "connected") {
@@ -48,7 +50,8 @@ export async function connectBelow(folder: string, off = false): Promise<Connect
   const failed: string[] = [];
   const stopped = new Set<string>();
   let complete = true;
-  for (const path of (await findRepositoriesBelow(runner, folder)).paths) {
+  const { paths, unreadable } = await findRepositoriesBelow(runner, folder);
+  for (const path of paths) {
     const root = join(folder, path);
     if (off && await isConfigured(root)) continue;
     try {
@@ -71,6 +74,7 @@ export async function connectBelow(folder: string, off = false): Promise<Connect
       failed.push(lines.at(-1)!);
     }
   }
+  if (!off) lines.push(...unreadable.map((path) => `WARNING: ${path} cannot be read, so a repository below it would not be checked.`));
   return { lines: [...lines, ...stopped], complete, failed };
 }
 
@@ -85,11 +89,15 @@ export async function followConfiguration(folder: string, governs: boolean): Pro
   return { lines: [...(own.complete ? own.lines : own.failed), ...below.lines], failed: [...own.failed, ...below.failed] };
 }
 
-/** A repository that a folder above was checking stops being checked by both once it has its own hooks. */
+/**
+ * A repository that a folder above was checking stops being checked by both once it has its own hooks, and
+ * is checked by that folder again when it drops them.
+ */
 async function reconnect(root: string): Promise<Pick<ConnectionsBelow, "lines" | "failed">> {
   const connections = new HookConnections(new NodeProcessRunner(() => withoutGitRepository(process.env)));
   try {
-    if (!await connections.isConnected(root)) return { lines: [], failed: [] };
+    const governed = !await isConfigured(root) && await sharingDirectory(root) !== null;
+    if (!governed && !await connections.isConnected(root)) return { lines: [], failed: [] };
     return { lines: [`This repository: ${described(await connections.connect(root))}`], failed: [] };
   } catch (error) {
     if (error instanceof NotACheckoutError) return { lines: [], failed: [] };

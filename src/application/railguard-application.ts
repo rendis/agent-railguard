@@ -236,7 +236,7 @@ export class RailguardApplication implements RailguardCases {
         : catalog.components.filter(component => component.kind === "verification-profile").filter(profile => active.has(profile.ref)),
       assessment.projectUnits,
       new Map(desired?.state.selections.map(selection => [selection.ref, selection.inputs])),
-      desired?.state.projects,
+      repositories !== null ? undefined : desired?.state.projects,
     );
     const reconciliation = this.#reconciler.reconcile({
       verificationDiagnostics: verification.diagnostics,

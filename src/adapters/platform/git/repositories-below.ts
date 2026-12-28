@@ -11,17 +11,19 @@ export interface FoundRepositories {
   /** Relative paths, with `/` separators. */
   readonly paths: readonly string[];
   readonly ignored: ReadonlySet<string>;
+  /** Folders without permission to look into. What is below them is not known. */
+  readonly unreadable: readonly string[];
 }
 
 /**
- * The repositories checked out below a folder at any depth, also inside another one, without submodules
- * and the folder's own other worktrees.
+ * The repositories checked out below a folder at any depth, also inside another one, without submodules,
+ * the folder's own other worktrees and what is installed in `node_modules`.
  */
 export async function findRepositoriesBelow(process: ProcessRunner, folder: string): Promise<FoundRepositories> {
   const root = await realpath(folder);
   const git = async (cwd: string, ...args: string[]) => {
     const result = await process.run("git", args, { cwd, timeoutMs: 60_000 });
-    return result.exitCode === 0 ? completeStdout(result, "Git output").trimEnd() : null;
+    return result.exitCode === 0 ? completeStdout(result, "Git output").replace(/\r?\n$/u, "") : null;
   };
   const commonDirectory = (cwd: string) => git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir");
   const worktree = await git(root, "rev-parse", "--show-toplevel");
@@ -35,12 +37,18 @@ export async function findRepositoriesBelow(process: ProcessRunner, folder: stri
     return top !== null && common !== null && common !== own && container === "" && await realpath(top) === directory;
   };
   const paths: string[] = [];
+  const unreadable: string[] = [];
+  const named = (directory: string) => relative(root, directory).split(sep).join("/");
   const pending = [root];
   while (pending.length > 0) {
     await Promise.all(pending.splice(-simultaneousReads).map(async (directory) => {
-      const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
+      const entries = await readdir(directory, { withFileTypes: true }).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "EACCES" || error.code === "EPERM") unreadable.push(named(directory));
+        else if (error.code !== "ENOENT" && error.code !== "ENOTDIR") throw error;
+        return [];
+      });
       if (directory !== root && entries.some(({ name }) => name === ".git") && await isCheckout(directory)) {
-        paths.push(relative(root, directory).split(sep).join("/"));
+        paths.push(named(directory));
       }
       for (const entry of entries) {
         if (entry.isDirectory() && entry.name !== ".git" && entry.name !== "node_modules") pending.push(join(directory, entry.name));
@@ -53,5 +61,5 @@ export async function findRepositoriesBelow(process: ProcessRunner, folder: stri
   const ignored = worktree === null || holders.length === 0 ? null
     : await git(root, "-c", "core.quotePath=false", "check-ignore", "--", ...holders);
   const ignoredHolders = ignored?.split("\n") ?? [];
-  return { worktree, paths, ignored: new Set(paths.filter((path) => ignoredHolders.some((holder) => path === holder || path.startsWith(`${holder}/`)))) };
+  return { worktree, paths, unreadable: unreadable.sort(compareUtf8), ignored: new Set(paths.filter((path) => ignoredHolders.some((holder) => path === holder || path.startsWith(`${holder}/`)))) };
 }

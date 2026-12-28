@@ -5,7 +5,7 @@ import { changedSources } from "../domain/verification/coverage.js";
 import { checksForStage, matchingRoots, planVerification, type CheckIdentity, type PlannedCheck } from "../domain/verification/plan.js";
 import { DefaultResolver } from "../domain/resolution/resolver.js";
 import { componentRef, relativePosixPath, type ComponentRef, type Diagnostic } from "../domain/shared/types.js";
-import { DesiredStateModule, selectionRefs, type DesiredSelection } from "../domain/project-state/desired-state.js";
+import { DesiredStateModule, selectionRefs, type DesiredSelection, type ProjectOverrides } from "../domain/project-state/desired-state.js";
 import {
   changedFilesInUnit,
   processDetails,
@@ -150,13 +150,14 @@ export class VerificationService {
     );
     // One shared policy serves repositories of several stacks. Each runs the profiles it has code for.
     const profiles = shared === undefined ? judged : judged.filter(profile => matchingRoots(profile, units).length > 0);
-    const plan = planVerification(profiles, units, selected, projects);
+    const { applied, unmatched } = shared === undefined ? { applied: projects, unmatched: [] } : matchingOverrides(projects, profiles, units);
+    const plan = planVerification(profiles, units, selected, applied);
     if (plan.diagnostics.length) {
       return blocked(request.stage, mode, shared === undefined ? plan.diagnostics
         : plan.diagnostics.map(d => ({ ...d, action: `Set it in ${shared.file}, or for this repository alone in ${
           join(shared.directory, `${basename(root)}.yaml`)}.` })));
     }
-    const notes = shared === undefined ? [] : [sharedPolicyDiagnostic(shared, judged.filter(profile => !profiles.includes(profile)))];
+    const notes = shared === undefined ? [] : [sharedPolicyDiagnostic(shared, judged.filter(profile => !profiles.includes(profile)), unmatched)];
     if (shared !== undefined && judged.length > 0 && profiles.length === 0) {
       return {
         stage: request.stage, mode, base: changes.base, baseRef: changes.baseRef, verdict: "passed", diagnostics: notes,
@@ -349,11 +350,22 @@ function notInitializedDiagnostic(): Diagnostic {
   });
 }
 
+/** The project inputs of a shared policy that this repository has a project for, and the roots left out. */
+function matchingOverrides(
+  projects: ProjectOverrides | undefined, profiles: readonly CatalogVerificationProfileComponent[], units: Parameters<typeof matchingRoots>[1],
+): { readonly applied: ProjectOverrides; readonly unmatched: readonly string[] } {
+  const applied = Object.entries(projects ?? {}).map(([root, { inputs }]) => [root, {
+    inputs: Object.fromEntries(Object.entries(inputs).filter(([ref]) => profiles.some(profile => profile.ref === ref && matchingRoots(profile, units).includes(root)))),
+  }] as const);
+  return { applied: Object.fromEntries(applied), unmatched: applied.filter(([, { inputs }]) => Object.keys(inputs).length === 0).map(([root]) => root) };
+}
+
 function sharedPolicyDiagnostic(
   { file, exception }: { readonly file: string; readonly exception?: string },
   inapplicable: readonly CatalogVerificationProfileComponent[],
+  unmatched: readonly string[],
 ): Diagnostic {
-  const names = inapplicable.map(profile => profile.ref.slice("verification-profile:".length)).join(", ");
+  const names = [...inapplicable.map(profile => profile.ref.slice("verification-profile:".length)), ...unmatched.map(root => `project ${root}`)].join(", ");
   return Object.freeze({
     code: "verification.policy.shared",
     severity: "info",

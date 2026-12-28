@@ -1,8 +1,9 @@
 # CLI
 
 Run `railguard` in a terminal to open the [wizard](tui.md). For scripts and agents,
-use a subcommand. Subcommands never prompt. Without a subcommand, both stdin and
-stdout must be terminals or the command exits with code 2.
+use a subcommand. Subcommands never prompt, except `init --repositories` without languages in
+a terminal. Without a subcommand, both stdin and stdout must be terminals or the command exits
+with code 2.
 
 ## Queries
 

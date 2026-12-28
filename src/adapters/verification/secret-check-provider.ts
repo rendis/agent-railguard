@@ -182,8 +182,8 @@ export class SecretCheckProvider implements CheckProvider {
     work: string,
     signal: AbortSignal | undefined,
   ): Promise<{ readonly findings: readonly string[] } | { readonly error: string }> {
-    // Classify text using Git's defaults. An attribute in this branch could
-    // otherwise hide text with -diff. Closed stdin gives Git an empty tree in
+    // Classify text using Git's defaults. An attribute in this branch, or a lower
+    // core.bigFileThreshold in this clone, could otherwise hide text. Closed stdin gives Git an empty tree in
     // the repository's object format, without writing an object.
     const run = { cwd: root, timeoutMs: scanTimeoutMs, ...(signal === undefined ? {} : { signal }) };
     const tree = await this.process.run("git", ["hash-object", "-t", "tree", "--stdin"], run);
@@ -193,7 +193,7 @@ export class SecretCheckProvider implements CheckProvider {
     const range = base === null ? head : `${base}..${head}`;
     const log = await this.process.run(
       "git",
-      [`--attr-source=${tree.stdout.trim()}`, "-c", "core.quotePath=true", "log", "-p", "--root", "--unified=0", "--diff-merges=combined",
+      [`--attr-source=${tree.stdout.trim()}`, "-c", "core.quotePath=true", "-c", "core.bigFileThreshold=512m", "log", "-p", "--root", "--unified=0", "--diff-merges=combined",
         "--no-renames", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
         "--no-color", "--no-notes", "--format=%x00%H %P", range, "--"],
       run,
@@ -254,7 +254,8 @@ export class SecretCheckProvider implements CheckProvider {
     if (policy.content === null) {
       const former = await this.#atBase(root, base, ".gitleaks.toml");
       if ("error" in former) return former;
-      if (former.content !== null) {
+      // The change that moves them has to pass, and the default rules judge it.
+      if (former.content !== null && await this.#keeps(request, ".gitleaks.toml")) {
         return { error: `Betterleaks 2 does not read .gitleaks.toml. Move its rules to ${configFile}, or keep only the default ones there: [extend] useDefault = true.` };
       }
     }
@@ -280,6 +281,12 @@ export class SecretCheckProvider implements CheckProvider {
       "--output", "-",
       "--exit-code", "0",
     ];
+  }
+
+  async #keeps({ repositoryRoot, changes }: CheckRequest, name: string): Promise<boolean> {
+    const content = changes.push ? await this.changeSets.show(repositoryRoot, changes.head ?? "HEAD", name, maxPolicyBytes)
+      : await this.changeSets.content(repositoryRoot, name, changes.staged);
+    return content !== null;
   }
 
   async #atBase(root: string, base: string | null, name: string): Promise<{ readonly content: string | null } | { readonly error: string }> {

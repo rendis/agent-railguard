@@ -94,7 +94,7 @@ export interface WizardOptions {
   /** Goes straight to configuring the repositories below the folder, and ends when that is done. */
   readonly repositories?: boolean;
   /** Makes the hooks follow what was applied, also below a folder that governs or did until now, and says what checks each. */
-  readonly connect?: (governs: boolean) => Promise<readonly string[]>;
+  readonly connect?: (governs: boolean) => Promise<{ readonly lines: readonly string[]; readonly failed: readonly string[] }>;
 }
 
 /**
@@ -128,8 +128,10 @@ export async function runWizard(
   let snapshot = await look();
   let lastReceipt: InteractionSnapshot["receipt"] = null;
   const connect = async (governs: boolean) => {
-    const lines = await options.connect?.(governs) ?? [];
-    if (lines.length > 0) ui.note(lines.join("\n"), governs ? "Repositories below" : "Git hooks");
+    const { lines, failed } = await options.connect?.(governs) ?? { lines: [], failed: [] };
+    const others = lines.filter((line) => !failed.includes(line));
+    if (others.length > 0) ui.note(others.join("\n"), governs ? "Repositories below" : "Git hooks");
+    if (failed.length > 0) ui.error(`The configuration was applied, but these are NOT checked. Fix each one, then run railguard connect.\n${failed.join("\n")}`);
   };
   for (;;) {
     const obstacle = snapshot.phase === "blocked" ? "The repository cannot be configured yet." : around?.obstacle ?? null;

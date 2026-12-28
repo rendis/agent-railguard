@@ -354,7 +354,7 @@ describe("production CLI contract: shared policy", () => {
       await git(outside, "init", "-q");
       expect(await connect(outside)).toMatchObject({ code: 4, stdout: expect.stringContaining("NOT connected, no directory above it") as string });
       await write(join(outside, ".railguard/project.yaml"), "schema: railguard/project/v1\ntargets: []\nselections: []\n");
-      expect(await connect(outside)).toMatchObject({ code: 4, stdout: expect.stringContaining("has no Git hooks") as string });
+      expect(await connect(outside)).toMatchObject({ code: 4, stdout: expect.stringContaining("not installed. Run railguard sync --yes") as string });
       // A repository inside one that configures only itself is not covered by it.
       const inner = join(outside, "inner");
       await write(join(inner, "a.txt"), "a\n");
