@@ -10,24 +10,9 @@ if (spanish) {
   document.querySelector('meta[name="description"]').content = document.querySelector(".hero p").textContent
 }
 
-const harness = document.querySelector("#harness")
-const plan = document.querySelector("#plan")
-const target = document.querySelector("#target")
 const copies = document.querySelectorAll(".copy")
 const statusMessage = document.querySelector('[role="status"]')
-function updatePlan() {
-  document.querySelector("#selection").textContent = plan.value
-  target.textContent = harness.value
-  copies[1].classList.remove("copied")
-}
-plan.addEventListener("change", updatePlan)
-harness.addEventListener("change", updatePlan)
-window.addEventListener("pageshow", updatePlan)
-if (spanish) {
-  harness.ariaLabel = "Herramienta"
-  copies[0].ariaLabel = "Copiar instalación"
-  copies[1].ariaLabel = "Copiar configuración"
-}
+if (spanish) copies.forEach(copy => { copy.ariaLabel = "Copiar" })
 
 for (const copy of copies) {
   let timeout
@@ -38,7 +23,7 @@ for (const copy of copies) {
       copy.classList.add("copied")
       statusMessage.textContent = spanish ? "Copiado" : "Copied"
     } catch {
-      statusMessage.textContent = spanish ? "Copia el comando manualmente." : "Copy the command manually."
+      statusMessage.textContent = spanish ? "Cópialo a mano." : "Copy it by hand."
       statusMessage.classList.remove("sr-only")
     }
     timeout = setTimeout(() => {
