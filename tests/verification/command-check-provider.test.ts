@@ -170,7 +170,11 @@ describe("command checks against real tools", () => {
 
   it.skipIf(process.platform === "win32")("needs the build tool and the scanner a unit would use", async () => {
     const unit = join(root, "packages/web");
-    const bare = new CommandCheckProvider(new NodeProcessRunner(() => ({ PATH: "/usr/bin:/bin" })));
+    // A machine with nothing but a shell, whatever this one has installed.
+    const machine = join(root, "machine");
+    await mkdir(machine);
+    await symlink("/bin/sh", join(machine, "sh"));
+    const bare = new CommandCheckProvider(new NodeProcessRunner(() => ({ PATH: machine })));
     const missing = async (command: string, params: CheckRequest["params"] = {}) =>
       (await bare.missing("command", { ...request({ ...params, input: "own" }), inputs: { own: [command] } }))?.tool ?? null;
     const maven = 'if [ -f pom.xml ]; then "$mvn" test; else "$gradle" test; fi';
