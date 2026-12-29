@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, posix } from "node:path";
+import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import {
   changedFilesInUnit,
   completeStdout,
@@ -26,6 +26,7 @@ import {
   coveragePercent,
   lineRanges,
 } from "../../../domain/verification/coverage.js";
+import { withCheckout } from "../../platform/git/node-change-set-reader.js";
 import { runShell } from "../../platform/process/posix-shell.js";
 import coverageFiles from "./coverage-files.sh";
 import { coverProfileLines, isGeneratedGoSource, parseCoverProfile } from "./go-coverage.js";
@@ -33,6 +34,7 @@ import {
   cleanGoPattern, deadcodeModule, goE2eRunner, goFullCheck, goImportsCheck, golangciWait, goScopeDirectories, goScopeElsewhere,
   goScopeMissing, gremlinsTooOld, gremlinsVersion, oldGremlins, sharedToolModfile, noGoBranches, noProgram,
 } from "./go-full-checks.js";
+import { classifyLint, isCompileError, newLintIssues, parseLintReport, type LintIssue } from "./go-lint.js";
 
 const minute = 60_000;
 const golangciConfigs = [".golangci.yml", ".golangci.yaml", ".golangci.toml", ".golangci.json"];
@@ -187,15 +189,68 @@ class GoUnit {
     const tool = await this.#tool("golangci-lint");
     if (tool.status !== "ready") return tool.outcome;
     const base = this.#request.changes.base;
-    const newOnly = base === null ? [] : [`--new-from-rev=${base}`];
-    const result = await this.#run("go", [...tool.prefix, "golangci-lint", "run", golangciWait, "--config", config, ...newOnly, "./..."], 15 * minute);
-    if (result.exitCode === 0) {
-      return passed(newOnly.length === 0 ? "golangci-lint found no issue" : "golangci-lint found no new issue");
+    if (base === null) {
+      const result = await this.#run("go", [...tool.prefix, "golangci-lint", "run", golangciWait, "--config", config, "./..."], 15 * minute);
+      return result.exitCode === 0
+        ? passed("golangci-lint found no issue")
+        : failed("golangci-lint reported issues", processDetails(result));
     }
-    return failed(
-      newOnly.length === 0 ? "golangci-lint reported issues" : "golangci-lint reported issues introduced by this change",
-      processDetails(result),
-    );
+    const current = await this.#lintIssues(this.#dir, tool.modfile, config, ["./..."]);
+    if (!Array.isArray(current)) {
+      return /unknown flag/u.test(processDetails(current).join("\n"))
+        ? unavailable("golangci-lint is older than 2.1", ["Pin golangci-lint 2.1 or later.", ...processDetails(current)])
+        : failed("golangci-lint could not judge the module", processDetails(current));
+    }
+    const { introduced, elsewhere } = classifyLint(current, this.#changed, this.#deleted);
+    const known = elsewhere.length === 0 ? [] : await this.#baseLintIssues(base, tool.modfile, config, elsewhere);
+    const issues = [...introduced, ...(known === null ? [] : newLintIssues(elsewhere, known, this.#changed))]
+      .map(({ file, line, column, text, linter }) => `${posix.join(this.#request.unitRoot, file)}:${line}:${column}: ${text} (${linter})`)
+      .sort();
+    const unknown = known === null
+      ? `. ${elsewhere.length} on other lines of the changed packages could not be compared, because the base does not lint on its own`
+      : "";
+    return issues.length === 0
+      ? passed(`golangci-lint found no new issue${unknown}`)
+      : failed(`golangci-lint reported ${issues.length} issue(s) introduced by this change${unknown}`, issues);
+  }
+
+  /** What the linter already said, before the change, of the packages that `issues` belong to. */
+  async #baseLintIssues(base: string, modfile: string, config: string, issues: readonly LintIssue[]): Promise<readonly LintIssue[] | null> {
+    return await withCheckout(this.#request.repositoryRoot, base, async (checkout) => {
+      const dir = join(checkout, this.#request.unitRoot);
+      const packages = [...new Set(issues.map(({ file }) => posix.dirname(file)))].filter((name) => existsSync(join(dir, name)));
+      if (packages.length === 0) return [];
+      // Both sides answer to today's linter and rules: enabling a rule does not make old code new.
+      if (!isAbsolute(config)) await copyFile(join(this.#dir, config), join(dir, config));
+      // Without paths in the build, Go reuses what it compiled for the base in an earlier temporary directory.
+      const flags = completeStdout(await this.#run("go", ["env", "GOFLAGS"], minute), "The Go flags").trim();
+      const known = await this.#lintIssues(dir, resolve(this.#dir, modfile), config, packages.map(packagePattern), {
+        GOFLAGS: `${flags} -trimpath`.trim(),
+      });
+      return !Array.isArray(known) || known.some(isCompileError) ? null : known;
+    });
+  }
+
+  /** Every finding, or the run that could not produce them. The limits and the one-per-line rule would hide new ones behind old ones. */
+  async #lintIssues(
+    dir: string, modfile: string, config: string, patterns: readonly string[], env?: Readonly<Record<string, string>>,
+  ): Promise<LintIssue[] | ProcessResult> {
+    const scratch = await mkdtemp(join(tmpdir(), "railguard-lint-"));
+    try {
+      const report = join(scratch, "report.json");
+      const result = await this.#process.run("go", [
+        "tool", `-modfile=${modfile}`, "golangci-lint", "run", golangciWait, "--config", config, "--path-mode=abs", "--issues-exit-code=0",
+        "--max-issues-per-linter=0", "--max-same-issues=0", "--uniq-by-line=false", `--output.json.path=${report}`, ...patterns,
+      ], { ...this.#options(15 * minute, env), cwd: dir });
+      if (result.exitCode !== 0) return result;
+      const real = await realpath(dir);
+      const content = await readFile(report, "utf8").catch(() => "");
+      const issues = await parseLintReport(content, async (file) =>
+        relative(real, await realpath(resolve(dir, file)).catch(() => file)).replaceAll(sep, "/"));
+      return issues === null ? result : [...issues];
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
   }
 
   public async coverage(): Promise<CheckOutcome> {

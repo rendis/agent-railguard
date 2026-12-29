@@ -573,6 +573,107 @@ func TestPrice(t *testing.T) {
     }
   }, 120_000);
 
+  it("blames a change for what it makes the linter say on a line it did not touch, and only for that", { timeout: 180_000 }, async () => {
+    const branches = (name: string, count: number) =>
+      `// ${name} branches.\nfunc ${name}(a int) int {\n${Array.from({ length: count }, (_, i) => `\tif a == ${i} {\n\t\treturn ${i}\n\t}\n`).join("")}\treturn 9\n}\n`;
+    const source = (old: number, grown: number, after = "") => `package svc\n\n${branches("Old", old)}\n${branches("Grown", grown)}${after}`;
+    // Like cyclop, it reports a function with more than five branches where the function starts.
+    const linter = await createTempRepository({
+      "go.mod": "module example.com/golangci-lint\n\ngo 1.24\n",
+      "main.go": `package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+type pos struct {
+	Filename     string
+	Line, Column int
+}
+type issue struct {
+	FromLinter, Text string
+	Pos              pos
+}
+
+func main() {
+	report, issues := "", []issue{}
+	for _, arg := range os.Args[1:] {
+		if value, ok := strings.CutPrefix(arg, "--output.json.path="); ok {
+			report = value
+		}
+	}
+	dir, _ := os.Getwd()
+	files, _ := filepath.Glob(filepath.Join(dir, "*.go"))
+	for _, file := range files {
+		content, _ := os.ReadFile(file)
+		start, name, count := 0, "", 0
+		for i, line := range strings.Split(string(content), "\\n") {
+			if strings.HasPrefix(line, "func ") {
+				start, name, count = i+1, line[5:strings.Index(line, "(")], 0
+			}
+			if strings.HasPrefix(line, "\\tif ") {
+				count++
+			}
+			if line == "}" && count > 5 {
+				issues = append(issues, issue{"cyclop", fmt.Sprintf("complexity of %s is %d, max is 5", name, count), pos{file, start, 1}})
+			}
+			if strings.Contains(line, "undefined") {
+				issues = append(issues, issue{"typecheck", line, pos{file, i + 1, 1}})
+			}
+		}
+	}
+	out, _ := json.Marshal(map[string]any{"Issues": issues})
+	if err := os.WriteFile(report, out, 0o600); err != nil {
+		panic(err)
+	}
+}
+`,
+    });
+    const module = await createTempRepository({
+      "go.mod": "module example.com/svc\n\ngo 1.24\n",
+      "svc.go": source(7, 5),
+      ".golangci.yml": "version: '2'\n",
+      "tools/go.mod": [
+        "module tools", "", "go 1.24", "", "tool example.com/golangci-lint", "",
+        "require example.com/golangci-lint v0.0.0", "", `replace example.com/golangci-lint => ${JSON.stringify(await realpath(linter.root))}`, "",
+      ].join("\n"),
+    });
+    try {
+      const top = await realpath(module.root);
+      const inModule = async (...args: string[]) => { await execute("git", ["-c", "user.email=test@example.com", "-c", "user.name=Test", ...args], { cwd: top }); };
+      await inModule("init", "-q", "-b", "main");
+      await inModule("add", "-A");
+      await inModule("commit", "-qm", "base");
+      const lint = async (content: string) => {
+        await writeFile(join(top, "svc.go"), content);
+        return await provider.run("golangci-lint", request({
+          repositoryRoot: top, inputs: { tool_modfile: ["tools/go.mod"] }, changes: await new NodeChangeSetReader(process).read(top),
+        }));
+      };
+
+      // The added branch is inside Grown. The finding is on its first line, which did not change.
+      expect(await lint(source(7, 6))).toMatchObject({ status: "failed", details: ["svc.go:30:1: complexity of Grown is 6, max is 5 (cyclop)"] });
+      // Old was already too complex, even if it grows.
+      expect(await lint(source(7, 5, "\n// Note.\n"))).toEqual({ status: "passed", summary: "golangci-lint found no new issue", details: [] });
+      expect((await lint(source(8, 5))).status).toBe("passed");
+      expect(await lint(source(7, 5, "\nvar undefined int\n"))).toMatchObject({ status: "failed", details: [expect.stringContaining("(typecheck)")] });
+
+      // A base that does not compile on its own says nothing about what is old.
+      await writeFile(join(top, "generated.go"), "package svc\n\nvar undefined int\n");
+      await inModule("add", "generated.go");
+      await inModule("commit", "-qm", "broken base");
+      await rm(join(top, "generated.go"));
+      expect(await lint(source(7, 6))).toMatchObject({ status: "passed", summary: expect.stringContaining("2 on other lines of the changed packages could not be compared") });
+    } finally {
+      await module.cleanup();
+      await linter.cleanup();
+    }
+  });
+
   function request(overrides: Partial<CheckRequest>): CheckRequest {
     return {
       repositoryRoot: root,
