@@ -425,8 +425,10 @@ class GoUnit {
     const version = completeStdout(selected, "The Gremlins version").trim();
     if (oldGremlins.test(version)) return unavailable(gremlinsTooOld);
     // Project thresholds judge whole packages. Only Railguard judges changed lines.
-    const base = this.#request.changes.base;
-    const diff = base === null ? [] : ["--diff", base, "--threshold-efficacy", "0", "--threshold-mcover", "0"];
+    const { base } = this.#request.changes;
+    // Gremlins compares with a merge base, which Git refuses to choose when there are several.
+    const ancestor = base === null ? "" : (await this.#run("git", ["merge-base", "HEAD", base], minute)).stdout?.trim();
+    const diff = base === null ? [] : ["--diff", ancestor || base, "--threshold-efficacy", "0", "--threshold-mcover", "0"];
     const scratch = await mkdtemp(join(tmpdir(), "railguard-mutation-"));
     const cache = { GOCACHE: join(scratch, "go-build") };
     const survivors: string[] = [];
