@@ -1,7 +1,8 @@
 name: Release
 
 # A release is the version in package.json on main: merging a version bump publishes it, and
-# every other push to main finds its release already published and stops.
+# every other push to main finds its release already published and stops. CI checks every commit of
+# main first, unless it already checked the same files in the pull request.
 on:
   push:
     branches: [main]
@@ -10,13 +11,43 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: release
-  cancel-in-progress: false
-
 jobs:
-  release:
+  checked:
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      by_pull_request: ${{ steps.find.outputs.by_pull_request }}
+    steps:
+      # The merge of a branch that already had all of main leaves the files that its CI checked,
+      # this workflow included. Anything else, or no answer from GitHub, runs CI again.
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          api="repos/$GITHUB_REPOSITORY"
+          tree() { gh api "$api/commits/$1" --jq .commit.tree.sha; }
+          passed() {
+            read -r base head <<< "$(gh api "$api/commits/$GITHUB_SHA" --jq '[.parents[].sha] | join(" ")')" &&
+              checked=$(tree "$head") && merged=$(tree "$GITHUB_SHA") && [ "$checked" = "$merged" ] &&
+              [ "$(gh api "$api/compare/$base...$head" --jq .behind_by)" = 0 ] &&
+              [ "$(gh api "$api/actions/workflows/ci.yml/runs?event=pull_request&status=success&head_sha=$head" --jq '.total_count > 0')" = true ]
+          }
+          if passed; then echo "by_pull_request=true" >> "$GITHUB_OUTPUT"; fi
+
+  check:
+    needs: checked
+    if: needs.checked.outputs.by_pull_request != 'true'
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: [checked, check]
+    if: ${{ !cancelled() && (needs.checked.outputs.by_pull_request == 'true' || needs.check.result == 'success') }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release
+      cancel-in-progress: false
     permissions:
       contents: write
       id-token: write
@@ -63,14 +94,7 @@ jobs:
         with:
           bun-version: 1.4.2
       - if: steps.version.outputs.publish == 'true'
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version: 1.26.6
-          cache: false
-      - if: steps.version.outputs.publish == 'true'
         run: pnpm install --frozen-lockfile
-      - if: steps.version.outputs.publish == 'true'
-        run: pnpm run check
       - if: steps.version.outputs.publish == 'true'
         run: node scripts/build-binaries.mjs
       # GitHub does not offer attestations for private repositories owned by a user account.

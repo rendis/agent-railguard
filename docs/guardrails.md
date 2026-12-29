@@ -284,8 +284,12 @@ Go quality expands to the module after Go file deletions, dependency changes or
 applicable workspace changes. Vet checks tagged code too. Deadcode starts at
 programs in `dead_code_roots` and skips modules without a main package. The first
 run may fetch the pinned tool. For Go assurance, pin golangci-lint and govulncheck
-in the tool module and configure `.golangci.yml`. In changed mode, lint judges new
-issues and dependency checks run on changes to `go.mod` or `go.sum`.
+in the tool module and configure `.golangci.yml`. In changed mode, lint judges the
+issues that the base does not have, also when a change makes a function too long or
+complex without touching the line that reports it. It needs golangci-lint 2.1 or later. If
+the base does not compile from its committed files alone, lint judges only the changed
+lines and says how many issues it could not compare. Dependency checks run on changes to
+`go.mod` or `go.sum`.
 
 In workspaces, shared build files and dependencies can expand the scope.
 TypeScript and Python follow declared workspace dependencies. Cargo, Maven and

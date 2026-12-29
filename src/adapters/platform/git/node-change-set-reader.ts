@@ -186,13 +186,17 @@ export class NodeChangeSetReader implements ChangeSetReader {
  * worktree registration is changed in the caller. Git may supply a private commit index.
  */
 export async function withStagedCheckout(root: string, run: (directory: string) => Promise<void>): Promise<void> {
-  const tree = (await gitOutput(root, ["write-tree"])).toString("ascii").trim();
-  const directory = await mkdtemp(join(tmpdir(), "railguard-index-"));
+  await withCheckout(root, (await gitOutput(root, ["write-tree"])).toString("ascii").trim(), run);
+}
+
+/** Runs against the files of a commit or tree, in a temporary repository that is removed afterwards. */
+export async function withCheckout<T>(root: string, tree: string, run: (directory: string) => Promise<T>): Promise<T> {
+  const directory = await mkdtemp(join(tmpdir(), "railguard-tree-"));
   const options = { timeout: 60_000, windowsHide: true, env: withoutGitRepository(process.env) };
   try {
     await execute("git", ["clone", "--local", "--shared", "--no-checkout", "--quiet", "--", root, directory], options);
     await execute("git", ["-C", directory, "read-tree", "--reset", "-u", tree], options);
-    await run(await realpath(directory));
+    return await run(await realpath(directory));
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

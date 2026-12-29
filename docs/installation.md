@@ -104,8 +104,9 @@ railguard --source /path/to/checkout status --format json
 
 ## Publishing a release
 
-Merge a `package.json` version bump into `main`. The Release workflow runs
-`pnpm run check`, builds the binaries, attests public builds and publishes
-`vX.Y.Z` with `SHA256SUMS`. It creates the tag and skips published versions.
+Merge a `package.json` version bump into `main`. The Release workflow requires
+CI on the three systems: it uses the pull request's result when the merge has the
+same files, and otherwise runs CI first. It then builds the binaries, attests public
+builds and publishes `vX.Y.Z` with `SHA256SUMS`. It creates the tag and skips published versions.
 Rerun failed jobs from Actions. An existing tag without a release must point
 to the commit being built.
