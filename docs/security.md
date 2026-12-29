@@ -82,8 +82,8 @@ require network access.
 ## Supply chain
 
 The [release workflow](../.github/workflows/release.yml) takes the version from
-`package.json`, runs `pnpm run check` and builds the engine with the catalog
-and skills embedded. The public release includes build provenance attestations.
+`package.json`, requires CI to have passed on the same files and builds the engine
+with the catalog and skills embedded. The public release includes build provenance attestations.
 
 For release downloads, [install.sh](../install.sh) and `railguard self-update`
 verify the checksum and, with authenticated `gh`, the public release's build
