@@ -223,7 +223,9 @@ const sharedDirectories: Readonly<Record<string, readonly string[]>> = {
  * Whether the change touched a file the unit's tools inherit. No build tool lists the files it
  * shares between its modules, so the rule errs towards running a unit:
  *
- * - a file directly in a directory above the unit: a lockfile, a root manifest, shared settings;
+ * - a file directly in a directory above the unit: a lockfile, a root manifest, shared settings.
+ *   A hidden directory between them (`.agents/`) holds the code of a tool, apart from what is
+ *   above, unless that belongs to a unit of the same language;
  * - a file in a directory a build tool reads from above (`.cargo/`, `.mvn/`, `buildSrc/`);
  * - a file that is no source code and belongs to a unit of the same language that holds this one
  *   (a workspace's root), outside every other unit and every hidden directory: a version catalog,
@@ -239,11 +241,14 @@ export function inheritsChange(changes: ChangeSet, unitRoot: string, surrounding
   const source = (surroundings?.languages ?? []).flatMap((language) => sourceFiles[language] ?? []);
   const within = (path: string, root: string) => root === "." || path.startsWith(`${root}/`);
   const owners = (surroundings?.above ?? []).filter((root) => root !== unitRoot && within(`${unitRoot}/`, root));
+  const hidden = parts.findLastIndex((part) => part.startsWith("."));
+  const beside = new Set([...above].filter((directory) => (directory === "" ? 0 : directory.split("/").length) > hidden
+    || owners.some((root) => within(`${directory || "."}/`, root))));
   const others = (root: string) => (surroundings?.units ?? []).filter((unit) => unit !== root && within(`${unit}/`, root));
   return [...changes.files.keys(), ...changes.deleted].some((path) => {
     if (documentation.test(path)) return false;
     const slash = path.lastIndexOf("/");
-    if (above.has(slash < 0 ? "" : path.slice(0, slash))) return true;
+    if (beside.has(slash < 0 ? "" : path.slice(0, slash))) return true;
     if (shared.some((name) => [...above].some((directory) => path.startsWith(`${directory === "" ? "" : `${directory}/`}${name}/`)))) return true;
     if (source.some((pattern) => pattern.test(path))) return false;
     return owners.some((root) => within(path, root)

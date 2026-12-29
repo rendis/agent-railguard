@@ -292,6 +292,10 @@ lines and says how many issues it could not compare. Dependency checks run on ch
 `go.mod` or `go.sum`.
 
 In workspaces, shared build files and dependencies can expand the scope.
+A file directly above a project counts as shared, except documentation. For code inside
+a hidden directory, such as the scripts of a skill in `.agents/`, the files above that
+directory count only when a project of the same language holds them. After changing
+settings at the root that such code uses, such as a `ruff.toml`, run full verification.
 TypeScript and Python follow declared workspace dependencies. Cargo, Maven and
 Gradle use their build graphs. Railguard looks for literal module declarations
 in Maven XML, including profiles. Maven resolves the selected reactor and can

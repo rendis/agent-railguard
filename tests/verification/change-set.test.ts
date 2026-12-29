@@ -441,4 +441,19 @@ describe("inherited changes", () => {
     expect(inheritsChange(changed("web/vite.config.json"), "g/app", java)).toBe(false);
     expect(inheritsChange(changed("scripts/release.sh"), "g/app", java)).toBe(false);
   });
+
+  it("keeps the code of a tool, inside a hidden directory, apart from the root files of a repository that is no project of its language", () => {
+    const skill = ".agents/skills/report/scripts";
+    const alone = { above: [skill], units: [skill, "web"], languages: ["python"] };
+    const held = { above: [".", skill], units: [".", skill], languages: ["python"] };
+
+    expect(inheritsChange(changed("repositories.conf"), skill, alone)).toBe(false);
+    expect(inheritsChange(changed(".gitleaksignore"), skill, alone)).toBe(false);
+    // What is next to it inside the hidden directory still reaches it, deleted files too.
+    expect(inheritsChange(changed(".agents/ruff.toml"), skill, alone)).toBe(true);
+    expect(inheritsChange({ ...changed(), deleted: [".agents/skills/report/uv.lock"] }, skill, alone)).toBe(true);
+    // So do the root files of a project of its language, and those of visible code without one.
+    expect(inheritsChange(changed("uv.lock"), skill, held)).toBe(true);
+    expect(inheritsChange(changed("ruff.toml"), "tools/report", { ...alone, above: ["tools/report"] })).toBe(true);
+  });
 });
