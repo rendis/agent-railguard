@@ -164,6 +164,95 @@ describe("repository launcher", () => {
     await push(":refs/heads/review");
   });
 
+  describe("judges a push by what the destination and its default branch do not have", () => {
+    it("moves another branch to commits of the default branch, in both directions", async () => {
+      const remote = await pushSandbox();
+      await remote.commit("protected.yaml", "v1");
+      await remote.push("main");
+      await remote.push("main:dev");
+      const deployed = await remote.head();
+      await remote.commit("protected.yaml", "v2");
+
+      expect(await remote.push("main")).toEqual(["protected.yaml"]);
+      expect(await remote.push("main:dev")).toEqual([]);
+      await remote.git("checkout", "-q", deployed);
+      expect(await remote.push("--force", "HEAD:dev")).toEqual([]);
+      expect(await remote.push("--force", "HEAD:main")).toEqual(["protected.yaml"]);
+    });
+
+    it("leaves out what a branch merged from the default branch, and keeps its own changes", async () => {
+      const remote = await pushSandbox();
+      await remote.commit("protected.yaml", "v1");
+      await remote.push("main");
+      await remote.git("checkout", "-qb", "feature");
+      await remote.commit("feature.txt", "one");
+      await remote.push("feature");
+      await remote.git("checkout", "-q", "main");
+      await remote.commit("protected.yaml", "v2");
+      await remote.push("main");
+      await remote.git("checkout", "-q", "feature");
+      await remote.git("merge", "-q", "--no-edit", "main");
+      await remote.commit("later.txt", "two");
+
+      expect(await remote.push("feature")).toEqual(["later.txt"]);
+      await remote.commit("protected.yaml", "mine");
+      expect(await remote.push("feature")).toEqual(["protected.yaml"]);
+    });
+
+    it("keeps a file whose merge changed what the default branch has", async () => {
+      const remote = await pushSandbox();
+      await remote.commit("protected.yaml", "v1");
+      await remote.push("main");
+      await remote.git("checkout", "-qb", "feature");
+      await remote.commit("feature.txt", "one");
+      await remote.push("feature");
+      await remote.git("checkout", "-q", "main");
+      await remote.commit("protected.yaml", "v2");
+      await remote.commit("main.txt", "main");
+      await remote.push("main");
+      await remote.git("checkout", "-q", "feature");
+      await remote.git("merge", "-q", "--no-commit", "--no-ff", "main");
+      await remote.commit("protected.yaml", "v1");
+
+      expect(await remote.push("feature")).toEqual(["protected.yaml"]);
+    });
+
+    it("keeps a file merged with conflicts", async () => {
+      const remote = await pushSandbox();
+      await remote.commit("shared.txt", "base");
+      await remote.push("main");
+      await remote.git("checkout", "-qb", "feature");
+      await remote.commit("shared.txt", "feature");
+      await remote.push("feature");
+      await remote.git("checkout", "-q", "main");
+      await remote.commit("shared.txt", "main");
+      await remote.commit("main.txt", "main");
+      await remote.push("main");
+      await remote.git("checkout", "-q", "feature");
+      await expect(remote.git("merge", "-q", "main")).rejects.toMatchObject({ code: 1 });
+      await remote.commit("shared.txt", "both");
+
+      expect(await remote.push("feature")).toEqual(["shared.txt"]);
+    });
+
+    it("compares with the destination alone while the default branch is not fetched, and says so", async () => {
+      const remote = await pushSandbox();
+      await remote.commit("a.txt", "a");
+      await remote.push("main");
+      await remote.git("checkout", "-qb", "feature");
+      await remote.commit("feature.txt", "one");
+      await remote.push("feature");
+      const other = join(remote.root, "other");
+      await execute("git", ["clone", "-q", "-b", "main", remote.url, other]);
+      await execute("git", ["-C", other, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-qm", "theirs", "--allow-empty"]);
+      await execute("git", ["-C", other, "push", "-q", "origin", "main"]);
+      await remote.commit("later.txt", "two");
+
+      expect(await remote.push("feature")).toEqual(["later.txt"]);
+      expect(remote.messages()).toContain("Fetch the default branch");
+    });
+  });
+
   it("blocks Git hooks when the engine is unavailable", async () => {
     const sandbox = await launcherSandbox();
     const environment = { RAILGUARD_DOWNLOAD_URL: `file://${sandbox.root}/missing` };
@@ -225,6 +314,41 @@ async function launcherSandbox() {
       run(join(repository, ".railguard/bin/railguard"), args, stdin, extra),
     hook: (path: string, args: readonly string[], extra: Readonly<Record<string, string>> = {}) =>
       run(join(repository, path), args, "", extra),
+  };
+}
+
+/** A remote whose default branch is main, and a push that reports the files its hook has judged. */
+async function pushSandbox() {
+  const sandbox = await launcherSandbox();
+  await executable(join(sandbox.cache, "railguard", "1.2.3", "railguard"),
+    '#!/bin/sh\nif [ "$1" = --version ]; then echo 1.2.3; exit 0; fi\n' +
+    'while [ "$1" != --base ]; do shift; done\n' +
+    'case "$2" in *[!0]*) git diff --name-only "$2" HEAD | awk \'{ print "judged " $0 }\' >&2 ;; esac\n');
+  const url = join(sandbox.root, "remote.git");
+  await execute("git", ["init", "--bare", "-q", "-b", "main", url]);
+  const git = (...args: string[]) => execute("git", [
+    "-C", sandbox.repository, "-c", "user.name=test", "-c", "user.email=test@example.com", ...args,
+  ], { env: sandbox.environment({}) });
+  await git("checkout", "-qb", "main");
+  await git("add", ".");
+  await git("commit", "-qm", "init");
+  await git("config", "core.hooksPath", ".railguard/hooks");
+  let messages = "";
+  return {
+    root: sandbox.root,
+    url,
+    git,
+    messages: () => messages,
+    head: async () => (await git("rev-parse", "HEAD")).stdout.trim(),
+    commit: async (path: string, text: string) => {
+      await writeFile(join(sandbox.repository, path), `${text}\n`);
+      await git("add", path);
+      await git("commit", "-qm", `${path} ${text}`, "--no-verify");
+    },
+    push: async (...refs: string[]) => {
+      messages = (await git("push", "-q", url, ...refs)).stderr;
+      return messages.split("\n").filter((line) => line.startsWith("judged ")).map((line) => line.slice(7)).sort();
+    },
   };
 }
 

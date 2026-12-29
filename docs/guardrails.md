@@ -177,7 +177,10 @@ the project file. If you use linked checkouts, read [Git worktrees](troubleshoot
   With other edits pending, workspace tools run in a temporary checkout of the
   index. Ignored dependencies such as `node_modules` are absent there.
 - **Pre-push** verifies a clean, checked-out HEAD against the destination's previous
-  tip. Push different commits or different previous tips separately. For new refs
+  tip, together with what HEAD already has from the destination's default branch. Merging
+  that branch, or moving another one to a commit of it, is not judged again. A push to
+  the default branch is judged by all it changes. Fetch the default branch before you push,
+  or what you merged from it counts as yours. Push different commits or different previous tips separately. For new refs
   alone, the hook asks the destination for its default tip and uses the merge-base.
   An empty destination receives the entire history. If it already has refs but
   no usable HEAD, set its default branch before pushing a new ref. Deleting a

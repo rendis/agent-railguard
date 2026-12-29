@@ -61,6 +61,30 @@ async function module(gremlinsExit: number, writeReport = emptyReport) {
 }
 
 describe("go-mutation on a package without statements", () => {
+  it("gives gremlins a comparison Git accepts when the change has several merge bases", async () => {
+    const { root, environment, changes } = await module(0, `git diff --quiet --merge-base "$(printf '%s' "$*" | sed 's/.*--diff \\([^ ]*\\).*/\\1/')" || [ "$?" -eq 1 ] || exit 9; ${emptyReport}`);
+    const git = (...args: string[]) => execFileSync("git", [
+      "-C", root, "-c", "user.name=test", "-c", "user.email=test@example.com", ...args,
+    ], { encoding: "utf8" }).trim();
+    git("init", "-q", "-b", "main");
+    git("add", ".");
+    git("commit", "-qm", "init");
+    git("checkout", "-qb", "feature");
+    git("commit", "-qm", "mine", "--allow-empty");
+    git("checkout", "-q", "main");
+    git("commit", "-qm", "theirs", "--allow-empty");
+    git("checkout", "-q", "feature");
+    git("merge", "-q", "--no-edit", "main");
+    const base = git("commit-tree", "HEAD^{tree}", "-p", "HEAD^1", "-p", "HEAD^2", "-m", "both");
+    expect(git("merge-base", "--all", "HEAD", base).split("\n")).toHaveLength(2);
+    vi.stubEnv("PATH", environment.PATH);
+
+    expect(await new GoCheckProvider(new NodeProcessRunner()).run("go-mutation", {
+      repositoryRoot: root, unitRoot: ".", params: {}, inputs: { packages: ["./internal/..."] },
+      changes: { ...changes, base, baseRef: base },
+    })).toMatchObject({ status: "passed" });
+  });
+
   it("passes in the verify script and on a change when gremlins finds no mutant", async () => {
     const { root, environment, changes } = await module(0);
     const provider = new GoCheckProvider(new NodeProcessRunner());
