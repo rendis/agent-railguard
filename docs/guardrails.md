@@ -223,8 +223,10 @@ Select profiles independently. These are the default tools for each stack.
 | Java | Spotless, Maven or Gradle tests | JaCoCo XML, SpotBugs | Failsafe or Gradle `integrationTest` |
 | Rust | rustfmt, Clippy, Cargo tests | cargo-llvm-cov, LCOV | Project command |
 
-TypeScript and Python tools can come from `node_modules/.bin` and `.venv/bin`
-up to the repository root. Java uses the nearest build wrapper when available.
+TypeScript tools come from `node_modules/.bin` up to the repository root, never from the
+machine, whose version may differ from CI's. Python tools come from `.venv/bin` first, then
+from `PATH`, where CI often installs them. `railguard doctor` names the missing ones.
+Java uses the nearest build wrapper when available.
 Python 3 reads Cargo metadata. Maven project discovery and JUnit reports need
 Python 3.8 or newer. These readers use only the standard library.
 Configure plugins and suites in the build. React and accessibility rules depend

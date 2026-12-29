@@ -12,7 +12,7 @@ with code 2.
 | `railguard status` | Detected languages, agent tools, recommendations and differences from the managed configuration |
 | `railguard catalog list --type skill` | Available skills |
 | `railguard catalog show skill:testing` | What a component does and requires |
-| `railguard doctor` | What still needs configuration |
+| `railguard doctor` | What still needs configuration, and the tools the selected checks need and cannot find |
 
 Use `--cwd <path>` to select the Git root and `--plain` for unstyled text.
 `--source <checkout>` selects a local catalog for one invocation. An invalid source

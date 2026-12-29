@@ -133,7 +133,8 @@ is not cached; 6 removal available (without --yes).`);
 Examples:
   railguard doctor --cwd . --format json
 
-Effect: diagnoses content, repository and materialization without mutation.`));
+Effect: diagnoses content, repository, materialization and the tools of the selected checks
+without running a check or changing a file. A missing tool exits with 4.`));
   for (const stage of ["check", "verify"] as const) {
     command(root, stage).addHelpText("after", `
 Examples:

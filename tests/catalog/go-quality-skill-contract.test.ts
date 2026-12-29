@@ -8,7 +8,7 @@ const skillRoot = "skills/configure-go-quality";
 const selection = "schema: railguard/project/v1\ntargets: []\nselections:\n  - ref: verification-profile:go-quality\n";
 
 describe("configure-go-quality contract", () => {
-  // A setup check cannot infer a product result. Exercise the same CLI the skill asks the agent to use.
+  // Doctor knows a tool is missing, never a product result. Exercise the same CLI the skill asks the agent to use.
   it.each([
     ["missing inputs", "  - ref: verification-profile:go-e2e\n    inputs:\n      packages: [disabled]", false, 4, "blocked", []],
     ["broken inputs", "    inputs:\n      build_tags: [bad!]", false, 5, "blocked", []],
@@ -26,7 +26,7 @@ describe("configure-go-quality contract", () => {
       const sync = await run("sync", "--yes");
       const doctor = await run("doctor");
       expect(sync.code).toBe(evidence.length ? 0 : code);
-      expect(doctor.code).toBe(sync.code);
+      expect(doctor.code).toBe(evidence.some(check => check === "lint:unavailable") ? 4 : sync.code);
       const result = await run("check");
       expect(result.code, result.stdout).toBe(code);
       const report = JSON.parse(result.stdout);

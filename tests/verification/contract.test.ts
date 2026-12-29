@@ -270,6 +270,31 @@ it("is blocked consistently until the user supplies the missing input, then runs
   for (const unit of ["a", "b"]) expect(await p.read(unit + "/runs")).toBe("ok\nok\n");
 });
 
+it.skipIf(process.platform === "win32")("doctor names the tools the selected checks lack, and check agrees", async () => {
+  const p = await project("  - ref: verification-profile:typescript-quality", {
+    "package.json": "{}", "tsconfig.json": "{}", "index.ts": "export const value = 0;\n",
+    "machine/tsc": "#!/bin/sh\nexit 0\n",
+    "node_modules/.bin/prettier": "#!/bin/sh\nexit 0\n",
+  });
+  for (const tool of ["machine/tsc", "node_modules/.bin/prettier"]) await chmod(join(p.root, tool), 0o755);
+  const run = (command: string) => cli([command, "--cwd", p.root, "--format", "json"], { PATH: `${join(p.root, "machine")}:${process.env.PATH ?? ""}` });
+  expect((await run("doctor")).stdout).toContain('"tools"');
+  expect((await p.run("sync", "--yes")).code).toBe(0);
+
+  const lacking = await run("doctor");
+  expect(lacking.code, lacking.stdout).toBe(4);
+  const report = JSON.parse(lacking.stdout) as { verdict: string; data: { checks: unknown[] }; diagnostics: { code: string; message: string; evidence: string[] }[] };
+  expect(report.verdict).toBe("READINESS_BLOCKED");
+  expect(report.data.checks).toContainEqual({ id: "tools", status: "failed", message: "Not installed: eslint or oxlint, tsc, vitest." });
+  expect(report.diagnostics.filter(({ code }) => code === "readiness.tool.missing").map(({ evidence }) => evidence))
+    .toEqual([["typescript-quality/lint [.]"], ["typescript-quality/types [.]"], ["typescript-quality/test [.]"]]);
+  expect((await run("check")).code).toBe(4);
+
+  for (const tool of ["eslint", "tsc", "vitest"]) await writeFile(join(p.root, "node_modules/.bin", tool), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  expect((await run("doctor")).code).toBe(0);
+  expect((await run("check")).code).toBe(0);
+});
+
 it("removes only overrides for profiles that leave the resolved graph", async () => {
   const p = await project(boundaries + `
   - ref: verification-profile:go-quality

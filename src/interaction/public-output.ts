@@ -54,7 +54,7 @@ export type CommandData =
   | {
       readonly kind: "doctor";
       readonly checks: readonly {
-        readonly id: "catalog" | "repository" | "materialization";
+        readonly id: "catalog" | "repository" | "materialization" | "tools";
         readonly status: "passed" | "warning" | "failed";
         readonly message: string;
       }[];

@@ -4,7 +4,7 @@ import { changeScope } from "../domain/verification/change-scope.js";
 import { changedSources } from "../domain/verification/coverage.js";
 import { checksForStage, matchingRoots, planVerification, type CheckIdentity, type PlannedCheck } from "../domain/verification/plan.js";
 import { DefaultResolver } from "../domain/resolution/resolver.js";
-import { componentRef, relativePosixPath, type ComponentRef, type Diagnostic } from "../domain/shared/types.js";
+import { compareUtf8, componentRef, relativePosixPath, type ComponentRef, type Diagnostic } from "../domain/shared/types.js";
 import { DesiredStateModule, selectionRefs, type DesiredSelection, type ProjectOverrides } from "../domain/project-state/desired-state.js";
 import {
   changedFilesInUnit,
@@ -15,6 +15,7 @@ import {
   type CheckOutcome,
   type CheckProvider,
   type CheckStage,
+  type MissingTool,
   type ProcessResult,
 } from "../domain/verification/checks.js";
 import {
@@ -26,7 +27,7 @@ import {
   type VerifyScript,
 } from "../domain/verification/verify-script.js";
 import type { UnreadableProject } from "../domain/repository/model.js";
-import type { VerificationScan } from "./model.js";
+import type { MissingRequirement, VerificationScan } from "./model.js";
 
 const guardProfiles = [componentRef("verification-profile:change-guard"), componentRef("verification-profile:secret-guard")];
 
@@ -78,6 +79,7 @@ export interface VerificationDependencies {
   readonly script: VerifyScript;
   readonly withStagedCheckout: (root: string, run: (directory: string) => Promise<void>) => Promise<void>;
   readonly unstaged: (root: string) => Promise<readonly string[]>;
+  readonly hasExecutable: (name: string) => Promise<boolean>;
   /** How many checks of a `changed` run may run at once; 1 by default. */
   readonly concurrency?: number;
 }
@@ -98,6 +100,47 @@ export class VerificationService {
     );
   }
 
+  /** The tools the selected checks need and cannot find, without running a check. */
+  public async missingTools(root: string): Promise<readonly MissingRequirement[]> {
+    const scan = await this.#dependencies.scan(root, false);
+    if (scan.kind === "blocked" || scan.desired === null) return [];
+    const active = new Set(scan.resolution?.components.map(component => component.ref) ?? selectionRefs(scan.desired.state.selections).direct);
+    const { profiles, plan } = applicable(scan, active, new Map(scan.desired.state.selections.map(({ ref, inputs }) => [ref, inputs])));
+    // An unusable selection is reported as such: what it needs is not known yet.
+    if (plan.diagnostics.length > 0) return [];
+    const found = new Map<string, { readonly action: string; readonly users: string[] }>();
+    const report = ({ tool, action }: MissingTool, user: string) => {
+      const entry = found.get(tool) ?? { action, users: [] };
+      entry.users.push(user);
+      found.set(tool, entry);
+    };
+    const blockedProfiles = new Set<ComponentRef>();
+    const matched = profiles.filter(({ ref }) => plan.checks.some(({ profile }) => profile === ref));
+    for (const tool of [...new Set(matched.flatMap(({ executables }) => executables))].sort(compareUtf8)) {
+      if (await this.#dependencies.hasExecutable(tool)) continue;
+      for (const { ref } of matched.filter(({ executables }) => executables.includes(tool))) {
+        blockedProfiles.add(ref);
+        report({ tool, action: `Install ${tool}.` }, profileName(ref));
+      }
+    }
+    const checks = plan.checks.filter(({ profile }) => !blockedProfiles.has(profile));
+    const limit = Math.max(1, this.#dependencies.concurrency ?? 1);
+    const { shared } = scan;
+    for (let start = 0; start < checks.length; start += limit) {
+      const batch = checks.slice(start, start + limit);
+      const missing = await Promise.all(batch.map(({ kind, unit, params, inputs }) => this.#providers.get(kind)?.missing?.(kind, {
+        repositoryRoot: scan.snapshot.realRoot, unitRoot: unit, params, inputs,
+        changes: { base: null, baseRef: null, files: new Map(), deleted: [], staged: false },
+        ...(shared === undefined ? {} : { sharedConfiguration: shared.directory }),
+      })));
+      batch.forEach(({ profile, check, unit }, index) => {
+        const lacking = missing[index];
+        if (lacking) report(lacking, `${profileName(profile)}/${check} [${unit}]`);
+      });
+    }
+    return [...found].map(([tool, { action, users }]) => ({ tool, action, users }));
+  }
+
   public async run(
     request: VerificationRequest,
     progress: VerificationProgress = () => undefined,
@@ -116,7 +159,7 @@ export class VerificationService {
     const blockers = scan.diagnostics.filter(d => d.severity === "blocked" || d.severity === "failed");
     if (blockers.length) return blocked(request.stage, mode, blockers);
     const root = scan.snapshot.realRoot;
-    const { selections, projects } = scan.desired.state;
+    const { selections } = scan.desired.state;
     const selected = new Map(selections.map(selection => [selection.ref, selection.inputs]));
     const active = new Set(scan.resolution?.components.map(component => component.ref) ?? selectionRefs(selections).direct);
     const units = scan.assessment.projectUnits;
@@ -148,16 +191,10 @@ export class VerificationService {
     }
 
     const { shared } = scan;
-    const judged = scan.catalog.components.filter(
-      (c): c is CatalogVerificationProfileComponent => c.kind === "verification-profile" && active.has(c.ref),
-    );
+    const { judged, profiles, unmatched, plan } = applicable(scan, active, selected);
     // Without its manifest a project looks like one that is not there.
     const unreadable = scan.assessment.unreadable.filter(({ language }) => judged.some(({ applies }) => applies?.languages?.includes(language)));
     if (unreadable.length > 0) return blocked(request.stage, mode, unreadable.map(unreadableProjectDiagnostic));
-    // One shared policy serves repositories of several stacks. Each runs the profiles it has code for.
-    const profiles = shared === undefined ? judged : judged.filter(profile => matchingRoots(profile, units).length > 0);
-    const { applied, unmatched } = shared === undefined ? { applied: projects, unmatched: [] } : matchingOverrides(projects, profiles, units);
-    const plan = planVerification(profiles, units, selected, applied);
     if (plan.diagnostics.length) {
       return blocked(request.stage, mode, shared === undefined ? plan.diagnostics
         : plan.diagnostics.map(d => ({ ...d, action: `Set it in ${shared.file}, or for this repository alone in ${
@@ -310,6 +347,25 @@ export class VerificationService {
   }
 }
 
+/** The profiles that judge this repository, and what each of them checks. */
+function applicable(
+  scan: VerificationScan & { kind: "ready" }, active: ReadonlySet<ComponentRef>, selected: Parameters<typeof planVerification>[2],
+) {
+  const units = scan.assessment.projectUnits;
+  const projects = scan.desired?.state.projects;
+  const judged = scan.catalog.components.filter(
+    (c): c is CatalogVerificationProfileComponent => c.kind === "verification-profile" && active.has(c.ref),
+  );
+  // One shared policy serves repositories of several stacks. Each runs the profiles it has code for.
+  const profiles = scan.shared === undefined ? judged : judged.filter(profile => matchingRoots(profile, units).length > 0);
+  const { applied, unmatched } = scan.shared === undefined ? { applied: projects, unmatched: [] } : matchingOverrides(projects, profiles, units);
+  return { judged, profiles, unmatched, plan: planVerification(profiles, units, selected, applied) };
+}
+
+function profileName(ref: ComponentRef): string {
+  return ref.slice("verification-profile:".length);
+}
+
 function resolved(selections: readonly DesiredSelection[], scan: VerificationScan & { kind: "ready" }): ReadonlySet<ComponentRef> {
   const { direct, disabled } = selectionRefs(selections);
   if (direct.length === 0) return new Set();
@@ -410,7 +466,7 @@ function sharedPolicyDiagnostic(
   inapplicable: readonly CatalogVerificationProfileComponent[],
   unmatched: readonly string[],
 ): Diagnostic {
-  const names = [...inapplicable.map(profile => profile.ref.slice("verification-profile:".length)), ...unmatched.map(root => `project ${root}`)].join(", ");
+  const names = [...inapplicable.map(profile => profileName(profile.ref)), ...unmatched.map(root => `project ${root}`)].join(", ");
   return Object.freeze({
     code: "verification.policy.shared",
     severity: "info",

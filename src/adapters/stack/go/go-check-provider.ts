@@ -14,6 +14,7 @@ import {
   type CheckRequest,
   type FullCheck,
   type FullCheckRequest,
+  type MissingTool,
   type ProcessOptions,
   type ProcessResult,
   type ProcessRunner,
@@ -62,6 +63,11 @@ export class GoCheckProvider implements CheckProvider {
     return goFullCheck(kind, request);
   }
 
+  public async missing(kind: string, request: CheckRequest): Promise<MissingTool | null> {
+    const tool = pinnedTools[kind];
+    return tool === undefined ? null : await new GoUnit(request, this.process).missing(tool);
+  }
+
   public async run(kind: string, request: CheckRequest): Promise<CheckOutcome> {
     const unit = new GoUnit(request, this.process);
     switch (kind) {
@@ -95,6 +101,9 @@ export class GoCheckProvider implements CheckProvider {
   }
 }
 
+/** The checks whose tool the module pins, by kind. */
+const pinnedTools: Readonly<Record<string, string>> = { "golangci-lint": "golangci-lint", govulncheck: "govulncheck", "go-mutation": "gremlins" };
+
 class GoUnit {
   readonly #request: CheckRequest;
   readonly #process: ProcessRunner;
@@ -111,6 +120,11 @@ class GoUnit {
     this.#dir = request.unitRoot === "." ? request.repositoryRoot : join(request.repositoryRoot, request.unitRoot);
     this.#changed = changedFilesInUnit(request.changes, request.unitRoot);
     this.#deleted = deletedFilesInUnit(request.changes, request.unitRoot);
+  }
+
+  public async missing(name: string): Promise<MissingTool | null> {
+    const tool = await this.#tool(name);
+    return tool.status === "ready" ? null : { tool: name, action: `${tool.outcome.details.join(". ")}.` };
   }
 
   public async format(): Promise<CheckOutcome> {

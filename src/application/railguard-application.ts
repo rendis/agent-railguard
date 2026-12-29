@@ -42,6 +42,7 @@ import type {
   ApplicationEventSink,
   ComponentSelectionDraft,
   DoctorResult,
+  MissingRequirement,
   InstallPreparation,
   ReadyScanResult,
   VerificationScan,
@@ -65,6 +66,7 @@ export interface RailguardApplicationDependencies {
   readonly policyReview: PolicyReview;
   readonly observer: ProjectObserver;
   readonly reconciler: Reconciler;
+  readonly missingTools: (root: string) => Promise<readonly MissingRequirement[]>;
   readonly desiredState?: DesiredStateModule;
   readonly events?: ApplicationEventSink;
 }
@@ -85,6 +87,7 @@ export class RailguardApplication implements RailguardCases {
   readonly #observer: ProjectObserver;
   readonly #reconciler: Reconciler;
   readonly #desiredState: DesiredStateModule;
+  readonly #missingTools: RailguardApplicationDependencies["missingTools"];
   readonly #events: ApplicationEventSink;
 
   public constructor(dependencies: RailguardApplicationDependencies) {
@@ -99,6 +102,7 @@ export class RailguardApplication implements RailguardCases {
     this.#policyReview = dependencies.policyReview;
     this.#observer = dependencies.observer;
     this.#reconciler = dependencies.reconciler;
+    this.#missingTools = dependencies.missingTools;
     this.#desiredState = dependencies.desiredState ?? new DesiredStateModule();
     this.#projectors = Object.freeze([...dependencies.projectors]);
     this.#projectionCoordinator = dependencies.projectionCoordinator;
@@ -451,7 +455,7 @@ export class RailguardApplication implements RailguardCases {
       this.#emit("doctor", "scan", "failed", "Project diagnostics found a blocker");
       return result;
     }
-    const checks = Object.freeze([
+    const state = Object.freeze([
       Object.freeze({ id: "catalog" as const, status: "passed" as const, message: "Bundled catalog is valid." }),
       Object.freeze({
         id: "repository" as const,
@@ -470,6 +474,13 @@ export class RailguardApplication implements RailguardCases {
         message: `Materialization integrity is ${scan.reconciliation.integrity}.`,
       }),
     ]);
+    const missing = scan.desired === null ? [] : await this.#missingTools(scan.snapshot.realRoot);
+    const checks = Object.freeze([...state, ...(scan.desired === null ? [] : [Object.freeze({
+      id: "tools" as const,
+      status: missing.length === 0 ? ("passed" as const) : ("failed" as const),
+      message: missing.length === 0 ? "No selected check lacks a tool it is known to need."
+        : `Not installed: ${missing.map(({ tool }) => tool).join(", ")}.`,
+    })])]);
     const kind = checks.some((check) => check.status === "failed") ? "blocked" : "ready";
     this.#emit(
       "doctor",
@@ -477,7 +488,7 @@ export class RailguardApplication implements RailguardCases {
       kind === "ready" ? "completed" : "failed",
       kind === "ready" ? "Project diagnostics passed" : "Project diagnostics found a blocker",
     );
-    return Object.freeze({ kind, scan, checks, diagnostics: scan.diagnostics });
+    return Object.freeze({ kind, scan, checks, diagnostics: Object.freeze([...scan.diagnostics, ...missing.map(missingToolDiagnostic)]) });
   }
 
   async #prepare(
@@ -771,4 +782,11 @@ function remainingOverrides(
     if (inputs.length) kept.push([root, { inputs: Object.fromEntries(inputs) }]);
   }
   return kept.length ? Object.fromEntries(kept) : undefined;
+}
+
+function missingToolDiagnostic({ tool, action, users }: MissingRequirement): Diagnostic {
+  return Object.freeze({
+    code: "readiness.tool.missing", severity: "blocked", phase: "verification", subjects: Object.freeze([]), location: null,
+    message: `${tool} is not installed.`, evidence: users, impact: "The checks that use it cannot run.", action,
+  });
 }

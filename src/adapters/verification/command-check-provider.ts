@@ -14,6 +14,7 @@ import {
   type CheckRequest,
   type FullCheck,
   type FullCheckRequest,
+  type MissingTool,
   type ProcessResult,
   type ProcessRunner,
 } from "../../domain/verification/checks.js";
@@ -43,7 +44,9 @@ type Kind = "command" | "command-coverage" | "command-e2e" | "command-mutation";
  * (D-044). Every kind takes the command from the profile input that `params.input` names
  * (`disabled` turns the check off) and searches `params.tool_dir`, such as `node_modules/.bin`,
  * from the unit up to the repository root, nearest first. A command the shell cannot find means
- * the tool is not installed: the check could not run, which is never a pass. A tool that another
+ * the tool is not installed: the check could not run, which is never a pass. The tools that
+ * `params.project_tools` lists come only from `params.tool_dir`: one installed on the machine may be
+ * another version than the project's, so finding it there is the same as not finding it. A tool that another
  * command dispatches to, such as a Cargo plugin, is probed first by the command in
  * `params.requires` (`cargo mutants --version`), which finds it where the dispatcher does, so its
  * absence reads the same way.
@@ -172,6 +175,16 @@ export class CommandCheckProvider implements CheckProvider {
     } finally {
       if (reports) await rm(reports, { recursive: true, force: true });
     }
+  }
+
+  public async missing(_kind: string, request: CheckRequest): Promise<MissingTool | null> {
+    const command = commandOf(request);
+    const probe = command === null ? null : toolProbe(command, request);
+    if (probe === null) return null;
+    const result = await this.#execute(request, join(request.repositoryRoot, request.unitRoot), probe);
+    return result.exitCode === commandNotFound
+      ? { tool: completeStdout(result, "The missing tool").trim(), action: missingHint(String(request.params.input)) }
+      : null;
   }
 
   public full(kind: string, request: FullCheckRequest): FullCheck {
@@ -403,8 +416,47 @@ function unitDepth(unitRoot?: string): number {
 function toolPath({ unitRoot, params }: FullCheckRequest): string[] {
   const dir = params.tool_dir;
   if (typeof dir !== "string") return [];
-  const tools = Array.from({ length: unitDepth(unitRoot) + 1 }, (_, up) => `"$PWD/"${shellQuote("../".repeat(up) + dir)}`);
-  return [`PATH=${tools.join(":")}:"$PATH"; export PATH`];
+  const directories = Array.from({ length: unitDepth(unitRoot) + 1 }, (_, up) => `"$PWD/"${shellQuote("../".repeat(up) + dir)}`);
+  const own = projectTools(params);
+  return [
+    `PATH=${directories.join(":")}:"$PATH"; export PATH`,
+    ...(own.length === 0 ? [] : [
+      `project_has() { ${directories.map((directory) => `[ -x ${directory}"/$1" ]`).join(" || ")}; }`,
+      'project_lacks() { echo "$1 is not installed in this project. One installed on the machine may be another version, so it is not used." >&2; return 127; }',
+      // The function takes the place of a tool the shell would otherwise find further along PATH.
+      ...own.map((tool) => `project_has ${tool} || ${tool}() { project_lacks ${tool}; }`),
+    ]),
+  ];
+}
+
+function projectTools(params: CheckRequest["params"]): string[] {
+  return typeof params.project_tools === "string" ? params.project_tools.split(" ") : [];
+}
+
+/**
+ * Shell that names the tool `command` needs and exits like a shell that cannot find it, without
+ * running the command. Of a project's own command only the first word is known; null when not even that.
+ */
+function toolProbe(command: string, { params, unitRoot }: CheckRequest): string | null {
+  const root = "../".repeat(unitDepth(unitRoot)) || ".";
+  const need = (found: string, tool: string) => `${found} || { echo ${shellQuote(tool)}; exit ${commandNotFound}; }`;
+  const installed = (word: string) => `command -v ${word} >/dev/null 2>&1`;
+  const steps: string[] = [];
+  if (typeof params.requires === "string") steps.push(need(`${params.requires} >/dev/null 2>&1`, params.requires.replace(/ --version$/u, "")));
+  const own = projectTools(params).filter((tool) => new RegExp(`(?<![\\w./-])${tool}(?![\\w./-])`, "u").test(command));
+  const word = /^(?:[A-Za-z_]\w*=\S*\s+)*([\w./+-]+)(?=\s|$)/u.exec(command)?.[1];
+  if (own.length > 0) steps.push(need(own.map((tool) => `project_has ${tool}`).join(" || "), own.join(" or ")));
+  else if (word !== undefined) steps.push(need(installed(shellQuote(word)), word));
+  if (params.prelude === "{java-build}" && /\$(?:mvn|gradle)\b|railguard_gradle/u.test(command)) {
+    steps.push(nearestScript, "if [ -f pom.xml ]; then name=mvn; else name=gradle; fi", `tool=$(nearest "\${name}w" "$name" ${root})`,
+      `command -v "$tool" >/dev/null 2>&1 || { echo "$name"; exit ${commandNotFound}; }`);
+  }
+  if (command.startsWith("{osv-lockfiles}")) {
+    // A unit without a lockfile needs no scanner.
+    steps.push(osvScript, "skip() { exit 0; }", `railguard_osv_files() { ${need(installed("osv-scanner"), "osv-scanner")}; }`,
+      command.replace("{osv-lockfiles}", `railguard_osv ${root}`));
+  } else if (command.includes("{osv-")) steps.push(need(installed("osv-scanner"), "osv-scanner"));
+  return steps.length === 0 ? null : steps.join("\n");
 }
 
 function outcome(status: CheckOutcome["status"], summary: string, details: readonly string[] = []): CheckOutcome {

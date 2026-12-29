@@ -103,8 +103,15 @@ export interface ComponentSelectionDraft {
   readonly disabled?: boolean;
 }
 
+/** A tool the selected checks need and cannot find, with the checks that use it. */
+export interface MissingRequirement {
+  readonly tool: string;
+  readonly action: string;
+  readonly users: readonly string[];
+}
+
 export interface DoctorCheck {
-  readonly id: "catalog" | "repository" | "materialization";
+  readonly id: "catalog" | "repository" | "materialization" | "tools";
   readonly status: "passed" | "warning" | "failed";
   readonly message: string;
 }

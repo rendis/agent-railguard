@@ -464,6 +464,25 @@ selections:
     expect(report.results[0]?.outcome.summary).toContain("no provider for go-format");
   });
 
+  it("says which tools the selected checks lack and where, without running them", async () => {
+    const provider: CheckProvider = {
+      ...recordingProvider(() => { throw new Error("A check ran"); }),
+      missing: async (kind, request) => kind === "golangci-lint" && request.unitRoot !== "c" ? { tool: "golangci-lint", action: "Pin it." } : null,
+    };
+    const profiles = ["verification-profile:go-assurance", "verification-profile:go-quality"];
+    const missingTools = async (selected: readonly string[] | null, absent: readonly string[] = []) =>
+      (await serviceFor(provider, selected, {}, ["a", "b", "c"], undefined, {}, null, 2, absent)).service.missingTools("/repo");
+
+    expect(await missingTools(profiles)).toEqual([{ tool: "golangci-lint", action: "Pin it.", users: ["go-assurance/lint [a]", "go-assurance/lint [b]"] }]);
+    // A profile without the language's own command lacks that first.
+    expect(await missingTools(profiles, ["go", "gofmt"])).toEqual([
+      { tool: "go", action: "Install go.", users: ["go-assurance", "go-quality"] },
+      { tool: "gofmt", action: "Install gofmt.", users: ["go-quality"] },
+    ]);
+    expect(await missingTools(["verification-profile:typescript-quality"], ["node"])).toEqual([]);
+    expect(await missingTools(null)).toEqual([]);
+  });
+
   it("blocks an uninitialized repository instead of passing vacuously", async () => {
     const { service } = await serviceFor(recordingProvider(() => passed()), null);
 
@@ -516,6 +535,7 @@ async function serviceFor(
   script: ScriptFake = {},
   baseProject: string | null = null,
   concurrency?: number,
+  absent: readonly string[] = [],
 ): Promise<{ service: VerificationService; steps: string[] }> {
   const catalog = await loadCatalog();
   const projectUnits = units.map((unit) => typeof unit === "string"
@@ -552,6 +572,7 @@ async function serviceFor(
   const steps: string[] = [];
   const service = new VerificationService({
     scan: async () => scan,
+    hasExecutable: async (name) => !absent.includes(name),
     unstaged: async () => [],
     withStagedCheckout: async () => { throw new Error("Unexpected isolated checkout"); },
     changeSets: {
