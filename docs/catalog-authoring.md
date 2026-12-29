@@ -77,6 +77,8 @@ decision, implement a `CheckProvider` and test its supported kinds.
 - `params.input` names the profile input holding the command. Commands run from
   the project root. `params.tool_dir` adds tool directories such as
   `node_modules/.bin` from there up to the Git root, nearest first.
+- `params.project_tools` lists the tools that count only when they are in `tool_dir`,
+  separated by spaces. One installed on the machine is not used.
 - `params.requires` probes a tool such as `cargo mutants --version`.
 - `params.when` runs a check on a change only if a changed path matches the expression.
   `params.prelude` runs shell code in the same shell before the command.

@@ -132,9 +132,11 @@ export async function createDefaultApplication(
     policyReview: new NodePolicyReview(unitProcessRunner),
     observer: new DefaultProjectObserver(gitConfig),
     reconciler: new DefaultReconciler(),
+    missingTools: (root) => verification.missingTools(root),
     ...(options.events === undefined ? {} : { events: options.events }),
   });
-  const verification = new VerificationService({
+  const verification: VerificationService = new VerificationService({
+    hasExecutable: async (name) => (await executableProbe.probe(name, [])).detected,
     scan: (root, staged) => application.verificationScan(root, staged),
     withStagedCheckout,
     async unstaged(root) {

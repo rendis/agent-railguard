@@ -269,7 +269,9 @@ async function doctor(
   const result = await runtime.applicationRuntime.application.doctor(root);
   const repository = result.scan.kind === "ready" ? repositoryView(result.scan) : blockedRepositoryView(result.scan);
   return buildCommandResult("doctor", { ...runtime.session.snapshot, repository }, {
-    verdict: result.kind === "ready" ? "READY" : result.scan.kind === "ready" && repository.readiness === "blocked" ? "READINESS_BLOCKED" : "BLOCKED",
+    verdict: result.kind === "ready" ? "READY"
+      : result.scan.kind === "ready" && (repository.readiness === "blocked" || result.checks.every(({ id, status }) => id === "tools" || status !== "failed"))
+        ? "READINESS_BLOCKED" : "BLOCKED",
     data: Object.freeze({ kind: "doctor", checks: result.checks }),
     diagnostics: publicDiagnostics(result.diagnostics),
   });

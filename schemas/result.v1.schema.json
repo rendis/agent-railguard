@@ -395,7 +395,7 @@
       "additionalProperties": false,
       "required": ["id", "status", "message"],
       "properties": {
-        "id": { "enum": ["catalog", "repository", "materialization"] },
+        "id": { "enum": ["catalog", "repository", "materialization", "tools"] },
         "status": { "enum": ["passed", "warning", "failed"] },
         "message": { "type": "string", "minLength": 1 }
       }

@@ -12,8 +12,8 @@ Read the project's pins, module roots, CI commands and selected inputs. Compare 
 versions, arguments and scopes. Report an absent input as missing and an invalid or
 unpinned one as broken. Keep working native commands in place.
 
-`railguard doctor` checks the setup. A ready configuration can still lack an
-external service or a runnable tool. Use `railguard check --format json` and the
+`railguard doctor` checks the setup and names the pinned tools it lacks. A ready
+configuration can still lack an external service. Use `railguard check --format json` and the
 final `railguard verify --format json` to see the overall verdict and the status of
 each check. Preserve both a failed check and an unavailable prerequisite if they
 occur together. Report any unexecuted steps explicitly.

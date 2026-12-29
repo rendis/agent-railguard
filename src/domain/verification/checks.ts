@@ -100,8 +100,15 @@ export type FullCheck =
  */
 export interface CheckProvider {
   readonly kinds: readonly string[];
+  /** The tool the check needs and cannot find, asked without running it. Null when none is known to be missing. */
+  missing?(kind: string, request: CheckRequest): Promise<MissingTool | null>;
   run(kind: string, request: CheckRequest): Promise<CheckOutcome>;
   full(kind: string, request: FullCheckRequest): FullCheck;
+}
+
+export interface MissingTool {
+  readonly tool: string;
+  readonly action: string;
 }
 
 export type ProcessResult = {

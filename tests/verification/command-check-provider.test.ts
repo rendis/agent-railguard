@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -127,6 +128,65 @@ describe("command checks against real tools", () => {
 
     expect(outcome).toMatchObject({ status: "unavailable", summary: "prettier --check . could not run: the tool is not installed" });
     expect(outcome.details[0]).toContain("set format_command to the project's own command");
+  });
+
+  it.skipIf(process.platform === "win32")("does not run a project's tool from outside the project", async () => {
+    const machine = join(root, "machine");
+    await mkdir(machine);
+    for (const name of ["prettier", "tsc"]) await writeFile(join(machine, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const outer = new CommandCheckProvider(new NodeProcessRunner(() => ({ ...process.env, PATH: `${machine}:${process.env.PATH ?? ""}` })));
+    const params = { tool_dir: "node_modules/.bin", project_tools: "prettier tsc", input: "format_command" };
+
+    const outcome = await outer.run("command", request(params));
+    expect(outcome).toMatchObject({ status: "unavailable", summary: "prettier --check . could not run: the tool is not installed" });
+    expect(outcome.details.join("\n")).toContain("prettier is not installed in this project");
+    const full = { params, inputs: commands, unitRoot: "packages/web" };
+    await expect(runFullCheck(join(root, "packages/web"), outer, "command", full, { PATH: `${machine}:${process.env.PATH ?? ""}` }))
+      .resolves.toMatchObject({ code: 4, output: expect.stringContaining("prettier is not installed in this project") as string });
+
+    // The project's own is used, wherever in the workspace it is installed.
+    await expect(outer.run("command", request({ ...params, input: "typecheck_command" }))).resolves.toMatchObject({ status: "passed" });
+    await writeFile(join(root, "packages/web/src/sum.ts"), 'export const sum: number = "a";\n');
+    await expect(outer.run("command", request({ ...params, input: "typecheck_command" }))).resolves.toMatchObject({ status: "failed" });
+  });
+
+  it("names the tool a command lacks without running the command", async () => {
+    const node = { tool_dir: "node_modules/.bin", project_tools: "eslint oxlint prettier tsc vitest" };
+    const missing = async (command: string, params: CheckRequest["params"] = node) => (await provider.missing("command", {
+      ...request({ ...params, input: "own" }), inputs: { own: [command] },
+    }))?.tool ?? null;
+
+    expect(await missing("vitest run")).toBeNull();
+    expect(await missing("prettier --check .")).toBe("prettier");
+    expect(await missing("if [ -f .oxlintrc.json ]; then oxlint; else eslint .; fi")).toBe("eslint or oxlint");
+    expect(await missing("disabled")).toBeNull();
+    // The project's own command, whose first word is all that can be known of it.
+    expect(await missing("CI=1 railguard-missing-runner --ci")).toBe("railguard-missing-runner");
+    expect(await missing("node -e 'process.exit(1)'")).toBeNull();
+    expect(await missing("touch ran && false")).toBeNull();
+    expect(existsSync(join(root, "packages/web/ran"))).toBe(false);
+    expect(await missing("true", { requires: "railguard-missing-plugin --version" })).toBe("railguard-missing-plugin");
+  });
+
+  it.skipIf(process.platform === "win32")("needs the build tool and the scanner a unit would use", async () => {
+    const unit = join(root, "packages/web");
+    // A machine with nothing but a shell, whatever this one has installed.
+    const machine = join(root, "machine");
+    await mkdir(machine);
+    await symlink("/bin/sh", join(machine, "sh"));
+    const bare = new CommandCheckProvider(new NodeProcessRunner(() => ({ PATH: machine })));
+    const missing = async (command: string, params: CheckRequest["params"] = {}) =>
+      (await bare.missing("command", { ...request({ ...params, input: "own" }), inputs: { own: [command] } }))?.tool ?? null;
+    const maven = 'if [ -f pom.xml ]; then "$mvn" test; else "$gradle" test; fi';
+
+    expect(await missing("{osv-lockfiles} package-lock.json")).toBeNull();
+    await writeFile(join(root, "package-lock.json"), "{}");
+    expect(await missing("{osv-lockfiles} package-lock.json")).toBe("osv-scanner");
+    expect(await missing(maven, { prelude: "{java-build}" })).toBe("gradle");
+    await writeFile(join(unit, "pom.xml"), "<project/>");
+    expect(await missing(maven, { prelude: "{java-build}" })).toBe("mvn");
+    await writeFile(join(root, "mvnw"), "#!/bin/sh\n", { mode: 0o755 });
+    expect(await missing(maven, { prelude: "{java-build}" })).toBeNull();
   });
 
   it("reads a missing tool that another command dispatches to, such as a Cargo plugin, the same way", async () => {
