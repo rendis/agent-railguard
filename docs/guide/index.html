@@ -8,8 +8,8 @@
   <meta name="theme-color" content="#fff4e2">
   <link rel="icon" href="assets/railguard.svg" type="image/svg+xml">
   <link rel="preload" href="assets/geist-pixel-square.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?repositories">
-  <script src="guide.js?express" defer></script>
+  <link rel="stylesheet" href="style.css?setup">
+  <script src="guide.js?setup" defer></script>
 </head>
 <body id="top">
   <a class="skip" href="#main" data-es="Ir al contenido">Skip to content</a>
@@ -19,9 +19,9 @@
       <button id="menu" aria-expanded="false" aria-controls="links" aria-label="Menu">☰</button>
       <nav id="links">
         <a href="#workflow" data-es="Recorrido">Tour</a>
+        <a href="#why" data-es="Por qué">Why</a>
         <a href="#checks" data-es="Controles">Checks</a>
         <a href="#repositories" data-es="Varios repos">Many repos</a>
-        <a href="#compatibility" data-es="Compatibilidad">Compatibility</a>
         <a href="#quickstart" data-es="Instalación">Quickstart</a>
         <a href="https://github.com/rendis/agent-railguard#documentation">Docs <span aria-hidden="true">↗</span></a>
       </nav>
@@ -270,6 +270,26 @@ Result: PASSED</code></pre>
         </details>
     </dialog>
 
+    <section class="wrap" id="why" aria-labelledby="why-title">
+      <div class="why-text">
+        <h2 id="why-title" data-es="¿Por qué, si tu agente ya sigue instrucciones?">Why, if your agent already follows instructions?</h2>
+        <div>
+          <p data-es="Un agente sigue tus instrucciones casi siempre. Pero escribe más código del que puedes leer línea por línea, y un “casi” termina en tu rama principal. Railguard convierte lo que una herramienta puede decidir en un control que pasa o falla.">An agent follows your instructions almost always. But it writes more code than you can read line by line, and an “almost” ends up in your main branch. Railguard turns what a tool can decide into a check that passes or fails.</p>
+          <p class="callout" data-es="Dejas de revisar formato, lint y cobertura, y revisas lo que solo tú puedes decidir: si es lo que pediste.">You stop reviewing format, lint and coverage, and review what only you can decide: whether it is what you asked for.</p>
+        </div>
+      </div>
+      <table>
+        <thead><tr><td></td><th scope="col" data-es="Solo instrucciones">Instructions alone</th><th scope="col" data-es="Con Railguard">With Railguard</th></tr></thead>
+        <tbody>
+            <tr><th scope="row" data-es="Una regla que pusiste">A rule you set</th><td data-es="El agente la puede olvidar o torcer">The agent can forget it or bend it</td><td data-es="Un control la aplica, siempre igual">A check applies it, the same every time</td></tr>
+            <tr><th scope="row" data-es="“Las pruebas pasan”">“The tests pass”</th><td data-es="Le crees">You take its word</td><td data-es="El commit las corre y muestra el resultado">The commit runs them and shows the result</td></tr>
+            <tr><th scope="row" data-es="Un atajo, como apagar una regla de lint">A shortcut, such as turning off a lint rule</th><td data-es="Lo ves al revisar, si lo ves">You see it in review, if you see it</td><td data-es="Change Guard detiene el commit">Change Guard stops the commit</td></tr>
+            <tr><th scope="row" data-es="Un error">A mistake</th><td data-es="Lo encuentras tú o el CI, después del push">You or CI find it, after the push</td><td data-es="El agente lee el fallo y lo corrige, antes de que tú lo veas">The agent reads the failure and fixes it, before you see it</td></tr>
+            <tr><th scope="row" data-es="Otra sesión, otro agente">Another session, another agent</th><td data-es="Cada uno trabaja a su manera">Each one works in its own way</td><td data-es="Todos reciben las mismas skills y los mismos controles">All get the same skills and the same checks</td></tr>
+        </tbody>
+      </table>
+    </section>
+
     <section id="checks" class="route">
       <div class="wrap">
         <h2 data-es="Qué puede revisar">What it can check</h2>
@@ -290,6 +310,28 @@ Result: PASSED</code></pre>
         </dl>
       </div>
     </section>
+    <section class="wrap" id="skills" aria-labelledby="skills-title">
+      <h2 id="skills-title" data-es="Las skills que trae">The skills it brings</h2>
+      <p data-es="Los controles dicen si el resultado está bien. Las skills le enseñan al agente a llegar ahí: abre la que necesita según lo que le pidas. Instalas solo las que elijas.">The checks say whether the result is right. The skills teach the agent how to get there: it opens the one it needs for what you ask. You install only the ones you choose.</p>
+      <p data-es="Las generales guían en Go, TypeScript, Python, Java y Rust, y hay controles para los cinco. Go tiene además cuatro propias.">The general ones guide Go, TypeScript, Python, Java and Rust, and there are checks for all five. Go also has four of its own.</p>
+      <div>
+        <h3 data-es="Para cualquier lenguaje">For any language</h3>
+        <ul>
+          <li><a href="https://github.com/rendis/agent-railguard/blob/main/skills/define-acceptance-criteria/SKILL.md">define-acceptance-criteria</a> <span data-es="Convierte un pedido en casos comprobables, con las dudas que hay que resolver antes.">Turns a request into cases to check, with the questions to settle first.</span></li>
+          <li><a href="https://github.com/rendis/agent-railguard/blob/main/skills/testing/SKILL.md">testing</a> <span data-es="Escribe la prueba primero, y pruebas que sí notan un error.">Writes the test first, and tests that notice a mistake.</span></li>
+          <li><a href="https://github.com/rendis/agent-railguard/blob/main/skills/build-e2e-test-suite/SKILL.md">build-e2e-test-suite</a> <span data-es="Prueba un recorrido completo contra el sistema real.">Proves a whole journey against the real system.</span></li>
+          <li><a href="https://github.com/rendis/agent-railguard/blob/main/skills/develop-hexagonal-service/SKILL.md">develop-hexagonal-service</a> <span data-es="Cambia un servicio sin mezclar sus reglas con la base de datos o el framework.">Changes a service without mixing its rules with the database or the framework.</span></li>
+        </ul>
+        <h3 data-es="Además, para Go">Also, for Go</h3>
+        <ul>
+          <li><a href="https://github.com/rendis/agent-railguard/blob/main/skills/develop-go-hexagonal-service/SKILL.md">develop-go-hexagonal-service</a> <span data-es="Lo mismo en Go: paquetes, configuración y errores.">The same in Go: packages, configuration and errors.</span></li>
+          <li><a href="https://github.com/rendis/agent-railguard/blob/main/skills/test-go-service/SKILL.md">test-go-service</a> <span data-es="Suites, cobertura y mutación en Go.">Suites, coverage and mutation in Go.</span></li>
+          <li><a href="https://github.com/rendis/agent-railguard/blob/main/skills/configure-go-quality/SKILL.md">configure-go-quality</a> <span data-es="Prepara los linters, los umbrales y el CI.">Prepares the linters, the thresholds and CI.</span></li>
+          <li><a href="https://github.com/rendis/agent-railguard/blob/main/skills/review-go-quality/SKILL.md">review-go-quality</a> <span data-es="Revisa un cambio sin editarlo.">Reviews a change without editing it.</span></li>
+        </ul>
+      </div>
+    </section>
+
     <section class="wrap split" id="repositories" aria-labelledby="repositories-title">
       <div>
         <h2 id="repositories-title" data-es="Varios repos, una configuración">Many repos, one setup</h2>
@@ -323,46 +365,48 @@ Result: PASSED</code></pre>
       <p data-es="Instala skills para Codex, Claude Code, Gemini CLI, Cursor, VS Code u OpenCode.">Install skills for Codex, Claude Code, Gemini CLI, Cursor, VS Code or OpenCode.</p>
     </section>
 
-    <section class="wrap split" id="quickstart" aria-labelledby="setup-title">
-      <div>
-        <h2 id="setup-title" data-es="Añade Railguard a tu repositorio">Add Railguard to your repo</h2>
-        <p data-es="Instala el CLI con Bash en macOS o Linux, o con Git Bash en Windows.">Install the CLI with Bash on macOS or Linux, or Git Bash on Windows.</p>
-        <p data-es="Para seguir el recorrido en un servicio Go, elige el pack de Go. Incluye skills, Change Guard, el control de secretos y hooks de Git.">For the tour setup in a Go service, choose the Go pack. It includes skills, Change Guard, the secret check and Git hooks.</p>
-        <p data-es="Las recomendaciones dependen del stack y de lo que ya instalaste. Revisa el plan cada vez. Puede incluir perfiles de verificación que activan hooks de Git.">Recommendations depend on your stack and installed components. Review the plan each time. It may include verification profiles that enable Git hooks.</p>
-        <p><span data-es="¿Otro stack? Ejecuta">Using another stack? Run</span> <code>railguard</code> <span data-es="para elegir los perfiles de verificación de cada proyecto.">to choose verification profiles for each project.</span></p>
+    <section class="wrap" id="quickstart" aria-labelledby="setup-title">
+      <h2 id="setup-title" data-es="Añade Railguard a tu repositorio">Add Railguard to your repo</h2>
+      <div class="split">
+        <div>
+          <h3 data-es="Pídeselo a tu agente">Ask your agent</h3>
+          <p data-es="Abre tu agente en el repositorio y pega esto. Te explica qué va a agregar y no aplica nada hasta que digas que sí.">Open your agent in the repository and paste this. It explains what it would add, and applies nothing until you agree.</p>
+        </div>
+        <div class="command prompt">
+          <pre><code data-es="Configura Railguard en este repositorio. Es una herramienta local que revisa el código que escriben los agentes: https://github.com/rendis/agent-railguard
+
+1. Lee su README. Si `railguard --version` falla, muéstrame el comando que lo instala y ejecútalo cuando te diga que sí.
+2. Ejecuta `railguard status` y mira qué recomienda, sin aplicarlo: `railguard init --recommended --harness &lt;los agentes que usa mi equipo&gt; --plan-only`. `railguard catalog list` muestra las skills y controles que puedes agregar, y `railguard catalog show &lt;nombre&gt;` dice qué hace cada uno.
+3. Propónme, en pocas líneas, los controles y skills que sirven en este repositorio y para qué es cada uno, los archivos que cambian y las herramientas o dependencias que no están instaladas. Si el proyecto ya tiene su propio comando de pruebas o de lint, propón ese. Pregúntame con qué me quedo.
+4. Cuando te diga que sí, aplícalo con `--yes`. Luego ejecuta `railguard doctor` y `railguard verify`, y dime qué pasa y qué no.
+5. No hagas commit, ni aflojes un control para que pase.">Set up Railguard in this repository. It is a local tool that checks the code agents write: https://github.com/rendis/agent-railguard
+
+1. Read its README. If `railguard --version` fails, show me the command that installs it and run it when I agree.
+2. Run `railguard status`, and see what it recommends without applying it: `railguard init --recommended --harness &lt;the agents my team uses&gt; --plan-only`. `railguard catalog list` has the skills and checks you can add, and `railguard catalog show &lt;name&gt;` says what each one does.
+3. Propose, in a few lines, the checks and skills that fit this repository and what each one is for, the files that change and the tools or dependencies not installed here. If the project already has its own command to test or lint, propose that one. Ask me what to keep.
+4. When I agree, apply it with `--yes`. Then run `railguard doctor` and `railguard verify`, and tell me what passes and what does not.
+5. Do not commit, and do not loosen a check to make it pass.</code></pre>
+          <button class="copy" aria-label="Copy the prompt"></button>
+        </div>
       </div>
-      <div>
-        <div class="command">
-          <pre><code>curl -fsSL https://raw.githubusercontent.com/rendis/agent-railguard/main/install.sh | bash</code></pre>
-          <button class="copy" aria-label="Copy install command"></button>
+      <div class="split">
+        <div>
+          <h3 data-es="O hazlo tú">Or do it yourself</h3>
+          <p data-es="Instálalo con Bash en macOS o Linux, o con Git Bash en Windows.">Install it with Bash on macOS or Linux, or Git Bash on Windows.</p>
+          <p><span data-es="Después ejecuta">Then run</span> <code>railguard</code> <span data-es="en tu repositorio. El asistente detecta tus lenguajes, recomienda skills y controles, y te muestra los cambios antes de aplicarlos.">in your repository. The wizard detects your languages, recommends skills and checks, and shows you the changes before applying them.</span></p>
         </div>
-        <div class="setup">
-          <label for="plan" data-es="Configuración">Setup</label>
-          <select id="plan">
-            <option value="--add pack:go-service-foundation" data-es="Pack de Go · recorrido">Go pack · tour</option>
-            <option value="--recommended" data-es="Recomendaciones">Recommendations</option>
-          </select>
+        <div>
+          <div class="command">
+            <pre><code>curl -fsSL https://raw.githubusercontent.com/rendis/agent-railguard/main/install.sh | bash</code></pre>
+            <button class="copy" aria-label="Copy install command"></button>
+          </div>
+          <div class="command">
+            <pre><code>railguard</code></pre>
+            <button class="copy" aria-label="Copy command"></button>
+          </div>
+          <p class="hint"><a href="https://github.com/rendis/agent-railguard#get-started" data-es="Sin asistente, con opciones">Without the wizard, with options</a></p>
+          <span class="sr-only" role="status"></span>
         </div>
-        <div class="setup">
-          <label for="harness" data-es="Herramienta">Coding tool</label>
-          <select id="harness" aria-label="Coding tool">
-            <option value="codex">Codex</option>
-            <option value="claude-code">Claude Code</option>
-            <option value="gemini">Gemini CLI</option>
-            <option value="cursor">Cursor</option>
-            <option value="vscode">VS Code</option>
-            <option value="opencode">OpenCode</option>
-          </select>
-        </div>
-        <div class="command">
-          <pre><code><span>railguard status</span>
-<span>railguard init</span> <bdi id="selection">--add pack:go-service-foundation</bdi> --harness <bdi id="target">codex</bdi> --plan-only</code></pre>
-          <button class="copy" aria-label="Copy setup commands"></button>
-        </div>
-        <p class="hint"><span data-es="Revisa el plan desde la raíz del repositorio. Para aplicarlo, sustituye">Review the plan from the repository root. To apply it, replace</span> <code>--plan-only</code> <span data-es="por">with</span> <code>--yes</code>.
-          <span data-es="Para detectar requisitos pendientes, ejecuta">Check for missing prerequisites with</span> <code>railguard doctor</code>.
-          <span data-es="Si check o verify indica">If check or verify reports</span> <code>verification.project.uninitialized</code>, <a href="https://github.com/rendis/agent-railguard/blob/main/docs/cli.md#initialize-and-manage" data-es="elige un perfil de verificación">select a verification profile</a>.</p>
-        <span class="sr-only" role="status"></span>
       </div>
     </section>
   </main>

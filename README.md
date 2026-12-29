@@ -9,6 +9,21 @@ choose with your project's own tools. It never calls a model or intercepts agent
 
 **[Get started](#get-started)** · [Explore the demo](https://rendis.github.io/agent-railguard/#workflow) · [Guía en español](https://rendis.github.io/agent-railguard/?lang=es) · [Documentation](#documentation) · [MIT](LICENSE)
 
+## Why, if your agent already follows instructions?
+
+An agent follows your instructions almost always. But it writes more code than you can read line by line, and an “almost” ends up in your main branch. Railguard turns what a tool can decide into a check that passes or fails.
+
+| In your work with agents | Instructions alone | With Railguard |
+| --- | --- | --- |
+| **A rule you set** | The agent can forget it or bend it | A check applies it, the same every time |
+| **“The tests pass”** | You take its word | The commit runs them and shows the result |
+| **A shortcut, such as turning off a lint rule** | You see it in review, if you see it | Change Guard stops the commit |
+| **A mistake** | You or CI find it, after the push | The agent reads the failure and fixes it, before you see it |
+| **Another session, another agent** | Each one works in its own way | All get the same skills and the same checks |
+
+> [!TIP]
+> **You stop reviewing format, lint and coverage, and review what only you can decide: whether it is what you asked for.**
+
 ## From a request to a verified change
 
 > Deduct a 10% fee when refunding an order.
@@ -39,12 +54,35 @@ FAIL change-guard/integrity
 
 ## Get started
 
-Install once with Bash on macOS or Linux, or Git Bash on Windows.
-See [installation and updates](docs/installation.md) for release verification and local builds.
+### Ask your agent
+
+Open your agent in the repository and paste this. It explains what it would add, and applies
+nothing until you agree.
+
+```text
+Set up Railguard in this repository. It is a local tool that checks the code agents write: https://github.com/rendis/agent-railguard
+
+1. Read its README. If `railguard --version` fails, show me the command that installs it and run it when I agree.
+2. Run `railguard status`, and see what it recommends without applying it: `railguard init --recommended --harness <the agents my team uses> --plan-only`. `railguard catalog list` has the skills and checks you can add, and `railguard catalog show <name>` says what each one does.
+3. Propose, in a few lines, the checks and skills that fit this repository and what each one is for, the files that change and the tools or dependencies not installed here. If the project already has its own command to test or lint, propose that one. Ask me what to keep.
+4. When I agree, apply it with `--yes`. Then run `railguard doctor` and `railguard verify`, and tell me what passes and what does not.
+5. Do not commit, and do not loosen a check to make it pass.
+```
+
+### Or do it yourself
+
+Install it with Bash on macOS or Linux, or Git Bash on Windows, and run `railguard` in your
+repository. [The wizard](docs/tui.md) detects your languages, recommends skills and checks, and
+shows you the changes before applying them.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/rendis/agent-railguard/main/install.sh | bash
+railguard
 ```
+
+See [installation and updates](docs/installation.md) for release verification and local builds.
+
+### Without the wizard, with options
 
 **For the Go service in the tour**, preview the skills, verification profiles
 and Git hooks from the repository root.
@@ -72,6 +110,23 @@ plan each time. It may include verification profiles that enable Git hooks.
 For guidance alone, select skills explicitly with `--add skill:NAME`.
 If verification reports `verification.project.uninitialized`
 or no selected profile, [select a verification profile](docs/cli.md#initialize-and-manage).
+
+## The skills it brings
+
+The checks say whether the result is right. The skills teach the agent how to get there: it opens the one it needs for what you ask. You install only the ones you choose.
+
+The general ones guide Go, TypeScript, Python, Java and Rust, and there are checks for all five. Go also has four of its own.
+
+| Skill | Language | What it does |
+| --- | --- | --- |
+| [`define-acceptance-criteria`](skills/define-acceptance-criteria/SKILL.md) | Any | Turns a request into cases to check, with the questions to settle first. |
+| [`testing`](skills/testing/SKILL.md) | Any | Writes the test first, and tests that notice a mistake. |
+| [`build-e2e-test-suite`](skills/build-e2e-test-suite/SKILL.md) | Any | Proves a whole journey against the real system. |
+| [`develop-hexagonal-service`](skills/develop-hexagonal-service/SKILL.md) | Any | Changes a service without mixing its rules with the database or the framework. |
+| [`develop-go-hexagonal-service`](skills/develop-go-hexagonal-service/SKILL.md) | Go | The same in Go: packages, configuration and errors. |
+| [`test-go-service`](skills/test-go-service/SKILL.md) | Go | Suites, coverage and mutation in Go. |
+| [`configure-go-quality`](skills/configure-go-quality/SKILL.md) | Go | Prepares the linters, the thresholds and CI. |
+| [`review-go-quality`](skills/review-go-quality/SKILL.md) | Go | Reviews a change without editing it. |
 
 ## Many repositories, one setup
 

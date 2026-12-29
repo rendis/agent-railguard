@@ -119,6 +119,9 @@ func main() {
   output.setup = await railguard(["check"], 5);
   const init = ["init", "--add", "pack:go-service-foundation", "--harness", "codex"];
   output.status = await railguard(["status"]);
+  output.recommended = await railguard(["init", "--recommended", "--harness", "codex", "--plan-only"]);
+  output.catalog = await railguard(["catalog", "list"]);
+  output.component = await railguard(["catalog", "show", "skill:testing"]);
   await railguard([...init, "--plan-only"]);
   output.init = await railguard([...init, "--yes"]);
   await mkdir(join(root, "internal/core/orders"), { recursive: true });
@@ -167,7 +170,7 @@ func main() {
 afterAll(() => cleanup());
 
 const quoted: readonly { readonly from: string; readonly in: readonly ("guide" | "readme")[]; readonly text: string }[] = [
-  { from: "setup", in: ["guide", "readme"], text: "verification.project.uninitialized" },
+  { from: "setup", in: ["readme"], text: "verification.project.uninitialized" },
   { from: "status", in: ["guide"], text: "Recommended: skill:configure-go-quality" },
   { from: "ci", in: ["guide"], text: "All checks passed." },
   { from: "red", in: ["guide"], text: "FAIL go-quality/test Tests failed for ./internal/core/orders" },
@@ -183,11 +186,18 @@ const quoted: readonly { readonly from: string; readonly in: readonly ("guide" |
 ];
 
 describe("output quoted in the visual guide and the README", () => {
-  it("starts with the same working discovery command in both guides", () => {
+  it("starts the README's setup without the wizard with a working discovery command", () => {
     expect(output.status).toContain("Recommended:");
-    for (const document of [readme, guide]) {
-      expect(flat(document)).toContain("railguard status railguard init --add pack:go-service-foundation --harness codex --plan-only");
-    }
+    expect(flat(readme)).toContain("railguard status railguard init --add pack:go-service-foundation --harness codex --plan-only");
+  });
+
+  it("gives the agent the same prompt in both, with commands that work", () => {
+    const prompt = /```text\n(Set up Railguard[^]*?)\n```/.exec(readme)?.[1] ?? "";
+    expect(prompt).toContain("railguard init --recommended --harness <the agents my team uses> --plan-only");
+    expect(flat(guide)).toContain(prompt.replace(/\s+/g, " "));
+    expect(output.recommended).toContain("PLAN_READY");
+    expect(output.catalog).toContain("skill:testing");
+    expect(output.component).toContain("test-first");
   });
 
   it("stages the protected file and the fix before showing the staged diff", () => {
