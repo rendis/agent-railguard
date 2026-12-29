@@ -114,7 +114,7 @@ Examples:
 
 Effect: runs the install script this binary ships for the target release, which verifies its
 SHA-256 and, with an authenticated gh, its build provenance, then atomically replaces this
-binary. Repositories keep the version they pin; railguard update moves each one. Exit codes:
+binary. Repositories keep the version they pin; railguard update --yes moves each one. Exit codes:
 0 updated or already current; 2 invalid input or not an installed binary; 4 release
 unavailable; 6 a newer release exists (--check).
 Output: text.`);

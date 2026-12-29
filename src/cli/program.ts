@@ -15,6 +15,7 @@ import { runConnect, runConnectBelow } from "./connect.js";
 import { direct, invoke, runVerification } from "./invocation.js";
 import {
   addFormat,
+  changeAction,
   mutationApproval,
   outputFormat,
   parseAssignments,
@@ -24,7 +25,6 @@ import {
   parseRepositories,
   parseTargets,
   rootFrom,
-  syncAction,
 } from "./options.js";
 import { installedBinary, runSelfUpdate } from "./self-update.js";
 
@@ -153,7 +153,7 @@ export function createProgram(chooseRepositories: () => Promise<void>): Command 
     await invoke("sync", command, (options) => ({
       command: "sync",
       root: rootFrom(options),
-      action: syncAction(options),
+      action: changeAction("sync", options),
       repair: Boolean(options.repair),
     }));
   });
@@ -212,17 +212,14 @@ export function createProgram(chooseRepositories: () => Promise<void>): Command 
   ).action(async (_options, command: Command) => {
     await direct(async () => {
       const options = command.optsWithGlobals() as Readonly<Record<string, unknown>>;
-      const selected = [Boolean(options.check), Boolean(options.planOnly), Boolean(options.yes)];
-      if (selected.filter(Boolean).length !== 1) {
-        throw new CommandInputError("update requires exactly one of --check, --plan-only or --yes");
-      }
+      const action = changeAction("update", options);
       const to = options.to === undefined ? undefined : String(options.to);
       if (to !== undefined && !/^\d+\.\d+\.\d+$/u.test(to)) {
         throw new CommandInputError(`--to requires a release version such as 0.2.0, not ${to}`);
       }
       process.exitCode = await runUpdate({
         root: rootFrom(options),
-        action: selected[0] ? "check" : selected[1] ? "plan" : "apply",
+        action,
         to,
         format: outputFormat(options) === "json" ? "json" : "text",
       });

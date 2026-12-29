@@ -134,14 +134,26 @@ describe("production CLI contract: pinned engines", () => {
       // Its own next step replaces the generic advice to correct the input, which is not wrong.
       expect(unconfigured.stderr).toBe(
         `This directory is not configured by Railguard: ${repository.root} has no .railguard/project.yaml.\n` +
-        "Run railguard update from the root of a repository that uses Railguard. To update the railguard command itself, run: railguard self-update\n",
+        "Run railguard update --yes from the root of a repository that uses Railguard. To update the railguard command itself, run: railguard self-update\n",
       );
       const malformed = await cli(["update", "--yes", "--to", "latest", "--cwd", repository.root]);
       expect(malformed.stderr).toContain("correct the input");
       expect((await cli(["update", "--yes", "--to", "latest", "--cwd", repository.root])).code).toBe(2);
-      expect((await cli(["update", "--cwd", repository.root])).code).toBe(2);
     } finally {
       await repository.cleanup();
     }
+  });
+
+  it("says what each option does when update or sync does not get exactly one", async () => {
+    const options = "--check says whether there is something to update, --plan-only shows the changes and --yes applies them.";
+    const selfUpdate = "To update the railguard command itself, run: railguard self-update";
+    const update = await cli(["update"]);
+    expect(update).toMatchObject({ code: 2, stdout: "" });
+    expect(update.stderr).toBe(`update needs exactly one of --check, --plan-only or --yes.\n${options} ${selfUpdate}\n`);
+    expect((await cli(["update", "--check", "--yes"])).stderr).toBe(update.stderr);
+    const sync = await cli(["sync"]);
+    expect(sync.code).toBe(2);
+    expect(sync.stdout).toContain("sync needs exactly one of --check, --plan-only or --yes.");
+    expect(sync.stdout).toContain(options);
   });
 });
