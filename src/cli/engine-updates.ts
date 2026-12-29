@@ -115,7 +115,7 @@ export async function runUpdate(request: UpdateRequest, source: LatestRelease = 
   if (!existsSync(join(request.root, ".railguard", "project.yaml"))) {
     throw new CommandInputError(
       `This directory is not configured by Railguard: ${request.root} has no .railguard/project.yaml.`,
-      "Run railguard update from the root of a repository that uses Railguard. To update the railguard command itself, run: railguard self-update",
+      "Run railguard update --yes from the root of a repository that uses Railguard. To update the railguard command itself, run: railguard self-update",
     );
   }
   const launcher = join(request.root, launcherPath);

@@ -101,6 +101,28 @@ describe.skipIf(process.platform === "win32")("NodeProcessRunner bounds", () => 
     expect(completeStdout(result, "Report")).toBe("FINAL\n");
   });
 
+  it("hands every line of a long output to its reader, whole", async () => {
+    const lines: string[] = [];
+    const result = await new NodeProcessRunner().run(
+      "sh", ["-c", "echo first; yes ñandú | head -c 10000000; echo; printf 'no newline'"],
+      { cwd: tmpdir(), onLine: (line) => lines.push(line) },
+    );
+
+    expect(result).toMatchObject({ exitCode: 0, stdout: "" });
+    expect(lines[0]).toBe("first");
+    expect(lines.at(-1)).toBe("no newline");
+    expect(new Set(lines.slice(1, -2))).toEqual(new Set(["ñandú"]));
+    expect(lines.slice(0, -1).join("\n").length).toBeGreaterThan(7_000_000);
+  });
+
+  it("stops the command and fails when the reader of its lines fails", async () => {
+    const run = new NodeProcessRunner().run("sh", ["-c", "yes; sleep 30"], {
+      cwd: tmpdir(), onLine: () => { throw new Error("Malformed line"); },
+    });
+
+    await expect(run).rejects.toThrow("Malformed line");
+  }, 5_000);
+
   it("keeps the end of a long output, where a tool reports its verdict", async () => {
     const result = await new NodeProcessRunner().run("sh", ["-c", "yes noise | head -c 10000000; echo; echo FINAL"], { cwd: tmpdir() });
 

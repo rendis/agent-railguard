@@ -59,12 +59,18 @@ export function mutationApproval(options: Readonly<Record<string, unknown>>): bo
   return yes;
 }
 
-export function syncAction(
+/** The one thing `update` or `sync` was asked to do. */
+export function changeAction(
+  command: "sync" | "update",
   options: Readonly<Record<string, unknown>>,
 ): "check" | "plan" | "apply" {
   const selected = [Boolean(options.check), Boolean(options.planOnly), Boolean(options.yes)];
   if (selected.filter(Boolean).length !== 1) {
-    throw new CommandInputError("sync requires exactly one of --check, --plan-only or --yes");
+    throw new CommandInputError(
+      `${command} needs exactly one of --check, --plan-only or --yes.`,
+      "--check says whether there is something to update, --plan-only shows the changes and --yes applies them." +
+        (command === "update" ? " To update the railguard command itself, run: railguard self-update" : ""),
+    );
   }
   return selected[0] ? "check" : selected[1] ? "plan" : "apply";
 }

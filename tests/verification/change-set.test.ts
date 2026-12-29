@@ -5,7 +5,7 @@ import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { NodeChangeSetReader } from "../../src/adapters/platform/git/node-change-set-reader.js";
 import { NodeProcessRunner } from "../../src/adapters/platform/process/node-process-runner.js";
-import { changedFilesInUnit, inheritsChange, parseAddedLines, parseUnifiedDiff } from "../../src/domain/verification/checks.js";
+import { changedFilesInUnit, inheritsChange, AddedLines, parseUnifiedDiff } from "../../src/domain/verification/checks.js";
 import { createTempRepository } from "../helpers/temp-repository.js";
 
 const execute = promisify(execFile);
@@ -351,7 +351,13 @@ async function git(root: string, ...args: string[]): Promise<void> {
   await execute("git", ["-c", "user.email=test@example.com", "-c", "user.name=Test", ...args], { cwd: root });
 }
 
-describe("parseAddedLines", () => {
+describe("added lines", () => {
+  function addedLines(diff: string) {
+    const added = new AddedLines();
+    for (const line of diff.split("\n")) added.read(line);
+    return added.files;
+  }
+
   it("keeps the text of added lines by new-side line number, across hunks and quoted paths", () => {
     const diff = [
       "diff --git a/app.go b/app.go",
@@ -376,7 +382,7 @@ describe("parseAddedLines", () => {
       "\\ No newline at end of file",
     ].join("\n");
 
-    expect(parseAddedLines(diff)).toEqual(new Map([
+    expect(addedLines(diff)).toEqual(new Map([
       ["app.go", new Map([[2, "new"], [10, "ten"], [11, "eleven"]])],
       ["dir/with space.txt", new Map([[1, "hello"]])],
     ]));
@@ -395,7 +401,7 @@ describe("parseAddedLines", () => {
       "+token = \"value\";",
     ].join("\n");
 
-    expect(parseAddedLines(diff)).toEqual(new Map([
+    expect(addedLines(diff)).toEqual(new Map([
       ["counter.c", new Map([[3, "++ counter;"], [4, "+ total;"], [5, "token = \"value\";"]])],
     ]));
   });

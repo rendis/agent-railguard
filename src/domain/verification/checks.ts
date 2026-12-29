@@ -155,6 +155,8 @@ export interface ProcessOptions {
   readonly signal?: AbortSignal;
   /** Variables set on top of the runner's environment for this command only. */
   readonly env?: Readonly<Record<string, string>>;
+  /** Receives every line of stdout as it arrives, however long the output is. Nothing of it is then captured. */
+  readonly onLine?: (line: string) => void;
 }
 
 /** Paths of the change that live under a unit root, re-rooted relative to that unit. */
@@ -320,38 +322,43 @@ export function parseUnifiedDiff(diff: string): {
 }
 
 /**
- * Added text by result file and line. In a combined merge diff, Git writes one
- * prefix per parent. Only lines added against every parent belong to the merge.
+ * Added text by result file and line, read from a Git patch one line at a time. In a combined
+ * merge diff, Git writes one prefix per parent. Only lines added against every parent belong to
+ * the merge.
  */
-export function parseAddedLines(diff: string): ReadonlyMap<string, ReadonlyMap<number, string>> {
-  const files = new Map<string, Map<number, string>>();
-  let current: Map<number, string> | null = null;
-  let next = 0;
-  let additions = "";
-  for (const line of diff.split("\n")) {
+export class AddedLines {
+  readonly #files = new Map<string, Map<number, string>>();
+  #current: Map<number, string> | null = null;
+  #next = 0;
+  #additions = "";
+
+  public get files(): ReadonlyMap<string, ReadonlyMap<number, string>> {
+    return this.#files;
+  }
+
+  public read(line: string): void {
     // Git can underflow the result length on a deletion-only combined hunk.
     // File and hunk headers are unambiguous even when added text begins with "+++".
     if (line.startsWith("diff --")) {
-      current = null;
-      additions = "";
-    } else if (!additions && line.startsWith("+++ ")) {
+      this.#current = null;
+      this.#additions = "";
+    } else if (!this.#additions && line.startsWith("+++ ")) {
       const path = diffPath(line.slice(4));
-      current = path === null ? null : files.get(path) ?? new Map<number, string>();
-      if (path !== null && current !== null) files.set(path, current);
+      this.#current = path === null ? null : this.#files.get(path) ?? new Map<number, string>();
+      if (path !== null && this.#current !== null) this.#files.set(path, this.#current);
     } else if (line.startsWith("@@")) {
       const hunk = /^(@{2,}) (?:-\d+(?:,\d+)? )+\+(\d+)(?:,\d+)? \1/u.exec(line);
       if (!hunk?.[1]) throw new Error("Malformed Git hunk");
-      additions = "+".repeat(hunk[1].length - 1);
-      next = Number(hunk[2]);
-    } else if (additions && line && !line.startsWith("\\")) {
-      const prefix = line.slice(0, additions.length);
-      if (prefix.includes("-")) continue;
-      if (!current || prefix.length !== additions.length || /[^ +]/u.test(prefix)) throw new Error("Malformed Git patch");
-      if (prefix === additions) current.set(next, line.slice(prefix.length));
-      next += 1;
+      this.#additions = "+".repeat(hunk[1].length - 1);
+      this.#next = Number(hunk[2]);
+    } else if (this.#additions && line && !line.startsWith("\\")) {
+      const prefix = line.slice(0, this.#additions.length);
+      if (prefix.includes("-")) return;
+      if (!this.#current || prefix.length !== this.#additions.length || /[^ +]/u.test(prefix)) throw new Error("Malformed Git patch");
+      if (prefix === this.#additions) this.#current.set(this.#next, line.slice(prefix.length));
+      this.#next += 1;
     }
   }
-  return files;
 }
 
 function diffPath(value: string): string | null {

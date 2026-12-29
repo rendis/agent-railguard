@@ -220,14 +220,23 @@ describe("secret-exposure", () => {
     expect(await fake.read("args-history.txt")).toBeNull();
   });
 
-  it("refuses an incomplete git log even when its tail contains no commit header", async () => {
-    const repo = await repository();
-    await repo.commit("large change", { "data.txt": "x".repeat(9 * 1024 * 1024) + "\n" });
+  it("scans every commit of a push that removes and adds more than the runner captures", async () => {
+    const fake = await scanner();
+    const line = "x".repeat(9 * 1024 * 1024);
+    const repo = await repository({ "gone.txt": `${line}\n`, "trimmed.txt": `keep\n${"old\n".repeat(2_500_000)}` });
+    const first = await repo.commit("first", { "a.txt": "first\n" });
+    await repo.git("rm", "-q", "gone.txt");
+    const removal = await repo.commit("remove", { "trimmed.txt": "keep\nnew\n" });
+    const large = await repo.commit("add", { "data.txt": `${line}\nlast\n` });
 
-    const result = await check(repo.root, (await scanner()).locator);
+    expect(await check(repo.root, fake.locator)).toMatchObject({ status: "passed" });
 
-    expect(result.status).toBe("unavailable");
-    expect(result.details.join("\n")).toContain("scan them in smaller changes");
+    const scanned = (await fake.read("history-files.txt")) ?? "";
+    expect(scanned).toContain(`${first}/a.txt\nfirst\n`);
+    expect(scanned).toContain(`${removal}/trimmed.txt\n\nnew\n`);
+    expect(scanned).toContain(`${large}/data.txt\n`);
+    expect(scanned).toContain(`${line}\nlast\n`);
+    expect(scanned).not.toContain("gone.txt");
   });
 
   it("scans text commits independently of diff attributes while keeping binary files out", async () => {

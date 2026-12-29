@@ -406,7 +406,8 @@ it becomes the base, later commits follow the relaxed policy. Teams can also
 `verification-profile:secret-guard` scans new and modified lines and commits since
 the base. Removing a secret in a later commit leaves the earlier exposure.
 History scanning needs Git with `--attr-source` and combined merge diffs.
-Incomplete history or truncated output blocks the scan. See [Security](security.md).
+The size of the commits does not matter: Git's output is read as it arrives.
+Incomplete history or an incomplete scan report blocks the check. See [Security](security.md).
 
 - In a repository with code it ignores generic guesses, such as `password: ...`, because
   most of them are test values. In a folder that configures the repositories below, it
