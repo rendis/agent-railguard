@@ -1,9 +1,10 @@
+import { mkdirSync, writeFileSync } from "node:fs";
 import { lstat, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  AddedLines,
   completeStdout,
-  parseAddedLines,
   TruncatedOutputError,
   type ChangedLines,
   type ChangeSet,
@@ -191,39 +192,54 @@ export class SecretCheckProvider implements CheckProvider {
     // Traverse all parents. A first-parent diff would also report unchanged content
     // imported from the base, and would repeat the findings of merged branches.
     const range = base === null ? head : `${base}..${head}`;
-    const log = await this.process.run(
-      "git",
-      [`--attr-source=${tree.stdout.trim()}`, "-c", "core.quotePath=true", "-c", "core.bigFileThreshold=512m", "log", "-p", "--root", "--unified=0", "--diff-merges=combined",
-        "--no-renames", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
-        "--no-color", "--no-notes", "--format=%x00%H %P", range, "--"],
-      run,
-    );
-    if (log.exitCode === 129) return { error: "Update Git to a release supporting --attr-source and --diff-merges=combined." };
-    if (log.exitCode !== 0) return { error: log.stderr.trim() || "git log failed" };
-    const patch = completeStdout(log, "The log of outgoing commits (scan them in smaller changes)");
-    // Git presents shallow boundaries as root commits. Missing parents would
-    // otherwise leave part of the outgoing history unchecked.
-    if (/\0[0-9a-f]+ *(?:\n|$)/u.test(patch)) {
-      const shallow = await this.process.run("git", ["rev-parse", "--is-shallow-repository"], run);
-      if (shallow.exitCode !== 0 || shallow.stdout?.trim() !== "false") {
-        return { error: "Cannot scan all commits at a shallow boundary. Fetch the complete history first." };
-      }
-    }
     const history = join(work, "history");
     const paths: string[] = [];
-    for (const entry of patch.split(/(?:^|\n)\0/u).slice(1)) {
-      const commit = /^([0-9a-f]{40}|[0-9a-f]{64}) /u.exec(entry)?.[1];
-      if (!commit) return { error: "Malformed Git commit header" };
-      for (const [path, lines] of parseAddedLines(entry)) {
+    let commit: { readonly id: string; readonly added: AddedLines } | null = null;
+    let parentless = false;
+    // Written before Git's next output is read, so only one commit's added text is in memory.
+    const write = () => {
+      if (commit === null) return;
+      for (const [path, lines] of commit.added.files) {
         if (!lines.size) continue;
         if (path.split("/").some((segment) => segment === ".." || segment === "")) continue;
         // A spread of every line number overflows the stack on a file with a very large addition.
         let last = 0;
         for (const line of lines.keys()) last = Math.max(last, line);
         const text = Array.from({ length: last }, (_, index) => lines.get(index + 1) ?? "");
-        await mkdir(dirname(join(history, commit, path)), { recursive: true });
-        await writeFile(join(history, commit, path), `${text.join("\n")}\n`);
-        paths.push(`${commit}/${path}`);
+        mkdirSync(dirname(join(history, commit.id, path)), { recursive: true });
+        writeFileSync(join(history, commit.id, path), `${text.join("\n")}\n`);
+        paths.push(`${commit.id}/${path}`);
+      }
+    };
+    const log = await this.process.run(
+      "git",
+      [`--attr-source=${tree.stdout.trim()}`, "-c", "core.quotePath=true", "-c", "core.bigFileThreshold=512m", "log", "-p", "--root", "--unified=0", "--diff-merges=combined",
+        "--no-renames", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
+        "--no-color", "--no-notes", "--format=%x00%H %P", range, "--"],
+      {
+        ...run,
+        onLine: (line) => {
+          if (!line.startsWith("\0")) {
+            commit?.added.read(line);
+            return;
+          }
+          write();
+          const header = /^\0([0-9a-f]{40}|[0-9a-f]{64}) (.*)$/u.exec(line);
+          if (!header?.[1]) throw new Error("Malformed Git commit header");
+          if (!header[2]) parentless = true;
+          commit = { id: header[1], added: new AddedLines() };
+        },
+      },
+    );
+    if (log.exitCode === 129) return { error: "Update Git to a release supporting --attr-source and --diff-merges=combined." };
+    if (log.exitCode !== 0) return { error: log.stderr.trim() || "git log failed" };
+    write();
+    // Git presents shallow boundaries as root commits. Missing parents would
+    // otherwise leave part of the outgoing history unchecked.
+    if (parentless) {
+      const shallow = await this.process.run("git", ["rev-parse", "--is-shallow-repository"], run);
+      if (shallow.exitCode !== 0 || shallow.stdout?.trim() !== "false") {
+        return { error: "Cannot scan all commits at a shallow boundary. Fetch the complete history first." };
       }
     }
     const findings: string[] = [];

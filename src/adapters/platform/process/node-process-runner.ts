@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import type { ProcessOptions, ProcessResult, ProcessRunner } from "../../../domain/verification/checks.js";
 
 const maximumOutputBytes = 8 * 1024 * 1024;
@@ -97,6 +98,31 @@ class Tail {
   }
 }
 
+/** Splits a stream into whole lines, also when a character or a very long line spans many chunks. */
+class Lines {
+  readonly #decoder = new StringDecoder("utf8");
+  #partial = "";
+
+  public constructor(private readonly reader: (line: string) => void) {}
+
+  public push(chunk: Buffer): void {
+    const lines = this.#decoder.write(chunk).split("\n");
+    const last = lines.pop() ?? "";
+    for (const line of lines) {
+      const whole = this.#partial + line;
+      this.#partial = "";
+      this.reader(whole);
+    }
+    this.#partial += last;
+  }
+
+  public end(): void {
+    const last = this.#partial + this.#decoder.end();
+    this.#partial = "";
+    if (last) this.reader(last);
+  }
+}
+
 /** Runs a command without a shell, capturing the end of its output. */
 export class NodeProcessRunner implements ProcessRunner {
   /** `environment` is read on every run; without it a command inherits this process's environment. */
@@ -108,9 +134,11 @@ export class NodeProcessRunner implements ProcessRunner {
     options: ProcessOptions,
   ): Promise<ProcessResult> {
     forwardSignals();
-    return await new Promise((resolve) => {
+    return await new Promise((resolve, reject) => {
       const stdout = new Tail();
       const stderr = new Tail();
+      const lines = options.onLine === undefined ? null : new Lines(options.onLine);
+      let failure: { readonly error: unknown } | null = null;
       let timedOut = false;
       let settled = false;
       const child = spawn(command, [...args], {
@@ -123,7 +151,10 @@ export class NodeProcessRunner implements ProcessRunner {
         detached: process.platform !== "win32",
       });
       if (child.pid !== undefined) groups.add(child.pid);
-      child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
+      child.stdout.on("data", (chunk: Buffer) => {
+        if (lines === null) stdout.push(chunk);
+        else read(() => lines.push(chunk));
+      });
       child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
       let drain: NodeJS.Timeout | null = null;
       const stop = () => {
@@ -131,6 +162,16 @@ export class NodeProcessRunner implements ProcessRunner {
         else child.kill("SIGKILL");
         // A process that left the group can hold the pipes open; stop waiting for it.
         drain ??= setTimeout(() => finish(null), 5_000);
+      };
+      /** A reader that fails ends the command, and its error is the one the caller gets. */
+      const read = (step: () => void) => {
+        if (failure !== null) return;
+        try {
+          step();
+        } catch (error) {
+          failure = { error };
+          stop();
+        }
       };
       const timer = options.timeoutMs === undefined
         ? null
@@ -148,6 +189,12 @@ export class NodeProcessRunner implements ProcessRunner {
         if (drain !== null) clearTimeout(drain);
         options.signal?.removeEventListener("abort", abort);
         if (child.pid !== undefined) groups.delete(child.pid);
+        // A command that was cut off can leave half a line.
+        if (lines !== null && exitCode !== null) read(() => lines.end());
+        if (failure !== null) {
+          reject(failure.error);
+          return;
+        }
         const out = stdout.text();
         const err = stderr.text();
         const dropped = out.dropped + err.dropped;
