@@ -17,5 +17,5 @@ Follow `testing` for the workflow. This skill adds only what is specific to Go.
 | --- | --- |
 | Test design and the test-first cycle | `testing` |
 | Missing tools, pins, tags or configuration | `configure-go-quality` |
-| Public journeys | `build-e2e-test-suite` |
+| Public journey the change affects, or any E2E suite | `build-e2e-test-suite` |
 | Called by `review-go-quality` | Diagnose gaps without editing |

@@ -17,7 +17,7 @@ description: Deliver or advise on a Go service change across hexagonal boundarie
    | Existing service moving to the hexagonal layout | [migration-milestones.md](references/migration-milestones.md) |
 
    Resolve any new REST dependency and version with the user before editing. Complete when each role has a Go path and the applicable decisions are explicit.
-3. **Test.** Bind public scenarios to the existing runner before implementation. Use Godog for new Gherkin suites. For a bug, reproduce it in a focused failing test before changing production. Complete when the focused rerun and applicable journeys have observed results or blockers.
+3. **Test.** Load `build-e2e-test-suite` for each public journey the change affects, and bind its scenarios to the existing runner before implementation. Use Godog for new Gherkin suites. For a bug, reproduce it in a focused failing test before changing production. Complete when the focused rerun and applicable journeys have observed results or blockers.
 4. **Verify.** Check [Go evidence](references/verification.md) from the delivery workflow's single verification run. Complete when the gate and gap rules hold or the blocker is recorded.
 5. **Challenge.** Have `review-go-quality` inspect the fixed diff read-only. Complete when findings or their absence are reported.
 
@@ -27,7 +27,7 @@ description: Deliver or advise on a Go service change across hexagonal boundarie
 | --- | --- |
 | Go production behavior, architectural or runtime boundary, or complete delivery | `develop-hexagonal-service` plus this Go layer |
 | Standalone tests or additional hardening | `test-go-service` |
-| E2E-only work | `build-e2e-test-suite` |
+| Public journey the change affects, or E2E-only work | `build-e2e-test-suite` |
 | Configuration-only work | `configure-go-quality` |
 | Read-only review | `review-go-quality` |
 | Feature, fix, or behavior-preserving refactor | `testing` |
