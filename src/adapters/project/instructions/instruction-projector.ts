@@ -43,7 +43,7 @@ export class InstructionProjector implements ProjectArtifactProjector {
     if (sources.some((ref) => ref.startsWith("verification-profile:"))) {
       lines.push(
         state.scope === "repositories"
-          ? "- Use the verification steps of the repository you change. If it defines none, run `.railguard/bin/railguard --cwd <repository> check --changed` as you work and before delivery."
+          ? "- Use the verification steps of the repository you change. If it defines none, run `.railguard/bin/railguard --cwd <repository> check --changed` as you work and `.railguard/bin/railguard --cwd <repository> verify --changed` before delivery."
           : "- Use the project’s verification steps. If none are defined, run `.railguard/bin/railguard check --changed` as you work and `.railguard/bin/railguard verify` before delivery.",
         "- Reuse passes only for the same revision and scope with unchanged inputs.",
         "- Fix failures at their source. Never bypass hooks or loosen checks.",

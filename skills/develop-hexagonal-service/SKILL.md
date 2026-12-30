@@ -10,7 +10,7 @@ description: Deliver, review or advise on a change across hexagonal boundaries (
 1. **Route.** Follow the repository's declared architecture when it differs from this one. Find the current owner of the behavior, its consumers and its tests. Read the stack reference below, or load `develop-go-hexagonal-service` for Go when installed. Complete when the owner and the affected boundaries are named, or the request is already satisfied and you stop.
 2. **Contract.** Number the acceptance criteria, with `define-acceptance-criteria` when installed. Write a public behavior first as an executable Gherkin `.feature` scenario with `build-e2e-test-suite`, unless the project uses another format. Ask the user before changing a public contract, persisted data, security or cost. Complete when every criterion has a planned proof.
 3. **Develop.** Use `testing` for each slice, from the domain outwards. Run `railguard check` while working when configured. Replace obsolete internal paths in the same change, without aliases or fallbacks. Complete when the slice's tests went from FAIL to PASS, or stayed green through a refactor.
-4. **Accept.** Run the public journeys the change affects. A setup or dependency failure is `BLOCKED_SETUP`, neither a pass nor a product failure. Complete when each journey has a result or none applies.
+4. **Accept.** Run the public journeys the change affects, as `build-e2e-test-suite` defines them. A script that skips the public entry, or puts a fake where an official emulator exists, does not count. A setup or dependency failure is `BLOCKED_SETUP`, neither a pass nor a product failure. Complete when each journey has a result or none applies.
 5. **Verify.** Run `railguard verify` once for the final candidate, or the project's own checks without Railguard. Confirm that the boundary check ran. Move a forbidden dependency instead of widening the rule. Complete when the checks pass or a blocker is recorded.
 6. **Review.** Review the fixed diff read-only, with the stack's review skill when installed: correctness, simplicity, dependency direction, leaked provider types and test sensitivity. A fix needs new checks and a new review. Complete when no finding remains open.
 7. **Deliver.** Reuse passing results only while the code, configuration and scope stay the same. Respect Git hooks. Complete when each criterion is reported with its proof or its blocker.
@@ -52,5 +52,5 @@ For another stack, use its standard layout and an import-rule tool from its offi
 | --- | --- |
 | Production behavior, architectural or runtime boundary, or complete delivery | This workflow, plus `develop-go-hexagonal-service` for Go |
 | Feature, fix, or behavior-preserving refactor | `testing` |
-| E2E-only work | `build-e2e-test-suite` |
+| Public journey the change affects, or E2E-only work | `build-e2e-test-suite` |
 | Test-only, configuration-only or read-only review work | The stack's own skill, or `testing` for tests |

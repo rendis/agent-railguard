@@ -21,3 +21,26 @@ command must therefore write the report the profile reads. Read only the row of 
   profiles configure `e2e_command` when needed and use the runner’s native report options.
 - If cross-repository verification is configured, point `ecosystem_command` at the local
   project command writing JUnit to `{reports}/junit.xml`. Keep it out of the CI service command.
+
+## Make the suite count
+
+A suite that no selected profile runs protects nothing: `railguard verify` passes even when it
+is broken. Once it passes, propose its profile to the user, with the packages or command of the
+table above:
+
+- **The repository has its own `.railguard/project.yaml`:** add the profile there and run
+  `railguard sync --yes`.
+- **A shared policy governs it from a folder above:** add it only for this repository, in
+  `.railguard/repositories/<directory name of the repository>.yaml` of that folder. In the shared
+  file it would block every repository of that stack without a suite. That folder's change must be
+  committed and reviewed before the repository can commit again.
+
+```yaml
+schema: railguard/project/v1
+selections:
+  - ref: verification-profile:go-e2e
+    inputs:
+      packages: ["./tests/e2e/..."]
+```
+
+Break the journey once and confirm that `railguard verify --changed` fails.
