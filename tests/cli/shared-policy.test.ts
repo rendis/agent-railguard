@@ -324,7 +324,10 @@ describe("production CLI contract: shared policy", () => {
     // The skills of the chosen languages serve every session opened in the folder.
     await expect(stat(join(hub, ".agents/skills/develop-go-hexagonal-service/SKILL.md"))).resolves.toBeDefined();
     // An agent working from the folder checks the repository it changed, with the folder's launcher.
-    expect(await readFile(join(hub, "AGENTS.md"), "utf8")).toContain("railguard --cwd <repository> check --changed");
+    // Before delivery it runs what the push will: a passing check says nothing of the slower stage.
+    const instructions = await readFile(join(hub, "AGENTS.md"), "utf8");
+    expect(instructions).toContain("`.railguard/bin/railguard --cwd <repository> check --changed` as you work");
+    expect(instructions).toContain("`.railguard/bin/railguard --cwd <repository> verify --changed` before delivery");
     // A push judges its change: the repositories below may already fail in full.
     expect(await readFile(join(hub, ".railguard/hooks/pre-push"), "utf8")).toContain("railguard verify --changed --git-hook pre-push");
     await expect(stat(join(hub, ".railguard/verify.sh"))).rejects.toMatchObject({ code: "ENOENT" });
