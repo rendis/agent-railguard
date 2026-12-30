@@ -128,7 +128,9 @@ hooks, so run `railguard connect` once in each new clone of the folder.
 - When one repository needs another value, name only that in
   `.railguard/repositories/<directory name of the repository>.yaml`. It inherits the rest,
   also what you add to the folder later. It applies to every checkout with that directory
-  name, so a repository checked out for several cases needs only one:
+  name and to every worktree of that clone, so a repository checked out for several cases
+  needs only one. Use it when a project has its own commands: the report of a check that
+  fails names the inputs and this file.
 
   ```yaml
   schema: railguard/project/v1
@@ -180,8 +182,10 @@ the project file. If you use linked checkouts, read [Git worktrees](troubleshoot
   tip, together with what HEAD already has from the destination's default branch. Merging
   that branch, or moving another one to a commit of it, is not judged again. A push to
   the default branch is judged by all it changes. Fetch the default branch before you push,
-  or what you merged from it counts as yours. Push different commits or different previous tips separately. For new refs
-  alone, the hook asks the destination for its default tip and uses the merge-base.
+  or what you merged from it counts as yours. Push different commits or different previous tips separately. A new
+  branch is compared with the closest branch of the destination: one cut from `develop`
+  answers only for its own commits. If that branch moved since your last fetch, the hook
+  asks you to fetch it.
   An empty destination receives the entire history. If it already has refs but
   no usable HEAD, set its default branch before pushing a new ref. Deleting a
   ref needs no local check.
@@ -218,7 +222,7 @@ Select profiles independently. These are the default tools for each stack.
 | Stack | Quality | Assurance coverage | Service E2E |
 | --- | --- | --- | --- |
 | Go | gofmt, vet, tests, race detector, deadcode | Go coverage | Tagged Go tests |
-| TypeScript | Prettier, ESLint or Oxlint, TypeScript, Vitest | Vitest V8, LCOV | Playwright |
+| TypeScript | Prettier, ESLint or Oxlint, TypeScript, Vitest or Jest | Vitest V8, LCOV | Playwright |
 | Python | Ruff, mypy, pytest | pytest-cov, Cobertura | pytest on `tests/e2e` |
 | Java | Spotless, Maven or Gradle tests | JaCoCo XML, SpotBugs | Failsafe or Gradle `integrationTest` |
 | Rust | rustfmt, Clippy, Cargo tests | cargo-llvm-cov, LCOV | Project command |

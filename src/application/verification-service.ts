@@ -1,4 +1,4 @@
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import type { CatalogSnapshot, CatalogVerificationProfileComponent } from "../domain/catalog/model.js";
 import { changeScope } from "../domain/verification/change-scope.js";
 import { changedSources } from "../domain/verification/coverage.js";
@@ -197,8 +197,8 @@ export class VerificationService {
     if (unreadable.length > 0) return blocked(request.stage, mode, unreadable.map(unreadableProjectDiagnostic));
     if (plan.diagnostics.length) {
       return blocked(request.stage, mode, shared === undefined ? plan.diagnostics
-        : plan.diagnostics.map(d => ({ ...d, action: `Set it in ${shared.file}, or for this repository alone in ${
-          join(shared.directory, `${basename(root)}.yaml`)}.` })));
+        : plan.diagnostics.map(d => ({ ...d, action: `Set it in ${shared.file}${
+          shared.exceptionFile === undefined ? "" : `, or for this repository alone in ${shared.exceptionFile}`}.` })));
     }
     const notes = shared === undefined ? [] : [sharedPolicyDiagnostic(shared, judged.filter(profile => !profiles.includes(profile)), unmatched)];
     if (shared !== undefined && judged.length > 0 && profiles.length === 0) {
@@ -302,7 +302,8 @@ export class VerificationService {
     } catch (error) {
       return blocked(request.stage, mode, [changeSetDiagnostic(error)]);
     }
-    return { stage: request.stage, mode, base: changes.base, baseRef: changes.baseRef, verdict: verdict(results), results, diagnostics: notes };
+    return { stage: request.stage, mode, base: changes.base, baseRef: changes.baseRef, verdict: verdict(results), results,
+      diagnostics: shared === undefined ? notes : notes.map(note => ({ ...note, action: shared.exceptionFile === undefined ? null : ownCommands(checks, results, shared.exceptionFile) })) };
   }
 
   /** A commit cannot turn off the hook that judges it: the last one decides too. */
@@ -459,6 +460,16 @@ function matchingOverrides(
     inputs: Object.fromEntries(Object.entries(inputs).filter(([ref]) => profiles.some(profile => profile.ref === ref && matchingRoots(profile, units).includes(root)))),
   }] as const);
   return { applied: Object.fromEntries(applied), unmatched: applied.filter(([, { inputs }]) => Object.keys(inputs).length === 0).map(([root]) => root) };
+}
+
+/** One command cannot suit every repository below a folder: where this one names those it uses instead. */
+function ownCommands(checks: readonly PlannedCheck[], results: readonly CheckResult[], file: string): string | null {
+  const inputs = new Set(checks.filter(({ kind, params, profile, check, unit }) =>
+    kind.startsWith("command") && typeof params.input === "string" && results.some(result =>
+      result.profile === profile && result.check === check && result.unit === unit && ["failed", "unavailable"].includes(result.outcome.status)),
+  ).map(({ profile, params }) => `${profile}.${String(params.input)}`));
+  return inputs.size === 0 ? null
+    : `If this repository uses other commands, set ${[...inputs].join(", ")} for it alone in ${file}, and commit that file.`;
 }
 
 function sharedPolicyDiagnostic(

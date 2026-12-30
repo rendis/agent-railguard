@@ -19,6 +19,8 @@ export interface SharedPolicy {
   readonly file: string;
   /** Absolute path of the file with what changes for this repository alone, when it has one. */
   readonly exception?: string;
+  /** Absolute path where this repository's exceptions go, whether or not the file exists. The folder itself takes none. */
+  readonly exceptionFile?: string;
   /** Absolute path of `.railguard/repositories`, for the exceptions of single repositories and shared tool configuration. */
   readonly directory: string;
   /** Git worktrees between the repository and that folder, which do not share a policy now. */

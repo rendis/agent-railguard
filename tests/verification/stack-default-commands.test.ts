@@ -395,6 +395,16 @@ describe.skipIf(process.platform === "win32")("default commands of the TypeScrip
     expect(await lint({ ".oxlintrc.json": "{}", "eslint.config.ts": "" })).toMatchObject({ code: 0, output: expect.stringContaining("eslint .") });
   });
 
+  it("tests with the runner the project has, and with Vitest when it has both or none", async () => {
+    const test = (...tools: string[]) => run(Object.fromEntries(["package.json", ...tools.map((tool) => `node_modules/.bin/${tool}`)]
+      .map((path) => [path, path === "package.json" ? "{}" : stand()])), ".", "typescript-quality", "test_command");
+
+    expect(await test("jest")).toMatchObject({ code: 0, output: expect.stringMatching(/^jest $/mu) });
+    expect(await test("vitest")).toMatchObject({ code: 0, output: expect.stringMatching(/^vitest run$/mu) });
+    expect(await test("jest", "vitest")).toMatchObject({ code: 0, output: expect.stringMatching(/^vitest run$/mu) });
+    expect((await test()).output).toContain("vitest is not installed in this project");
+  });
+
   it("judges unused code of a workspace package from the workspace root", async () => {
     const scope = "--no-progress --include files,dependencies,exports";
     const knip = { "node_modules/.bin/knip": stand() };
