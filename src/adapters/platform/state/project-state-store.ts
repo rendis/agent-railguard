@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
-import { lstat, open, realpath } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { lstat, open, readFile, realpath } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import {
   LockStateModule,
   type LockDecodeContext,
@@ -54,6 +54,7 @@ export class NodeProjectStateStore implements ProjectStateReader {
   /**
    * Repositories below a directory whose policy has `scope: repositories` share it. There,
    * `.railguard/repositories/<repository directory name>.yaml` holds what changes for one of them.
+   * A linked worktree without a file of its own uses the one named after its clone.
    */
   public async loadShared(root: string, catalog: CatalogSnapshot): Promise<SharedPolicy | null> {
     const sharing = await sharingDirectory(root);
@@ -61,15 +62,20 @@ export class NodeProjectStateStore implements ProjectStateReader {
     const { nearer } = sharing;
     const directory = join(sharing.path, ".railguard", "repositories");
     const file = join(sharing.path, ".railguard", projectFile);
-    if (sharing.policy.kind === "unsafe") return { directory, file, nearer, desired: unsafeDesired(sharing.policy.evidence) };
+    const real = await realpath(root);
+    const checkout = `${basename(real)}.yaml`;
+    const clone = `${await cloneName(real) ?? basename(real)}.yaml`;
+    const exceptionFile = join(directory, clone);
+    if (sharing.policy.kind === "unsafe") return { directory, file, nearer, exceptionFile, desired: unsafeDesired(sharing.policy.evidence) };
     const { source } = sharing.policy;
     const desired = this.#desired.evaluate({ kind: "yaml", source }, catalog);
-    const name = `${basename(await realpath(root))}.yaml`;
-    const own = await readStateFile(directory, name, process.getuid?.());
+    let name = checkout;
+    let own = await readStateFile(directory, name, process.getuid?.());
+    if (own.kind === "absent" && clone !== checkout) own = await readStateFile(directory, name = clone, process.getuid?.());
     // An error in the folder's policy is not the exception's.
-    if (own.kind === "absent" || desired.kind === "invalid") return { directory, file, nearer, desired };
+    if (own.kind === "absent" || desired.kind === "invalid") return { directory, file, nearer, exceptionFile, desired };
     return {
-      directory, file, nearer, exception: join(directory, name),
+      directory, file, nearer, exceptionFile: join(directory, name), exception: join(directory, name),
       desired: own.kind === "unsafe" ? unsafeDesired(own.evidence)
         : this.#desired.evaluate({ kind: "yaml", source, exception: own.source }, catalog),
     };
@@ -102,6 +108,17 @@ export async function sharingDirectory(
     if (await lstat(join(path, ".git")).then(() => true, () => false)) nearer.push(path);
   }
   return null;
+}
+
+/** The directory name of the clone a linked worktree belongs to; null for any other checkout. */
+async function cloneName(root: string): Promise<string | null> {
+  const read = (path: string) => readFile(path, "utf8").catch(() => null);
+  const link = /^gitdir: (.+)$/mu.exec(await read(join(root, ".git")) ?? "")?.[1];
+  if (link === undefined) return null;
+  const common = await read(join(resolve(root, link), "commondir"));
+  if (common === null) return null;
+  const directory = resolve(root, link, common.trim());
+  return basename(directory) === ".git" ? basename(dirname(directory)) : basename(directory, ".git");
 }
 
 /** A policy that cannot be read counts as shared. */

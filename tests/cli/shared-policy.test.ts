@@ -201,6 +201,41 @@ describe("production CLI contract: shared policy", () => {
     await git(hub, "commit", "-qm", "policy", "--no-verify");
   }, 60_000);
 
+  it("says where a repository names its own commands, and applies them to every worktree of it", async () => {
+    const tool = (code: number) => `#!/bin/sh\nexit ${code}\n`;
+    const root = await repository("adapter", {
+      ".gitignore": "node_modules\n", "package.json": "{}\n", "tsconfig.json": "{}\n", "run.ts": "export const one = 1;\n",
+      "node_modules/.bin/prettier": tool(1), "node_modules/.bin/eslint": tool(0), "node_modules/.bin/tsc": tool(0), "node_modules/.bin/jest": tool(0),
+    });
+    // A worktree of a case can have another directory name.
+    const worktree = join(hub, ".work", "other", "adapter-uat");
+    expect((await git(root, "worktree", "add", "-q", "-b", "uat", worktree)).code).toBe(0);
+    await execute("cp", ["-R", join(root, "node_modules"), worktree]);
+    await execute("chmod", ["-R", "755", join(worktree, "node_modules")]);
+    await write(join(worktree, "run.ts"), "export const one = 2;\n");
+    const judge = () => report("check", "--base", "HEAD", "--cwd", worktree);
+    const file = join(hub, ".railguard/repositories/adapter.yaml");
+    const before = await judge();
+    expect(before.verdict).toBe("failed");
+    expect(before.results.filter(({ status }) => status !== "passed").map(({ check }) => check)).toEqual(["format"]);
+    expect(before.diagnostics.map(({ action }) => action)).toEqual([
+      `If this repository uses other commands, set verification-profile:typescript-quality.format_command for it alone in ${file}, and commit that file.`,
+    ]);
+    await policy("adapter", "  - ref: verification-profile:typescript-quality", "    inputs:", '      format_command: ["disabled"]');
+    const after = await judge();
+    expect(after).toMatchObject({ verdict: "passed", diagnostics: [{ action: null }] });
+    expect(after.diagnostics[0]!.message).toContain(`with the exceptions of ${file}`);
+    // The file with the name of the checkout itself is more specific.
+    await policy("adapter-uat", "  - ref: verification-profile:typescript-quality", "    inputs:", '      lint_command: ["false"]', '      format_command: ["disabled"]');
+    const own = await judge();
+    expect(own.verdict).toBe("failed");
+    expect(own.diagnostics[0]!.message).toContain("adapter-uat.yaml");
+    await rm(file);
+    await rm(join(hub, ".railguard/repositories/adapter-uat.yaml"));
+    await git(hub, "add", "-A");
+    await git(hub, "commit", "-qm", "policy", "--no-verify");
+  }, 60_000);
+
   it("blocks while the shared policy is not the reviewed one", async () => {
     const root = await repository("fees", goModule);
     await write(join(root, "fee.go"), goModule["fee.go"].replace("/ 10", "/ 20"));

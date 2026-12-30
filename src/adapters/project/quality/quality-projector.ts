@@ -232,6 +232,14 @@ const hookEvents = ["pre-commit", "pre-push"] as const;
 // Verification runs against this checkout. Refuse to attest a different commit or a dirty tree.
 // Git supplies the previous destination object, even for pushes without a tracking branch.
 const pushScope = [
+  // Of the commits on standard input, or their ancestors, the one that leaves the fewest of HEAD out.
+  'closest() {',
+  `  own=$(awk 'NF { print "^" $1 } END { print "HEAD" }' | git rev-list --boundary --stdin) || return 1`,
+  '  [ -n "$own" ] || { git rev-parse HEAD; return; }',
+  `  printf '%s\\n' "$own" | awk '/^-/ { print substr($1, 2) }' | while read -r commit; do`,
+  '    echo "$(git rev-list --count "$commit..HEAD") $commit"',
+  `  done | awk 'NF == 2 && (found == "" || $1 + 0 < fewest) { fewest = $1 + 0; found = $2 } END { if (found == "") exit 1; print found }'`,
+  '}',
   'if [ "$#" -gt 0 ]; then',
   '  base=',
   '  new=',
@@ -263,17 +271,28 @@ const pushScope = [
   '    exit 1',
   '  fi',
   // Query the push URL because tracking refs survive remote URL changes.
-  '  refs=$(git ls-remote --symref -- "$2" HEAD 2>/dev/null) || {',
+  `  refs=$(git ls-remote --symref -- "$2" HEAD 'refs/heads/*' 2>/dev/null) || {`,
   '    echo "Railguard: cannot read the push destination. Check remote access before pushing." >&2',
   '    exit 1',
   '  }',
   `  tip=$(printf '%s\\n' "$refs" | awk '$2 == "HEAD" { print $1 }') || exit 1`,
-  `  default=$(printf '%s\\n' "$refs" | awk '$1 == "ref:" { print $2 }') || exit 1`,
+  `  default=$(printf '%s\\n' "$refs" | awk '$1 == "ref:" && $3 == "HEAD" { print $2 }') || exit 1`,
   '  merged=',
   '  [ -z "$tip" ] || merged=$(git merge-base HEAD "$tip" 2>/dev/null) || merged=',
   '  if [ -z "$base" ]; then',
   '    if [ -n "$merged" ]; then',
-  '      base=$merged',
+  // Every branch of the destination was judged when it was pushed. A new one adds what none of them has,
+  // so compare it with the closest: a branch cut from develop does not answer for what main lacks of it.
+  `      known=$(printf '%s\\n' "$refs" | awk '$2 ~ /^refs\\/heads\\// { print $1 }' |`,
+  `        git cat-file --batch-check='%(objectname) %(objecttype)' | awk '$2 == "commit" { print $1 }') || exit 1`,
+  `      base=$(printf '%s\\n' "$known" | closest) || exit 1`,
+  // A tip that is not here cannot be compared. The last fetch tells whether that would change the base.
+  `      moved=$({ printf '%s\\n' "$refs"; git for-each-ref --format='%(objectname) refs/heads/%(refname:lstrip=3) here' "refs/remotes/$1/"; } |`,
+  `        awk 'NF == 2 { tip[$2] = $1 } NF == 3 && $3 == "here" && ($2 in tip) && tip[$2] != $1 { print $1 }') || exit 1`,
+  `      if [ -n "$moved" ] && [ "$(printf '%s\\n' "$known" "$moved" | closest)" != "$base" ]; then`,
+  '        echo "Railguard: this branch starts from one that moved in the push destination. Run git fetch $1 before pushing." >&2',
+  '        exit 1',
+  '      fi',
   '    elif [ -n "$tip" ]; then',
   '      echo "Railguard: fetch the default branch history from the push destination before pushing." >&2',
   '      exit 1',
@@ -287,9 +306,10 @@ const pushScope = [
   '    else',
   '      base=$new',
   '    fi',
+  '  fi',
   // What the default branch already has was judged there. Only a push to that branch is judged by all it
   // changes, also when it takes commits away.
-  '  elif [ -n "$tip" ] && [ -n "$default" ]; then',
+  '  if [ "$base" != "$new" ] && [ -n "$tip" ] && [ -n "$default" ]; then',
   '    case "$targets " in',
   '      *" $default "*) ;;',
   '      *)',

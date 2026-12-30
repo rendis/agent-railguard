@@ -171,6 +171,7 @@ export class RailguardApplication implements RailguardCases {
       ...(policy === null ? {} : { shared: {
         file: policy.file, directory: policy.directory,
         ...(policy.exception === undefined ? {} : { exception: policy.exception }),
+        ...(policy.exceptionFile === undefined ? {} : { exceptionFile: policy.exceptionFile }),
       } }),
     };
   }

@@ -285,7 +285,7 @@ it.skipIf(process.platform === "win32")("doctor names the tools the selected che
   expect(lacking.code, lacking.stdout).toBe(4);
   const report = JSON.parse(lacking.stdout) as { verdict: string; data: { checks: unknown[] }; diagnostics: { code: string; message: string; evidence: string[] }[] };
   expect(report.verdict).toBe("READINESS_BLOCKED");
-  expect(report.data.checks).toContainEqual({ id: "tools", status: "failed", message: "Not installed: eslint or oxlint, tsc, vitest." });
+  expect(report.data.checks).toContainEqual({ id: "tools", status: "failed", message: "Not installed: eslint or oxlint, tsc, vitest or jest." });
   expect(report.diagnostics.filter(({ code }) => code === "readiness.tool.missing").map(({ evidence }) => evidence))
     .toEqual([["typescript-quality/lint [.]"], ["typescript-quality/types [.]"], ["typescript-quality/test [.]"]]);
   expect((await run("check")).code).toBe(4);

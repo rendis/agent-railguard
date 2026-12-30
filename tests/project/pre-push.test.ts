@@ -76,6 +76,26 @@ it("enforces the outgoing change on first pushes and updates to a non-origin rem
     await expect(push("main", "HEAD:refs/heads/other")).rejects.toMatchObject({
       stderr: expect.stringContaining("separately"),
     });
+    // A new branch answers for what it adds to the published branch it starts from, not to the default one.
+    await git("push", "--no-verify", "publish", "HEAD:refs/heads/develop");
+    await git("switch", "-qc", "fix");
+    await writeFile(file, "one\ntwo\nthree\nfour\nfive\nsix\n");
+    await git("commit", "-qam", "a sixth line");
+    // That branch moved, and its new tip is not here: say so instead of blaming its commits on this push.
+    const moved = await git("-C", remote, "commit-tree", "develop^{tree}", "-p", "develop", "-m", "remote only");
+    await git("-C", remote, "update-ref", "refs/heads/develop", moved.stdout.trim());
+    await expect(push("fix")).rejects.toMatchObject({ stderr: expect.stringContaining("Run git fetch publish") });
+    await git("fetch", "-q", "publish");
+    expect((await push("fix")).stdout).toContain("1 changed line(s)");
+    // Two commits of its own are both judged.
+    await git("switch", "-qc", "wide", "publish/develop");
+    for (const lines of ["1\n", "1\n2\n"]) {
+      await writeFile(join(repo, "wide.ts"), lines);
+      await git("add", ".");
+      await git("commit", "-qm", "a line");
+    }
+    await expect(push("wide")).rejects.toMatchObject({ stdout: expect.stringContaining("2 changed line(s)") });
+    await git("switch", "-q", "main");
     const published = await execute("git", ["-C", remote, "rev-parse", "main"]);
     expect(published.stdout).toEqual((await git("rev-parse", "HEAD^")).stdout);
   } finally {
